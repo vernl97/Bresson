@@ -86,17 +86,7 @@ impl NlpApp {
                 ],
             ),
         ];
-        let frame = egui::Frame::new()
-            .fill(theme::PANEL)
-            .stroke(egui::Stroke::new(1.0, theme::LINE))
-            .corner_radius(theme::RADIUS_PANEL as f32)
-            .inner_margin(egui::Margin::same(22))
-            .shadow(ctx.global_style().visuals.window_shadow);
-        let r = egui::Modal::new(egui::Id::new("shortcuts_modal"))
-            .backdrop_color(egui::Color32::from_black_alpha(150))
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.set_width(720.0);
+        let r = widgets::modal(ctx, "shortcuts_modal", 720.0, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Keyboard shortcuts")

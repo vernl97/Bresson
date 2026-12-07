@@ -386,7 +386,6 @@ struct Px {
 }
 
 /// One pixel's quantities: (xa, xb, ca, cb, va, vb, lum_xa, lum_xb, va_lum, vb_lum, has).
-#[allow(clippy::type_complexity)]
 fn pixel_terms(
     p: &Px,
     a: [f32; 3],

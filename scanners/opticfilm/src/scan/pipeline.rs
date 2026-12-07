@@ -306,7 +306,6 @@ impl ImagePipeline {
     }
 
     /// Lift the film window toward sensor white with one scalar gain.
-    #[allow(clippy::too_many_arguments)]
     pub fn expose_film_base(
         &self,
         rgb: Rgb16,

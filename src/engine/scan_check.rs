@@ -23,14 +23,15 @@
 //! with a bundled crosstalk matrix (`crosstalk/`) instead of the generic one.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::batch::{self, AnalyzedFrame, BatchOptions, BatchOutcome, ExposurePolicy, FrameInput};
 use super::color;
-use super::decode::{self, SourceImage};
-use super::frame;
-use super::pipeline::{self, Analysis, Renderer};
+use super::decode;
+use super::pipeline::{self, Renderer};
 use super::settings::{CropAspect, OutputSpace, Settings};
 use super::sidecar::RollData;
 
@@ -117,74 +118,54 @@ fn rolls(dirs: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// Convert one roll as the app's automatic convert does.
-fn convert_roll(files: &[PathBuf]) -> Vec<(PathBuf, Settings, Analysis, SourceImage)> {
+fn convert_roll(files: &[PathBuf]) -> (Vec<AnalyzedFrame>, Option<RollData>) {
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(PARALLEL)
         .build()
         .unwrap();
-    let loaded: Vec<(PathBuf, SourceImage, Settings, Option<frame::Detected>)> =
-        pool.install(|| {
-            files
-                .par_iter()
-                .filter_map(|f| match decode::load(f, Some(PROXY)) {
-                    Ok(src) => {
-                        let s = Settings {
-                            source: pipeline::detect_source(&src),
-                            auto_crop: true,
-                            crop_aspect: CropAspect::Free,
-                            crosstalk: std::env::var("NLP_SCAN_CROSSTALK").unwrap_or_default(),
-                            crosstalk_strength: std::env::var("NLP_SCAN_CROSSTALK_STRENGTH")
-                                .ok()
-                                .and_then(|v| v.parse().ok())
-                                .unwrap_or(100.0),
-                            ..Settings::default()
-                        };
-                        let found = frame::detect(&src, &s, pipeline::resolve_base(&src, &s, None));
-                        Some((f.clone(), src, s, found))
-                    }
-                    Err(e) => {
-                        eprintln!("skip {}: {e:#}", f.display());
-                        None
-                    }
-                })
-                .collect()
-        });
-    // Frames whose edge isn't found, or is far from the rest, take the
-    // geometry the others share.
-    let shapes = frame::roll_shapes(
-        loaded
-            .iter()
-            .filter_map(|l| l.3.map(|d| (frame::is_landscape(&l.1, &l.2), d))),
-    );
-    let loaded: Vec<(PathBuf, SourceImage, Settings)> = loaded
-        .into_iter()
-        .map(|(f, src, mut s, found)| {
-            if let Some(d) = frame::settle(found, shapes.of(frame::is_landscape(&src, &s))) {
-                (s.crop, s.straighten) = (d.crop, d.straighten);
-            }
-            (f, src, s)
-        })
-        .collect();
-    let bases: Vec<[f32; 3]> = loaded
-        .iter()
-        .map(|(_, src, s)| pipeline::resolve_base(src, s, None))
-        .collect();
-    let roll_base = pipeline::roll_base(&bases);
-    let as_roll = loaded.len() > 1;
-    loaded
-        .into_par_iter()
-        .zip(bases)
-        .map(|((f, src, s), base)| {
-            let base = if as_roll {
-                pipeline::base_at_exposure(roll_base, base)
-            } else {
-                base
-            };
-            let neg = pipeline::prepare_negative(&src, &s, base);
-            let a = pipeline::analyze(&neg, &s, base, pipeline::frame_ev(&src.info));
-            (f, s, a, src)
-        })
-        .collect()
+    let inputs: Vec<FrameInput> = pool.install(|| {
+        files
+            .par_iter()
+            .filter_map(|f| match decode::load(f, Some(PROXY)) {
+                Ok(src) => {
+                    let settings = Settings {
+                        source: pipeline::detect_source(&src),
+                        auto_crop: true,
+                        crop_aspect: CropAspect::Free,
+                        crosstalk: std::env::var("NLP_SCAN_CROSSTALK").unwrap_or_default(),
+                        crosstalk_strength: std::env::var("NLP_SCAN_CROSSTALK_STRENGTH")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(100.0),
+                        ..Settings::default()
+                    };
+                    Some(FrameInput {
+                        path: f.clone(),
+                        src: Arc::new(src),
+                        settings,
+                    })
+                }
+                Err(e) => {
+                    eprintln!("skip {}: {e:#}", f.display());
+                    None
+                }
+            })
+            .collect()
+    });
+    let BatchOutcome::Done { frames, roll } = batch::run(
+        inputs,
+        &BatchOptions {
+            as_roll: true,
+            exposure: ExposurePolicy::Ignore,
+            free_aspect_crop: false,
+            only_uncropped: false,
+            roll_id: "check".into(),
+            full_excluded_paths: false,
+        },
+    ) else {
+        unreachable!("ExposurePolicy::Ignore never pauses");
+    };
+    (frames, roll.map(|r| *r))
 }
 
 /// Long edge of the dumped density images: averaging down to it smooths
@@ -194,35 +175,35 @@ const DUMP_EDGE: usize = 300;
 /// Write a roll's cropped frames as scanner-channel density above the base
 /// (`<roll>.f32`: little-endian f32 triplets) with `<roll>.json` describing
 /// the frames and the source → MelissaRGB matrix.
-fn dump_roll(dir: &Path, roll: &str, frames: &[(PathBuf, Settings, Analysis, SourceImage)]) {
+fn dump_roll(dir: &Path, roll: &str, frames: &[AnalyzedFrame]) {
     let mut bytes = Vec::new();
     let mut meta = Vec::new();
-    for (path, s, a, src) in frames {
+    for f in frames {
         let (d, w, h) = decode::geometry(
-            &src.data,
-            src.width,
-            src.height,
-            s.rotation,
-            s.flip_h,
-            s.straighten,
-            s.crop,
+            &f.src.data,
+            f.src.width,
+            f.src.height,
+            f.settings.rotation,
+            f.settings.flip_h,
+            f.settings.straighten,
+            f.settings.crop,
         );
         let (d, w, h) = decode::downscale(&d, w, h, DUMP_EDGE);
         let start = bytes.len() / 12;
         for p in &d {
             for c in 0..3 {
-                let v = (a.base[c] / p[c].max(1e-6)).log10();
+                let v = (f.analysis.base[c] / p[c].max(1e-6)).log10();
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
         }
         meta.push(serde_json::json!({
-            "file": path.file_name().unwrap().to_string_lossy(),
+            "file": f.path.file_name().unwrap().to_string_lossy(),
             "start": start, "width": w, "height": h,
-            "base": a.base, "confidence": a.auto_wb.confidence,
+            "base": f.analysis.base, "confidence": f.analysis.auto_wb.confidence,
         }));
     }
     let info = serde_json::json!({
-        "to_melissa": frames.first().map(|f| f.3.to_melissa),
+        "to_melissa": frames.first().map(|f| f.src.to_melissa),
         "frames": meta,
     });
     std::fs::create_dir_all(dir).unwrap();
@@ -447,57 +428,36 @@ fn real_scans() {
         let files = scans_in(&roll_dir);
         let roll_name = roll_dir.file_name().unwrap().to_string_lossy().to_string();
         eprintln!("{roll_name}: {} scans", files.len());
-        let frames = convert_roll(&files);
+        let (frames, roll) = convert_roll(&files);
         if let Ok(d) = std::env::var("NLP_SCAN_DUMP") {
             dump_roll(Path::new(&d), &roll_name, &frames);
         }
-        let analyses: Vec<Analysis> = frames.iter().map(|f| f.2.clone()).collect();
-        let roll = (frames.len() > 1).then(|| {
-            let (agg, excluded) = pipeline::aggregate_roll(&analyses, None);
-            (
-                RollData {
-                    id: "check".into(),
-                    levels: agg.levels,
-                    balance: agg.balance,
-                    base: analyses[0].base,
-                    frames: frames.len(),
-                    excluded: vec![],
-                    auto_wb: Some(agg.auto_wb),
-                    common_ev: agg.common_ev,
-                },
-                excluded,
-            )
-        });
         let jpeg_dir = out.as_ref().map(|o| o.join(&roll_name));
         if let Some(d) = &jpeg_dir {
             std::fs::create_dir_all(d).unwrap();
         }
         let roll_stats: Vec<FrameStats> = frames
             .par_iter()
-            .enumerate()
-            .map(|(i, (path, s, a, src))| {
-                let mut s = s.clone();
+            .map(|f| {
+                let mut s = f.settings.clone();
                 s.use_roll = roll.is_some();
-                let rd = roll.as_ref().map(|r| &r.0);
-                let wb = pipeline::auto_wb_for(&s, Some(a), rd).unwrap_or(a.auto_wb);
-                if let Some((t, n)) = pipeline::wb_for_mode(s.wb_mode, &wb) {
-                    (s.wb_temp, s.wb_tint) = (t, n);
-                }
-                let levels = pipeline::levels_for(&s, Some(a), rd).unwrap();
-                let neg = pipeline::prepare_negative(src, &s, a.base);
+                let rd = roll.as_ref();
+                batch::apply_auto_wb(&mut s, &f.analysis, rd);
+                let levels = pipeline::levels_for(&s, Some(&f.analysis), rd).unwrap();
+                let neg = pipeline::prepare_negative(&f.src, &s, f.analysis.base);
                 let px = Renderer::new(&s, Some(&levels), OutputSpace::Srgb).render(&neg, 0.0);
-                let file = path.file_name().unwrap().to_string_lossy().to_string();
+                let file = f.path.file_name().unwrap().to_string_lossy().to_string();
                 if let Some(d) = &jpeg_dir {
                     save_jpeg(&d.join(format!("{file}.jpg")), &px, neg.width, neg.height);
                 }
                 let (l, clip, cast, neutral, chroma) = measure(&px);
                 FrameStats {
                     roll: roll_name.clone(),
-                    file,
-                    confidence: a.auto_wb.confidence,
-                    steps: a.axis.map_or(0, |x| x.steps),
-                    skin: a.skin.is_some(),
-                    excluded: roll.as_ref().is_some_and(|r| r.1.contains(&i)),
+                    file: file.clone(),
+                    confidence: f.analysis.auto_wb.confidence,
+                    steps: f.analysis.axis.map_or(0, |x| x.steps),
+                    skin: f.analysis.skin.is_some(),
+                    excluded: rd.is_some_and(|r| r.excluded.contains(&file)),
                     l,
                     clip,
                     cast,

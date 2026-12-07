@@ -5,7 +5,7 @@ use eframe::egui::{self, RichText, Sense, vec2};
 use super::{ColorTab, HistView, Pick};
 use crate::app::NlpApp;
 use crate::app::widgets::{
-    self, Icon, fl_combo, fl_slider, fl_slider_u8, grad, icon_button, segmented, theme,
+    self, Icon, Slider, fl_combo, grad, icon_button, segmented, theme,
 };
 use crate::engine::settings::*;
 
@@ -106,8 +106,12 @@ impl NlpApp {
     /// triangles toggle the clipping view.
     fn histogram_panel(&mut self, ui: &mut egui::Ui, i: usize, s: &mut Settings) {
         ui.add_space(10.0);
-        if self.editor.hist_view == HistView::Curves && !self.editor.curves.is_empty() {
-            widgets::curves_plot(ui, &self.editor.curves, vec2(ui.available_width(), 96.0));
+        if self.editor.hist_view == HistView::Curves && !self.editor.preview.curves.is_empty() {
+            widgets::curves_plot(
+                ui,
+                &self.editor.preview.curves,
+                vec2(ui.available_width(), 96.0),
+            );
             ui.add_space(2.0);
             return;
         }
@@ -131,15 +135,15 @@ impl NlpApp {
         });
         let ev = widgets::histogram(
             ui,
-            &self.editor.hist,
+            &self.editor.preview.hist,
             vec2(ui.available_width(), 96.0),
-            self.editor.hist_frozen,
+            self.editor.preview.hist_frozen,
             self.editor.clip_view,
             values,
         );
         if ev.clip_toggle {
             self.editor.clip_view = !self.editor.clip_view;
-            self.editor.dirty = true;
+            self.editor.preview.dirty = true;
         }
         // Points of drag per full slider range, and the field each region owns.
         fn field(s: &mut Settings, r: R) -> (&mut f32, f32, f32) {
@@ -335,17 +339,7 @@ impl NlpApp {
         if !self.editor.film_open {
             return;
         }
-        let frame = egui::Frame::new()
-            .fill(theme::PANEL)
-            .stroke(egui::Stroke::new(1.0, theme::LINE))
-            .corner_radius(theme::RADIUS_PANEL as f32)
-            .inner_margin(egui::Margin::same(22))
-            .shadow(ui.ctx().global_style().visuals.window_shadow);
-        let r = egui::Modal::new(egui::Id::new("film_modal"))
-            .backdrop_color(egui::Color32::from_black_alpha(150))
-            .frame(frame)
-            .show(ui.ctx(), |ui| {
-                ui.set_width(320.0);
+        let r = widgets::modal(ui.ctx(), "film_modal", 320.0, |ui| {
                 ui.label(
                     RichText::new("Film & roll")
                         .font(theme::medium(16.0))
@@ -499,6 +493,12 @@ impl NlpApp {
             self.reset_edits(i, &mut reference);
         }
         let r = &reference;
+        self.basic_section_ui(ui, s, r);
+        self.colour_section_ui(ui, s, r);
+        self.finishing_section_ui(ui, s, r);
+    }
+
+    fn basic_section_ui(&mut self, ui: &mut egui::Ui, s: &mut Settings, r: &Settings) {
         let wb_mode = s.wb_mode;
         let basic_open = section(ui, Section::Basic, s, r, true);
         if s.wb_mode != wb_mode
@@ -507,206 +507,153 @@ impl NlpApp {
             // Reset to an auto mode: recompute its Temp / Tint.
             self.refresh_wb(i, s);
         }
-        if basic_open {
-            widgets::combo_row(
-                ui,
-                "Profile",
-                &mut s.tone_profile,
-                ToneProfile::ALL,
-                ToneProfile::label,
-                0.0,
-            );
-            widgets::group_divider(ui);
-            let wb_key = widgets::shortcut(ui.ctx(), egui::Modifiers::NONE, egui::Key::W);
-            self.combo_with_picker(
-                ui,
-                &mut s.wb_mode,
-                WbMode::ALL,
-                WbMode::label,
-                Pick::WhiteBalance,
-                &format!("Pick a neutral grey in the image ({wb_key})"),
-                true,
-            );
-            let auto = matches!(
-                s.wb_mode,
-                WbMode::AutoNeutral | WbMode::AutoWarm | WbMode::AutoCool | WbMode::AutoMix
-            );
-            // An auto mode's values are its result, not an edit: nothing to mark
-            // or reset. Moving either slider switches to Custom.
-            let note = if auto {
-                "\n\nSet by the WB mode; moving it switches to Custom."
-            } else {
-                ""
-            };
-            let mut t = s.wb_temp;
-            if widgets::fl_slider_auto(
-                ui,
-                "Temp",
-                &mut t,
-                -50.0..=50.0,
-                if auto { s.wb_temp } else { 0.0 },
-                1,
-                &format!("Yellow printing filtration in CC: blue ↔ yellow{note}"),
-                Some(grad::TEMP),
-                auto,
-            ) {
-                s.wb_temp = t;
-                s.wb_mode = WbMode::Custom;
-            }
-            // Tint on ±150, as in Lightroom; the setting stays filtration.
-            let mut k = s.wb_tint * TINT_PER_FILTRATION;
-            let tint_default = if auto { k } else { 0.0 };
-            if widgets::fl_slider_auto(
-                ui,
-                "Tint",
-                &mut k,
-                -150.0..=150.0,
-                tint_default,
-                0,
-                &format!("Green ↔ magenta{note}"),
-                Some(grad::TINT),
-                auto,
-            ) {
-                s.wb_tint = k / TINT_PER_FILTRATION;
-                s.wb_mode = WbMode::Custom;
-            }
-            widgets::group_divider(ui);
-            let tone = |ui: &mut egui::Ui, l: &str, v: &mut f32, tip: &str| {
-                fl_slider(ui, l, v, -50.0..=50.0, 0.0, 0, tip, None)
-            };
-            // Shown in stops: 1 EV = 10 plugin units, 0.1 EV steps.
-            fl_slider(
-                ui,
-                "Exposure",
-                &mut s.print_exposure,
-                -5.0..=5.0,
-                0.0,
-                1,
-                "Print exposure in stops, like the print time in a darkroom: + a shorter time, lighter (highlights fade to paper white); − a longer time, darker (shadows block up)",
-                None,
-            );
-            tone(
-                ui,
-                "Brightness",
-                &mut s.brightness,
-                "Midtone gamma: lower = denser, higher = airy",
-            );
-            tone(ui, "Contrast", &mut s.contrast, "Midtone contrast slope");
-            widgets::group_divider(ui);
-            tone(ui, "Highlights", &mut s.highlights, "Upper midtones");
-            tone(ui, "Shadows", &mut s.shadows, "Lower midtones");
-            fl_slider(
-                ui,
-                "Whites",
-                &mut s.whites,
-                -100.0..=100.0,
-                0.0,
-                0,
-                "Where the print reaches paper white: up clips highlights, down recovers them",
-                None,
-            );
-            fl_slider(
-                ui,
-                "Blacks",
-                &mut s.blacks,
-                -100.0..=100.0,
-                0.0,
-                0,
-                "Where the print reaches full black: up = matte and recovers crushed shadows, down = deeper",
-                None,
-            );
+        if !basic_open {
+            return;
         }
+        widgets::combo_row(
+            ui,
+            "Profile",
+            &mut s.tone_profile,
+            ToneProfile::ALL,
+            ToneProfile::label,
+            0.0,
+        );
+        widgets::group_divider(ui);
+        let wb_key = widgets::shortcut(ui.ctx(), egui::Modifiers::NONE, egui::Key::W);
+        self.combo_with_picker(
+            ui,
+            &mut s.wb_mode,
+            WbMode::ALL,
+            WbMode::label,
+            Pick::WhiteBalance,
+            &format!("Pick a neutral grey in the image ({wb_key})"),
+            true,
+        );
+        let auto = matches!(
+            s.wb_mode,
+            WbMode::AutoNeutral | WbMode::AutoWarm | WbMode::AutoCool | WbMode::AutoMix
+        );
+        // An auto mode's values are its result, not an edit: nothing to mark
+        // or reset. Moving either slider switches to Custom.
+        let note = if auto {
+            "\n\nSet by the WB mode; moving it switches to Custom."
+        } else {
+            ""
+        };
+        let mut t = s.wb_temp;
+        if Slider::new("Temp", &mut t, -50.0..=50.0)
+            .default(if auto { s.wb_temp } else { 0.0 })
+            .decimals(1)
+            .tip(&format!("Yellow printing filtration in CC: blue ↔ yellow{note}"))
+            .gradient(grad::TEMP)
+            .auto(auto)
+            .show(ui)
+        {
+            s.wb_temp = t;
+            s.wb_mode = WbMode::Custom;
+        }
+        // Tint on ±150, as in Lightroom; the setting stays filtration.
+        let mut k = s.wb_tint * TINT_PER_FILTRATION;
+        let tint_default = if auto { k } else { 0.0 };
+        if Slider::new("Tint", &mut k, -150.0..=150.0)
+            .default(tint_default)
+            .tip(&format!("Green ↔ magenta{note}"))
+            .gradient(grad::TINT)
+            .auto(auto)
+            .show(ui)
+        {
+            s.wb_tint = k / TINT_PER_FILTRATION;
+            s.wb_mode = WbMode::Custom;
+        }
+        widgets::group_divider(ui);
+        let tone = |ui: &mut egui::Ui, l: &str, v: &mut f32, tip: &str| {
+            Slider::new(l, v, -50.0..=50.0).tip(tip).show(ui)
+        };
+        // Shown in stops: 1 EV = 10 plugin units, 0.1 EV steps.
+        Slider::new("Exposure", &mut s.print_exposure, -5.0..=5.0)
+            .decimals(1)
+            .tip("Print exposure in stops, like the print time in a darkroom: + a shorter time, lighter (highlights fade to paper white); − a longer time, darker (shadows block up)")
+            .show(ui);
+        tone(
+            ui,
+            "Brightness",
+            &mut s.brightness,
+            "Midtone gamma: lower = denser, higher = airy",
+        );
+        tone(ui, "Contrast", &mut s.contrast, "Midtone contrast slope");
+        widgets::group_divider(ui);
+        tone(ui, "Highlights", &mut s.highlights, "Upper midtones");
+        tone(ui, "Shadows", &mut s.shadows, "Lower midtones");
+        Slider::new("Whites", &mut s.whites, -100.0..=100.0)
+            .tip("Where the print reaches paper white: up clips highlights, down recovers them")
+            .show(ui);
+        Slider::new("Blacks", &mut s.blacks, -100.0..=100.0)
+            .tip("Where the print reaches full black: up = matte and recovers crushed shadows, down = deeper")
+            .show(ui);
+    }
+
+    fn colour_section_ui(&mut self, ui: &mut egui::Ui, s: &mut Settings, r: &Settings) {
         // Closed by default, like Finishing; the user opens it when wanted.
-        if section(ui, Section::Colour, s, r, false) {
-            segmented(
-                ui,
-                &mut self.editor.color_tab,
-                &[
-                    (ColorTab::Mids, "Midtones"),
-                    (ColorTab::Highs, "Highlights"),
-                    (ColorTab::Shadows, "Shadows"),
-                ],
-            );
-            ui.add_space(6.0);
-            let (c, m, y, range) = match self.editor.color_tab {
-                ColorTab::Mids => (&mut s.mid_cyan, &mut s.mid_tint, &mut s.mid_temp, None),
-                ColorTab::Highs => (
-                    &mut s.high_cyan,
-                    &mut s.high_tint,
-                    &mut s.high_temp,
-                    Some(&mut s.high_range),
-                ),
-                ColorTab::Shadows => (
-                    &mut s.shadow_cyan,
-                    &mut s.shadow_tint,
-                    &mut s.shadow_temp,
-                    Some(&mut s.shadow_range),
-                ),
-            };
-            fl_slider(
-                ui,
-                "Cyan",
-                c,
-                -75.0..=75.0,
-                0.0,
-                0,
-                "Red ↔ cyan in these tones",
-                Some(grad::RED_CYAN),
-            );
-            fl_slider(
-                ui,
-                "Magenta",
-                m,
-                -75.0..=75.0,
-                0.0,
-                0,
-                "Green ↔ magenta in these tones",
-                Some(grad::GREEN_MAGENTA),
-            );
-            fl_slider(
-                ui,
-                "Yellow",
-                y,
-                -75.0..=75.0,
-                0.0,
-                0,
-                "Blue ↔ yellow in these tones",
-                Some(grad::BLUE_YELLOW),
-            );
-            if let Some(r) = range {
-                fl_slider(
-                    ui,
-                    "Range",
-                    r,
-                    1.0..=10.0,
-                    5.0,
-                    0,
-                    "Span of tones affected",
-                    None,
-                );
-            }
-            widgets::group_divider(ui);
-            widgets::combo_row(ui, "Look", &mut s.lut, Lut::ALL, Lut::label, 0.0);
-            widgets::fl_slider_unit(
-                ui,
-                "Amount",
-                &mut s.lut_strength,
-                0.0..=200.0,
-                100.0,
-                0,
-                "%",
-                "Strength of the look",
-                None,
-            );
-            fl_slider_u8(
-                ui,
-                "Saturation",
-                &mut s.post_saturation,
-                1..=10,
-                5,
-                "Look saturation (5 = default)",
-            );
+        if !section(ui, Section::Colour, s, r, false) {
+            return;
         }
+        segmented(
+            ui,
+            &mut self.editor.color_tab,
+            &[
+                (ColorTab::Mids, "Midtones"),
+                (ColorTab::Highs, "Highlights"),
+                (ColorTab::Shadows, "Shadows"),
+            ],
+        );
+        ui.add_space(6.0);
+        let (c, m, y, range) = match self.editor.color_tab {
+            ColorTab::Mids => (&mut s.mid_cyan, &mut s.mid_tint, &mut s.mid_temp, None),
+            ColorTab::Highs => (
+                &mut s.high_cyan,
+                &mut s.high_tint,
+                &mut s.high_temp,
+                Some(&mut s.high_range),
+            ),
+            ColorTab::Shadows => (
+                &mut s.shadow_cyan,
+                &mut s.shadow_tint,
+                &mut s.shadow_temp,
+                Some(&mut s.shadow_range),
+            ),
+        };
+        Slider::new("Cyan", c, -75.0..=75.0)
+            .tip("Red ↔ cyan in these tones")
+            .gradient(grad::RED_CYAN)
+            .show(ui);
+        Slider::new("Magenta", m, -75.0..=75.0)
+            .tip("Green ↔ magenta in these tones")
+            .gradient(grad::GREEN_MAGENTA)
+            .show(ui);
+        Slider::new("Yellow", y, -75.0..=75.0)
+            .tip("Blue ↔ yellow in these tones")
+            .gradient(grad::BLUE_YELLOW)
+            .show(ui);
+        if let Some(r) = range {
+            Slider::new("Range", r, 1.0..=10.0)
+                .default(5.0)
+                .tip("Span of tones affected")
+                .show(ui);
+        }
+        widgets::group_divider(ui);
+        widgets::combo_row(ui, "Look", &mut s.lut, Lut::ALL, Lut::label, 0.0);
+        Slider::new("Amount", &mut s.lut_strength, 0.0..=200.0)
+            .default(100.0)
+            .unit("%")
+            .tip("Strength of the look")
+            .show(ui);
+        Slider::u8("Saturation", &mut s.post_saturation, 1..=10)
+            .default(5)
+            .tip("Look saturation (5 = default)")
+            .show(ui);
+    }
+
+    fn finishing_section_ui(&mut self, ui: &mut egui::Ui, s: &mut Settings, r: &Settings) {
         // Closed unless wanted: it keeps its state from frame to frame, and a
         // frame with Finishing edits opens it.
         let finished = Section::PrintCharacter.modified(s, r);
@@ -720,25 +667,20 @@ impl NlpApp {
         if !finished {
             self.editor.finishing_open = finishing;
         }
-        if finishing {
-            let tone = |ui: &mut egui::Ui, l: &str, v: &mut f32, tip: &str| {
-                fl_slider(ui, l, v, -50.0..=50.0, 0.0, 0, tip, None)
-            };
-            tone(ui, "Glow", &mut s.glow, "Silky compressed highlights");
-            tone(ui, "Fade", &mut s.fade, "Open, compressed deep shadows");
-            widgets::group_divider(ui);
-            caption(ui, "Noise");
-            fl_slider(
-                ui,
-                "Chroma",
-                &mut s.chroma_denoise,
-                0.0..=100.0,
-                25.0,
-                0,
-                "Smooths coloured grain and colour noise; luminance grain and detail are kept",
-                None,
-            );
+        if !finishing {
+            return;
         }
+        let tone = |ui: &mut egui::Ui, l: &str, v: &mut f32, tip: &str| {
+            Slider::new(l, v, -50.0..=50.0).tip(tip).show(ui)
+        };
+        tone(ui, "Glow", &mut s.glow, "Silky compressed highlights");
+        tone(ui, "Fade", &mut s.fade, "Open, compressed deep shadows");
+        widgets::group_divider(ui);
+        caption(ui, "Noise");
+        Slider::new("Chroma", &mut s.chroma_denoise, 0.0..=100.0)
+            .default(25.0)
+            .tip("Smooths coloured grain and colour noise; luminance grain and detail are kept")
+            .show(ui);
     }
 
     /// Roll analysis: whether the frame is printed from the roll's balance,

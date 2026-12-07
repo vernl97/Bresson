@@ -1471,7 +1471,6 @@ pub fn estimate_translation(
 }
 
 /// Phase-correlate one integer-preshifted ROI; `None` if out of bounds.
-#[allow(clippy::too_many_arguments)]
 fn roi_residual(
     reference: ArrayView3<u16>,
     moving: ArrayView3<u16>,

@@ -714,7 +714,6 @@ impl Gl128 {
         (start, end, dpiset)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn setup_shading_strip_regs(
         &mut self,
         pixels: i64,
@@ -800,7 +799,6 @@ impl Gl128 {
     }
 
     /// Read a multi-line 16-bit strip for ASIC shading.
-    #[allow(clippy::too_many_arguments)]
     pub fn acquire_shading_strip(
         &mut self,
         resolution: i64,
@@ -1433,7 +1431,6 @@ impl Gl128 {
     }
 
     /// Replay the captured fast-feed recipe.
-    #[allow(clippy::too_many_arguments)]
     pub fn feed_capture(
         &mut self,
         steps: i64,

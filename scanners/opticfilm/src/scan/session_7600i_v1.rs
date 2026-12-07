@@ -78,7 +78,6 @@ pub fn lamp_issues(mean: [f64; 3], ripple: f64, reference: &Value) -> Vec<String
 
 /// Interleaved RGB16 lines → aligned square pixels: fractional R/G/B delays,
 /// column stagger, line pairs averaged, black offsets subtracted, mirrored.
-#[allow(clippy::too_many_arguments)]
 pub fn assemble(
     raw: &[u8],
     pixels: usize,
@@ -295,7 +294,6 @@ impl Gl843V1ScanSession {
         Ok(ScanImage::new(crop(rgb, req.area)?, res, device, ir))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn scan_job(
         &mut self,
         asic: &mut Gl843V1,

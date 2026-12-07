@@ -307,25 +307,7 @@ impl NlpApp {
         // never reach frames you can't see.
         self.selected.retain(|i| shown.contains(i));
         if shown.is_empty() {
-            ui.add_space((ui.available_height() * 0.35).max(24.0));
-            ui.vertical_centered(|ui| {
-                let (title, hint) = match self.grid.filter {
-                    GridFilter::Unflagged => (
-                        "Every frame is flagged",
-                        "Picks and rejects have their own tabs.",
-                    ),
-                    GridFilter::Rejected => {
-                        ("No rejected frames", "Press X on a frame to reject it.")
-                    }
-                    _ => ("No picks yet", "Press P on a frame to pick it."),
-                };
-                ui.label(RichText::new(title).font(theme::medium(16.0)));
-                ui.label(RichText::new(hint).color(theme::MUTED));
-                ui.add_space(8.0);
-                if ui.add(widgets::ghost("Show all frames")).clicked() {
-                    self.grid.filter = GridFilter::All;
-                }
-            });
+            self.empty_filter_ui(ui);
             return;
         }
         let now = ui.input(|i| i.time);
@@ -364,22 +346,6 @@ impl NlpApp {
                 let cell_w = (inner - GAP * (cols - 1) as f32) / cols as f32;
                 // The picture's square, plus the header and padding around it.
                 let cell_h = cell_w - 2.0 * PICTURE_PAD + HEADER_H + PICTURE_PAD;
-                let aspect = |i: usize| {
-                    let f = &self.frames[i];
-                    let t = if negatives {
-                        f.thumb_neg.as_ref().or(f.thumb.as_ref())
-                    } else {
-                        f.thumb.as_ref()
-                    };
-                    match t {
-                        Some(t) => {
-                            let s = t.size_vec2();
-                            (s.x / s.y).clamp(0.4, 3.0)
-                        }
-                        None if f.sc.settings.rotation % 2 == 1 => 2.0 / 3.0,
-                        None => 1.5,
-                    }
-                };
                 let nrows = shown.len().div_ceil(cols);
                 let height = nrows as f32 * (cell_h + GAP) - GAP + 2.0 * MARGIN;
                 let (content, bg) = ui.allocate_exact_size(
@@ -397,7 +363,7 @@ impl NlpApp {
                             cell.min + vec2(PICTURE_PAD, HEADER_H),
                             cell.max - vec2(PICTURE_PAD, PICTURE_PAD),
                         );
-                        let a = aspect(i);
+                        let a = self.cell_aspect(i, negatives);
                         let fit = vec2(
                             area.width().min(area.height() * a),
                             area.height().min(area.width() / a),
@@ -432,94 +398,164 @@ impl NlpApp {
                         let has_clip = self.clipboard.is_some();
                         let flag = self.frames[i].sc.flag;
                         resp.context_menu(|ui| {
-                            let mut item = |ui: &mut egui::Ui, text: &str, key: &str, a, on| {
-                                let b = egui::Button::new(text)
-                                    .shortcut_text(RichText::new(key).color(theme::FAINT));
-                                if ui.add_enabled(on, b).clicked() {
-                                    ctx_action = Some((i, a));
-                                    ui.close();
-                                }
-                            };
-                            item(ui, "Open in editor", &keys[0], CellAction::Open, true);
-                            ui.separator();
-                            item(
-                                ui,
-                                "Pick",
-                                "P",
-                                CellAction::Flag(Flag::Pick),
-                                flag != Flag::Pick,
-                            );
-                            item(
-                                ui,
-                                "Reject",
-                                "X",
-                                CellAction::Flag(Flag::Reject),
-                                flag != Flag::Reject,
-                            );
-                            item(
-                                ui,
-                                "Unflag",
-                                "U",
-                                CellAction::Flag(Flag::None),
-                                flag != Flag::None,
-                            );
-                            ui.separator();
-                            item(ui, "Convert…", "", CellAction::Convert, true);
-                            item(ui, "Export…", &keys[1], CellAction::Export, true);
-                            ui.separator();
-                            item(ui, "Detect frame", "", CellAction::DetectFrame, true);
-                            item(ui, "Rotate left", &keys[4], CellAction::Rotate(false), true);
-                            item(ui, "Rotate right", &keys[5], CellAction::Rotate(true), true);
-                            ui.separator();
-                            item(ui, "Copy settings", &keys[2], CellAction::Copy, true);
-                            item(ui, "Paste settings", &keys[3], CellAction::Paste, has_clip);
-                            ui.separator();
-                            item(ui, "Unconvert", "", CellAction::Unconvert, true);
+                            if let Some(act) = Self::cell_context_menu(ui, &keys, has_clip, flag) {
+                                ctx_action = Some((i, act));
+                            }
                         });
                     }
                 }
 
-                // Box selection: drag from anywhere that isn't a button.
-                if bg.drag_started()
-                    && let Some(p) = ui.input(|i| i.pointer.press_origin())
-                {
-                    let keep = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-                    let base = if keep {
-                        self.selected.clone()
-                    } else {
-                        BTreeSet::new()
-                    };
-                    self.grid.marquee = Some((p - content.min, base));
-                }
-                if let Some((start, base)) = &self.grid.marquee {
-                    if let Some(p) = ui.ctx().pointer_latest_pos() {
-                        let r = Rect::from_two_pos(content.min + *start, p);
-                        let mut sel = base.clone();
-                        sel.extend(
-                            marquee_hits
-                                .iter()
-                                .filter(|(_, c)| c.intersects(r))
-                                .map(|(i, _)| *i),
-                        );
-                        self.selected = sel;
-                        ui.painter().rect(
-                            r,
-                            2.0,
-                            theme::ACCENT.gamma_multiply(0.12),
-                            egui::Stroke::new(1.0, theme::ACCENT),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                    if bg.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
-                        self.grid.marquee = None;
-                    }
-                }
+                self.handle_marquee(ui, content, &bg, &marquee_hits);
                 if bg.clicked() {
                     bg_click = true;
                 }
             });
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(GRID_VISIBLE), visible));
         self.grid.cells = cells;
+        self.apply_grid_interactions(bg_click, clicked, double, hover_action, ctx_action);
+    }
+
+    fn empty_filter_ui(&mut self, ui: &mut egui::Ui) {
+        ui.add_space((ui.available_height() * 0.35).max(24.0));
+        ui.vertical_centered(|ui| {
+            let (title, hint) = match self.grid.filter {
+                GridFilter::Unflagged => (
+                    "Every frame is flagged",
+                    "Picks and rejects have their own tabs.",
+                ),
+                GridFilter::Rejected => ("No rejected frames", "Press X on a frame to reject it."),
+                _ => ("No picks yet", "Press P on a frame to pick it."),
+            };
+            ui.label(RichText::new(title).font(theme::medium(16.0)));
+            ui.label(RichText::new(hint).color(theme::MUTED));
+            ui.add_space(8.0);
+            if ui.add(widgets::ghost("Show all frames")).clicked() {
+                self.grid.filter = GridFilter::All;
+            }
+        });
+    }
+
+    fn cell_aspect(&self, i: usize, negatives: bool) -> f32 {
+        let f = &self.frames[i];
+        let t = if negatives {
+            f.thumb_neg.as_ref().or(f.thumb.as_ref())
+        } else {
+            f.thumb.as_ref()
+        };
+        match t {
+            Some(t) => {
+                let s = t.size_vec2();
+                (s.x / s.y).clamp(0.4, 3.0)
+            }
+            None if f.sc.settings.rotation % 2 == 1 => 2.0 / 3.0,
+            None => 1.5,
+        }
+    }
+
+    fn cell_context_menu(
+        ui: &mut egui::Ui,
+        keys: &[String; 6],
+        has_clip: bool,
+        flag: Flag,
+    ) -> Option<CellAction> {
+        let mut chosen = None;
+        let mut item = |ui: &mut egui::Ui, text: &str, key: &str, a, on| {
+            let b = egui::Button::new(text).shortcut_text(RichText::new(key).color(theme::FAINT));
+            if ui.add_enabled(on, b).clicked() {
+                chosen = Some(a);
+                ui.close();
+            }
+        };
+        item(ui, "Open in editor", &keys[0], CellAction::Open, true);
+        ui.separator();
+        item(
+            ui,
+            "Pick",
+            "P",
+            CellAction::Flag(Flag::Pick),
+            flag != Flag::Pick,
+        );
+        item(
+            ui,
+            "Reject",
+            "X",
+            CellAction::Flag(Flag::Reject),
+            flag != Flag::Reject,
+        );
+        item(
+            ui,
+            "Unflag",
+            "U",
+            CellAction::Flag(Flag::None),
+            flag != Flag::None,
+        );
+        ui.separator();
+        item(ui, "Convert…", "", CellAction::Convert, true);
+        item(ui, "Export…", &keys[1], CellAction::Export, true);
+        ui.separator();
+        item(ui, "Detect frame", "", CellAction::DetectFrame, true);
+        item(ui, "Rotate left", &keys[4], CellAction::Rotate(false), true);
+        item(ui, "Rotate right", &keys[5], CellAction::Rotate(true), true);
+        ui.separator();
+        item(ui, "Copy settings", &keys[2], CellAction::Copy, true);
+        item(ui, "Paste settings", &keys[3], CellAction::Paste, has_clip);
+        ui.separator();
+        item(ui, "Unconvert", "", CellAction::Unconvert, true);
+        chosen
+    }
+
+    /// Box selection: drag from anywhere that isn't a button.
+    fn handle_marquee(
+        &mut self,
+        ui: &egui::Ui,
+        content: Rect,
+        bg: &egui::Response,
+        marquee_hits: &[(usize, Rect)],
+    ) {
+        if bg.drag_started()
+            && let Some(p) = ui.input(|i| i.pointer.press_origin())
+        {
+            let keep = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+            let base = if keep {
+                self.selected.clone()
+            } else {
+                BTreeSet::new()
+            };
+            self.grid.marquee = Some((p - content.min, base));
+        }
+        if let Some((start, base)) = &self.grid.marquee {
+            if let Some(p) = ui.ctx().pointer_latest_pos() {
+                let r = Rect::from_two_pos(content.min + *start, p);
+                let mut sel = base.clone();
+                sel.extend(
+                    marquee_hits
+                        .iter()
+                        .filter(|(_, c)| c.intersects(r))
+                        .map(|(i, _)| *i),
+                );
+                self.selected = sel;
+                ui.painter().rect(
+                    r,
+                    2.0,
+                    theme::ACCENT.gamma_multiply(0.12),
+                    egui::Stroke::new(1.0, theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            if bg.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+                self.grid.marquee = None;
+            }
+        }
+    }
+
+    fn apply_grid_interactions(
+        &mut self,
+        bg_click: bool,
+        clicked: Option<(usize, egui::Modifiers)>,
+        double: Option<usize>,
+        hover_action: Option<(usize, CellAction)>,
+        ctx_action: Option<(usize, CellAction)>,
+    ) {
         if bg_click && clicked.is_none() {
             self.selected.clear();
         }

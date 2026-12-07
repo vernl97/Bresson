@@ -483,7 +483,6 @@ impl ScanSession {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn acquire_pass(
         &mut self,
         asic: &mut Gl845,

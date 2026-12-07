@@ -187,7 +187,7 @@ impl NlpApp {
         self.fit_pending_crop();
         self.editor.zoom = None;
         self.editor.pan = egui::Vec2::ZERO;
-        self.editor.dirty = true;
+        self.editor.preview.dirty = true;
     }
 
     pub(super) fn apply_crop(&mut self, i: usize) {
@@ -202,7 +202,7 @@ impl NlpApp {
             s.flip_h = c.flip_h;
             self.apply_change(i, &before, s);
         }
-        self.editor.dirty = true;
+        self.editor.preview.dirty = true;
     }
 
     /// Aspect (w / h) of the frame after its quarter turns, which the crop
@@ -252,7 +252,7 @@ impl NlpApp {
             }
         }
         self.fit_pending_crop();
-        self.editor.dirty = true;
+        self.editor.preview.dirty = true;
     }
 
     /// Propose the detected frame as the pending crop. The frame is found
@@ -278,7 +278,7 @@ impl NlpApp {
                     (c.insets, c.angle) = (d.crop, d.straighten);
                     c.aspect = CropAspect::Free;
                     c.swapped = false;
-                    self.editor.dirty = true;
+                    self.editor.preview.dirty = true;
                 }
             }
             None => self.toast("No frame edge found", false),
@@ -289,7 +289,7 @@ impl NlpApp {
         if self.editor.crop().is_some() {
             self.editor.close_tool();
         }
-        self.editor.dirty = true;
+        self.editor.preview.dirty = true;
     }
 
     /// Under the tool strip while cropping: Aspect and its lock, turns, level, Auto,
@@ -387,16 +387,10 @@ impl NlpApp {
                         });
                     },
                 );
-                let moved = widgets::fl_slider(
-                    ui,
-                    "Angle",
-                    &mut c.angle,
-                    -45.0..=45.0,
-                    0.0,
-                    1,
-                    "Straighten; or draw a line with the level tool",
-                    None,
-                );
+                let moved = widgets::Slider::new("Angle", &mut c.angle, -45.0..=45.0)
+                    .decimals(1)
+                    .tip("Straighten; or draw a line with the level tool")
+                    .show(ui);
                 c.straightening =
                     (c.straightening || moved) && ui.input(|inp| inp.pointer.any_down());
                 changed |= moved;
@@ -425,7 +419,7 @@ impl NlpApp {
         self.editor.put_back(Tool::Crop(c), true);
         if changed {
             self.fit_pending_crop();
-            self.editor.dirty = true;
+            self.editor.preview.dirty = true;
         }
         if let Some(t) = turn {
             self.crop_transform(t);
@@ -543,7 +537,7 @@ impl NlpApp {
                         tilt -= (tilt / 90.0).round() * 90.0;
                         // Content turns clockwise with a positive angle, so undo the tilt.
                         c.angle = ((c.angle - tilt).clamp(-45.0, 45.0) * 10.0).round() / 10.0;
-                        self.editor.dirty = true;
+                        self.editor.preview.dirty = true;
                     }
                 }
                 c.level = Level::Off;
@@ -609,7 +603,7 @@ impl NlpApp {
             .unwrap_or(false);
         self.editor.put_back(Tool::Crop(c), true);
         if angle_changed {
-            self.editor.dirty = true;
+            self.editor.preview.dirty = true;
         }
 
         // Drawing.

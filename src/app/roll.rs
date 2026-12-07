@@ -316,17 +316,7 @@ impl NlpApp {
         };
         let mut save = false;
         let mut close = false;
-        let frame = egui::Frame::new()
-            .fill(theme::PANEL)
-            .stroke(egui::Stroke::new(1.0, theme::LINE))
-            .corner_radius(theme::RADIUS_PANEL as f32)
-            .inner_margin(egui::Margin::same(22))
-            .shadow(ctx.global_style().visuals.window_shadow);
-        let r = egui::Modal::new(egui::Id::new("roll_modal"))
-            .backdrop_color(egui::Color32::from_black_alpha(150))
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.set_width(420.0);
+        let r = widgets::modal(ctx, "roll_modal", 420.0, |ui| {
                 ui.label(
                     RichText::new(if d.new { "New roll" } else { "Roll info" })
                         .font(theme::medium(16.0))

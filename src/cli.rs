@@ -1,14 +1,16 @@
 //! Headless batch mode: `nlp_studio convert [options] <files…>`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 
+use crate::engine::batch::{self, BatchOptions, BatchOutcome, ExposurePolicy, FrameInput};
 use crate::engine::settings::{
-    CropAspect, ExportFormat, ExportSettings, FilmBase, Lut, RollMode, ToneProfile, WbMode,
+    CropAspect, ExportFormat, ExportSettings, Lut, RollMode, ToneProfile, WbMode,
 };
-use crate::engine::sidecar::{self, RollData, Sidecar};
-use crate::engine::{decode, export, frame, pipeline};
+use crate::engine::sidecar::{self, Sidecar};
+use crate::engine::{decode, export};
 
 const HELP: &str = "NLP Studio — negative conversion
 
@@ -138,76 +140,43 @@ fn convert(args: Vec<String>) -> Result<()> {
     if files.is_empty() {
         bail!("no input files\n{HELP}");
     }
-    // A roll needs more than one frame.
-    let roll = roll && files.len() > 1;
     // Analyse every frame on its proxy.
-    let mut frames = Vec::new();
-    let mut found = Vec::new();
-    for f in &files {
-        let src = decode::load(f, Some(1200)).with_context(|| format!("load {}", f.display()))?;
-        let base = pipeline::resolve_base(&src, &s, None);
-        found.push(s.auto_crop.then(|| frame::detect(&src, &s, base)).flatten());
-        frames.push((f.clone(), src, base, s.clone()));
-    }
-    // Frames whose edge isn't found, or is far from the rest, take the
-    // geometry the others share.
-    let shapes = frame::roll_shapes(
-        frames
-            .iter()
-            .zip(&found)
-            .filter_map(|((_, src, _, fs), d)| d.map(|d| (frame::is_landscape(src, fs), d))),
-    );
-    if s.auto_crop {
-        for ((f, src, _, fs), d) in frames.iter_mut().zip(found) {
-            match frame::settle(d, shapes.of(frame::is_landscape(src, fs))) {
-                Some(d) => (fs.crop, fs.straighten) = (d.crop, d.straighten),
-                None => eprintln!("warning: no frame edge found in {}", f.display()),
-            }
+    let inputs: Vec<FrameInput> = files
+        .iter()
+        .map(|f| {
+            let src =
+                decode::load(f, Some(1024)).with_context(|| format!("load {}", f.display()))?;
+            Ok(FrameInput {
+                path: f.clone(),
+                src: Arc::new(src),
+                settings: s.clone(),
+            })
+        })
+        .collect::<Result<_>>()?;
+
+    let BatchOutcome::Done {
+        frames: analyzed,
+        roll: roll_data,
+    } = batch::run(
+        inputs,
+        &BatchOptions {
+            as_roll: roll,
+            exposure: ExposurePolicy::WarnAndDrop,
+            free_aspect_crop: false,
+            only_uncropped: false,
+            roll_id: format!("roll-{}", std::process::id()),
+            full_excluded_paths: true,
+        },
+    )
+    else {
+        unreachable!("WarnAndDrop never pauses for exposure variance");
+    };
+    for af in &analyzed {
+        if af.edge_missing {
+            eprintln!("warning: no frame edge found in {}", af.path.display());
         }
     }
-    let roll_base = (roll && s.film_base == FilmBase::Auto).then(|| {
-        let bases: Vec<[f32; 3]> = frames.iter().map(|f| f.2).collect();
-        pipeline::roll_base(&bases)
-    });
-    let mut analyses = Vec::new();
-    for (_, src, base, fs) in &frames {
-        let base = roll_base.map_or(*base, |r| pipeline::base_at_exposure(r, *base));
-        let neg = pipeline::prepare_negative(src, fs, base);
-        analyses.push(pipeline::analyze(
-            &neg,
-            fs,
-            base,
-            pipeline::frame_ev(&src.info),
-        ));
-    }
-    let roll_data = roll.then(|| {
-        // With more than 1 EV between frames there is no prompt in batch
-        // mode, so continue without exposure data.
-        let common_ev = pipeline::common_ev(&analyses).filter(|&c| {
-            let spread = pipeline::ev_spread(&analyses, c);
-            if spread > 1.0 {
-                eprintln!(
-                    "warning: frames differ by {spread:.1} EV in their exposure metadata; \
-                     converting the roll without exposure data"
-                );
-            }
-            spread <= 1.0
-        });
-        let (agg, excluded) = pipeline::aggregate_roll(&analyses, common_ev);
-        RollData {
-            id: format!("roll-{}", std::process::id()),
-            levels: agg.levels,
-            balance: agg.balance,
-            base: roll_base.unwrap_or_else(|| analyses[0].base),
-            frames: files.len(),
-            auto_wb: Some(agg.auto_wb),
-            common_ev: agg.common_ev,
-            excluded: excluded
-                .iter()
-                .map(|i| files[*i].display().to_string())
-                .collect(),
-        }
-    });
+    let roll_data = roll_data.map(|r| *r);
     if let Some(r) = &roll_data {
         s.use_roll = true;
         if !r.excluded.is_empty() {
@@ -225,26 +194,28 @@ fn convert(args: Vec<String>) -> Result<()> {
         .collect();
     let items: Vec<_> = files.iter().map(PathBuf::as_path).zip(&metas).collect();
     let targets = export::batch_paths(&items, &ex);
-    for ((((f, _, _, fs), a), meta), target) in
-        frames.iter().zip(analyses).zip(&metas).zip(&targets)
-    {
-        let mut fs = fs.clone();
+    for ((af, meta), target) in analyzed.into_iter().zip(&metas).zip(&targets) {
+        let mut fs = af.settings;
         fs.use_roll = s.use_roll;
-        let wb = pipeline::auto_wb_for(&fs, Some(&a), roll_data.as_ref()).unwrap_or(a.auto_wb);
-        if let Some((t, n)) = pipeline::wb_for_mode(fs.wb_mode, &wb) {
-            fs.wb_temp = t;
-            fs.wb_tint = n;
-        }
-        let target = export::export_frame(f, &fs, Some(&a), roll_data.as_ref(), meta, &ex, target)?;
-        println!("{} -> {}", f.display(), target.display());
+        batch::apply_auto_wb(&mut fs, &af.analysis, roll_data.as_ref());
+        let target = export::export_frame(
+            &af.path,
+            &fs,
+            Some(&af.analysis),
+            roll_data.as_ref(),
+            meta,
+            &ex,
+            target,
+        )?;
+        println!("{} -> {}", af.path.display(), target.display());
         let sc = Sidecar {
             settings: fs,
-            analysis: Some(a),
+            analysis: Some(af.analysis),
             roll: roll_data.clone(),
             metadata: meta.clone(),
             ..Default::default()
         };
-        sidecar::save(f, &sc)?;
+        sidecar::save(&af.path, &sc)?;
     }
     Ok(())
 }

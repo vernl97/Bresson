@@ -269,7 +269,7 @@ impl NlpApp {
         if self.editor.before || self.editor.split {
             self.editor.before = false;
             self.editor.split = false;
-            self.editor.dirty = true;
+            self.editor.preview.dirty = true;
         }
         self.editor.set_tool(Tool::Heal(HealEdit::default()));
     }
@@ -341,29 +341,18 @@ impl NlpApp {
                 ui.add_space(4.0);
                 let spot = HealSpot::default();
                 let mut size = size_of(h.radius);
-                if widgets::fl_slider(
-                    ui,
-                    "Size",
-                    &mut size,
-                    1.0..=100.0,
-                    size_of(spot.radius),
-                    0,
-                    "Size of the selected spot, or of the next one ([ and ])",
-                    None,
-                ) {
+                if widgets::Slider::new("Size", &mut size, 1.0..=100.0)
+                    .default(size_of(spot.radius))
+                    .tip("Size of the selected spot, or of the next one ([ and ])")
+                    .show(ui)
+                {
                     h.radius = radius_of(size);
                     h.pending = true;
                 }
-                h.pending |= widgets::fl_slider(
-                    ui,
-                    "Opacity",
-                    &mut h.opacity,
-                    0.0..=100.0,
-                    spot.opacity,
-                    0,
-                    "How much of the selected spot, or of the next one, shows",
-                    None,
-                );
+                h.pending |= widgets::Slider::new("Opacity", &mut h.opacity, 0.0..=100.0)
+                    .default(spot.opacity)
+                    .tip("How much of the selected spot, or of the next one, shows")
+                    .show(ui);
                 ui.add_space(4.0);
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), 28.0),
@@ -437,20 +426,20 @@ impl NlpApp {
 
     /// Draw Visualize Spots over the picture, working the map out when it's gone.
     fn paint_spot_map(&mut self, ctx: &egui::Context, p: &egui::Painter, rect: Rect, level: f32) {
-        let Some(neg) = &self.editor.neg else {
+        let Some(neg) = &self.editor.preview.neg else {
             return;
         };
         let (w, h) = (neg.width, neg.height);
-        if self.editor.spot_map.is_none() {
+        if self.editor.preview.spot_map.is_none() {
             let map = heal::spot_map(&neg.data, w, h);
             let tex = ctx.load_texture(
                 "heal-spot-map",
                 spot_map_image(&map, w, h, level),
                 egui::TextureOptions::LINEAR,
             );
-            self.editor.spot_map = Some(SpotMap { map, level, tex });
+            self.editor.preview.spot_map = Some(SpotMap { map, level, tex });
         }
-        let Some(m) = self.editor.spot_map.as_mut() else {
+        let Some(m) = self.editor.preview.spot_map.as_mut() else {
             return;
         };
         if m.level != level {

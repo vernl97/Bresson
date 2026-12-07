@@ -6,26 +6,29 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
+use eframe::egui::{self, RichText, Sense, vec2};
 
-use super::widgets::{self, Icon, icon_button, icon_button_tinted, pill, theme};
-use super::{NlpApp, ProxyState, View, gpu, to_color_image};
-use crate::engine::decode::{self, SourceImage};
-use crate::engine::pipeline::{self, Negative, Renderer};
+use super::widgets::{self, Icon, icon_button, icon_button_tinted, theme};
+use super::{NlpApp, ProxyState, View};
+use crate::engine::decode::SourceImage;
 use crate::engine::settings::*;
 use crate::engine::sidecar::Flag;
 
 mod burn;
+mod canvas;
 mod crop;
 mod heal;
+mod preview;
 mod sidebar;
 
 use burn::BurnEdit;
 #[cfg(test)]
 pub(crate) use burn::BurnMode;
+use canvas::{ZoomAnim, ZoomReq};
 pub(super) use crop::rotate_insets;
 use crop::{CropEdit, CropGrid};
-use heal::{HealEdit, SpotMap};
+use heal::HealEdit;
+use preview::PreviewCache;
 use sidebar::Section;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,69 +52,12 @@ pub enum Pick {
     FilmBase,
 }
 
-type NegKey = (
-    AnalysisKey,
-    [i32; 4],
-    i32,
-    u8,
-    bool,
-    [i32; 3],
-    bool,
-    Vec<HealSpot>,
-);
-
-/// A requested zoom change, resolved in the canvas where the geometry is known.
-#[derive(Clone, Copy)]
-enum ZoomReq {
-    /// Multiply the zoom around the canvas centre.
-    Factor(f32),
-    /// Double-click: zoom into this point, or back to fit when zoomed.
-    Toggle(egui::Pos2),
-    /// Go to this display scale (e.g. 100 %), around the canvas centre.
-    Absolute(f32),
-}
-
-/// A running zoom/pan animation.
-#[derive(Clone, Copy)]
-struct ZoomAnim {
-    from_z: f32,
-    to_z: f32,
-    to_fit: bool,
-    from_pan: egui::Vec2,
-    to_pan: egui::Vec2,
-    start: f64,
-}
-
-const ZOOM_ANIM_SECS: f64 = 0.25;
-
 pub struct Editor {
     pub path: Option<PathBuf>,
     /// The decoded preview of `path`: loading, ready, or why it couldn't be
     /// decoded (opening the frame again retries).
     pub image: ProxyState,
-    neg: Option<Negative>,
-    neg_small: Option<Negative>,
-    neg_key: Option<NegKey>,
-    /// The negative before chroma noise reduction (keyed by `neg_key`), so
-    /// the Chroma slider only has to filter it again.
-    neg_raw: Option<Negative>,
-    /// `neg_key` and the chroma noise reduction (tenths) `neg` was made with.
-    denoise_key: Option<(NegKey, i32)>,
-    /// 1024 px copy of `src` (and the `src` it was made from) that the
-    /// preview uses while the straighten angle is being dragged.
-    src_low: Option<(Arc<SourceImage>, Arc<SourceImage>)>,
-    /// Small negative before straightening, keyed like `neg_key` with the
-    /// angle left out; a drag only has to straighten it again.
-    neg_pre: Option<(NegKey, Negative)>,
-    /// CPU-rendered preview (without wgpu).
-    tex: Option<egui::TextureHandle>,
-    /// Size of the shown negative in pixels; `None` until the first render.
-    size: Option<[usize; 2]>,
-    /// GPU preview: the negative, and how to draw it and its "before" side.
-    gpu_neg: Option<Arc<gpu::NegData>>,
-    gpu_view: Option<Arc<gpu::ViewData>>,
-    gpu_before: Option<Arc<gpu::ViewData>>,
-    dirty: bool,
+    pub(super) preview: PreviewCache,
     pub before: bool,
     color_tab: ColorTab,
     hist_view: HistView,
@@ -122,21 +68,10 @@ pub struct Editor {
     /// The tool that has the canvas (see [`Tool`]).
     tool: Tool,
     committed: Option<Settings>,
-    hist: [[u32; 256]; 3],
-    /// The histogram is not following the preview (angle drag in progress).
-    hist_frozen: bool,
-    curves: Vec<[f32; 4]>,
     /// Display scale (screen points per preview pixel); `None` = fit.
     zoom: Option<f32>,
     pan: egui::Vec2,
     crop_grid: CropGrid,
-    /// What Visualize Spots shows of the current negative.
-    spot_map: Option<SpotMap>,
-    /// The brush's Show Overlay picture of the current map.
-    burn_tex: Option<egui::TextureHandle>,
-    /// The strokes the negatives' dodge & burn maps were made from.
-    local_key: Option<(NegKey, i32, Vec<BurnStroke>)>,
-    gpu_local: Option<Arc<gpu::LocalData>>,
     /// The Finishing section, across frames (section states reset per frame).
     finishing_open: bool,
     zoom_req: Option<ZoomReq>,
@@ -145,20 +80,13 @@ pub struct Editor {
     last_edit: Option<(PathBuf, Settings)>,
     prev_edit: Option<Settings>,
     zoom_anim: Option<ZoomAnim>,
-    /// The rendered preview (display sRGB, 0..1) and its size, for the
-    /// pixel readout and clipping view (a 1024 px render when the preview
-    /// is drawn on the GPU).
-    px: Vec<[f32; 3]>,
-    px_size: [usize; 2],
     /// Paint clipped highlights red and blocked shadows blue (J).
     pub clip_view: bool,
     /// Info overlay at the canvas's top left (I).
     pub info: bool,
-    clip_tex: Option<egui::TextureHandle>,
     /// Before/after split view (⇧B), the divider at `split_pos` (0..1).
     pub split: bool,
     split_pos: f32,
-    before_tex: Option<egui::TextureHandle>,
     /// The thumbnail strip under the canvas (F).
     pub filmstrip: bool,
 }
@@ -185,7 +113,7 @@ impl Editor {
         if let Some(c) = self.crop_mut() {
             c.insets = insets;
             c.angle = angle;
-            self.dirty = true;
+            self.preview.dirty = true;
         }
     }
 
@@ -261,7 +189,7 @@ impl Editor {
     /// its stroke in progress.
     pub(in crate::app) fn set_tool(&mut self, tool: Tool) {
         if matches!(self.tool, Tool::Burn(_)) {
-            self.dirty = true;
+            self.preview.dirty = true;
         }
         self.tool = tool;
     }
@@ -291,19 +219,7 @@ impl Default for Editor {
         Self {
             path: None,
             image: ProxyState::NotLoaded,
-            neg: None,
-            neg_small: None,
-            neg_key: None,
-            neg_raw: None,
-            denoise_key: None,
-            src_low: None,
-            neg_pre: None,
-            tex: None,
-            size: None,
-            gpu_neg: None,
-            gpu_view: None,
-            gpu_before: None,
-            dirty: true,
+            preview: PreviewCache::default(),
             before: false,
             color_tab: ColorTab::Mids,
             hist_view: HistView::default(),
@@ -311,29 +227,18 @@ impl Default for Editor {
             epoch: 0,
             tool: Tool::None,
             committed: None,
-            hist: [[0; 256]; 3],
-            hist_frozen: false,
-            curves: Vec::new(),
             zoom: None,
             pan: egui::Vec2::ZERO,
             crop_grid: CropGrid::default(),
-            burn_tex: None,
-            local_key: None,
-            gpu_local: None,
-            spot_map: None,
             finishing_open: false,
             zoom_req: None,
             last_edit: None,
             prev_edit: None,
             zoom_anim: None,
-            px: Vec::new(),
-            px_size: [0, 0],
             clip_view: false,
             info: false,
-            clip_tex: None,
             split: false,
             split_pos: 0.5,
-            before_tex: None,
             filmstrip: true,
         }
     }
@@ -386,7 +291,7 @@ impl Editor {
     /// The largest and smallest stop of the shown negative's dodge & burn map.
     #[cfg(test)]
     pub(crate) fn local_range(&self) -> Option<(f32, f32)> {
-        let m = self.neg.as_ref()?.local.as_ref()?;
+        let m = self.preview.neg.as_ref()?.local.as_ref()?;
         Some(
             m.iter()
                 .fold((f32::MIN, f32::MAX), |(hi, lo), &v| (hi.max(v), lo.min(v))),
@@ -401,8 +306,7 @@ impl Editor {
 
     /// Force the negative to be re-prepared and the preview re-rendered.
     pub fn invalidate(&mut self) {
-        self.neg_key = None;
-        self.dirty = true;
+        self.preview.invalidate();
     }
 }
 
@@ -430,7 +334,7 @@ impl NlpApp {
             self.frames[i].apply_wb_mode();
         }
         self.mark_changed(i);
-        self.editor.dirty = true;
+        self.editor.preview.dirty = true;
         let path = &self.frames[i].path;
         if let Some((p, last)) = self.editor.last_edit.take()
             && p != *path
@@ -533,212 +437,6 @@ impl NlpApp {
         s
     }
 
-    /// (Re)render the preview if needed. With wgpu the full-size preview is
-    /// drawn by the GPU on every frame, and the CPU only renders a 1024 px
-    /// copy for the histogram, readout and clipping view; without it the
-    /// CPU renders the preview itself (from the 1024 px copy while a slider
-    /// is dragged).
-    fn update_preview(&mut self, ctx: &egui::Context, i: usize, dragging: bool) {
-        let Some(src) = self.editor.src().cloned() else {
-            return;
-        };
-        if !self.editor.dirty && self.editor.size.is_some() {
-            return;
-        }
-        let s = self.preview_settings(i);
-        let base_s =
-            (self.editor.before || self.editor.split).then(|| self.baseline_settings(i, &s));
-        let f = &self.frames[i];
-        let base = f.base_for(&src);
-        // Dragging the angle re-straightens on every frame, so do it on a
-        // small copy and redo it at full size once the drag ends.
-        let low = dragging
-            && self.editor.crop().is_some()
-            && s.flat_field.is_none()
-            && src.long_edge() > 1100;
-        let prep_src = if low {
-            if !self
-                .editor
-                .src_low
-                .as_ref()
-                .is_some_and(|(from, _)| Arc::ptr_eq(from, &src))
-            {
-                let (data, width, height) =
-                    decode::downscale(&src.data, src.width, src.height, 1024);
-                let small = SourceImage {
-                    width,
-                    height,
-                    data,
-                    ..(*src).clone()
-                };
-                self.editor.src_low = Some((src.clone(), Arc::new(small)));
-            }
-            self.editor.src_low.as_ref().unwrap().1.clone()
-        } else {
-            src.clone()
-        };
-        let key = (
-            s.analysis_key(),
-            s.crop.map(|v| (v * 100.0).round() as i32),
-            (s.straighten * 100.0).round() as i32,
-            s.rotation,
-            s.flip_h,
-            base.map(|v| (v * 1e5) as i32),
-            low,
-            s.heal.clone(),
-        );
-        if self.editor.neg_key.as_ref() != Some(&key) || self.editor.neg_raw.is_none() {
-            let neg = if low {
-                let pre_key = (
-                    key.0.clone(),
-                    key.1,
-                    0,
-                    key.3,
-                    key.4,
-                    key.5,
-                    true,
-                    key.7.clone(),
-                );
-                if self.editor.neg_pre.as_ref().map(|(k, _)| k) != Some(&pre_key) {
-                    let mut flat = s.clone();
-                    flat.straighten = 0.0;
-                    let n = pipeline::prepare_density(&prep_src, &flat, base);
-                    self.editor.neg_pre = Some((pre_key, n));
-                }
-                let pre = &self.editor.neg_pre.as_ref().unwrap().1;
-                let (data, width, height) =
-                    decode::straighten(&pre.data, pre.width, pre.height, s.straighten);
-                Negative::new(width, height, data)
-            } else {
-                self.editor.neg_pre = None;
-                pipeline::prepare_density(&prep_src, &s, base)
-            };
-            self.editor.neg_raw = Some(neg);
-            self.editor.neg_key = Some(key.clone());
-            self.editor.denoise_key = None;
-        }
-        let dkey = (key, (s.chroma_denoise * 10.0).round() as i32);
-        if self.editor.denoise_key.as_ref() != Some(&dkey) || self.editor.neg.is_none() {
-            let mut neg = self.editor.neg_raw.clone().unwrap();
-            pipeline::denoise_chroma(&mut neg, &prep_src, &s);
-            self.editor.gpu_neg = self.gpu.then(|| gpu::NegData::new(&neg));
-            self.editor.neg = Some(neg);
-            self.editor.denoise_key = Some(dkey.clone());
-            self.editor.spot_map = None;
-            self.editor.local_key = None;
-        }
-        // Dodge & burn: only the map is made again, so a stroke shows as it is painted.
-        let lkey = (dkey.0, dkey.1, s.burn.clone());
-        if self.editor.local_key.as_ref() != Some(&lkey) || self.editor.neg_small.is_none() {
-            let neg = self.editor.neg.as_mut().unwrap();
-            pipeline::attach_local(neg, &prep_src, &s);
-            self.editor.neg_small = Some(neg.downscaled(1024));
-            self.editor.gpu_local = self.gpu.then(|| gpu::LocalData::new(neg)).flatten();
-            self.editor.local_key = Some(lkey);
-            self.editor.burn_tex = None;
-        }
-        let full = self.editor.neg.as_ref().unwrap();
-        let small = self.editor.neg_small.as_ref().unwrap();
-        let use_small = !self.gpu && dragging && full.width.max(full.height) > 1100;
-        let cpu_neg = if self.gpu || use_small { small } else { full };
-        // Before shows the frame without its slider edits, not the negative.
-        let render_s = if self.editor.before {
-            base_s.as_ref().unwrap_or(&s)
-        } else {
-            &s
-        };
-        let origins = pipeline::levels_for(render_s, f.sc.analysis.as_ref(), f.sc.roll.as_ref());
-        let mp = (src.info.full_width * src.info.full_height) as f32 / 1e6;
-        let mut r =
-            Renderer::new(render_s, origins.as_ref(), OutputSpace::Srgb).with_megapixels(mp);
-        if self.editor.before {
-            r = r.without_local();
-        }
-        let full_long = src.info.full_width.max(src.info.full_height).max(1) as f32;
-        let crop_frac = 1.0 - (s.crop[0] + s.crop[2]).max(s.crop[1] + s.crop[3]) / 100.0;
-        let scale = cpu_neg.width.max(cpu_neg.height) as f32 / (full_long * crop_frac.max(0.1));
-        // The GPU draws the preview, so while the angle is dragged the CPU
-        // copy for histogram and readout is left as it was (and shown dimmed).
-        let frozen = low && self.gpu && !self.editor.px.is_empty();
-        self.editor.hist_frozen = frozen;
-        let px = if frozen {
-            Vec::new()
-        } else {
-            let px = r.render(cpu_neg, scale.min(1.0));
-            let mut hist = [[0u32; 256]; 3];
-            let step = if self.gpu { 1 } else { 3 };
-            for p in px.iter().step_by(step) {
-                for c in 0..3 {
-                    hist[c][(p[c].clamp(0.0, 1.0) * 255.0) as usize] += 1;
-                }
-            }
-            self.editor.hist = hist;
-            self.editor.curves = r.curve_lut().map(|l| l.sample(96)).unwrap_or_default();
-            px
-        };
-        let (w, h) = (cpu_neg.width, cpu_neg.height);
-        if self.gpu {
-            let local = self
-                .editor
-                .gpu_local
-                .clone()
-                .filter(|_| !self.editor.before);
-            self.editor.gpu_view = Some(gpu::ViewData::new(&r, local));
-            self.editor.tex = None;
-        } else {
-            set_texture(
-                ctx,
-                &mut self.editor.tex,
-                "editor-preview",
-                to_color_image(&px, w, h),
-            );
-        }
-        let cropping = self.editor.crop().is_some();
-        if self.editor.clip_view && !self.editor.before && !cropping {
-            let img = clip_image(&px, w, h);
-            set_texture(ctx, &mut self.editor.clip_tex, "editor-clipping", img);
-        } else {
-            self.editor.clip_tex = None;
-        }
-        self.editor.gpu_before = None;
-        self.editor.before_tex = None;
-        if self.editor.split && !self.editor.before && !cropping {
-            let b = base_s.as_ref().unwrap_or(&s);
-            let b_levels = pipeline::levels_for(b, f.sc.analysis.as_ref(), f.sc.roll.as_ref());
-            let before = Renderer::new(b, b_levels.as_ref(), OutputSpace::Srgb)
-                .with_megapixels(mp)
-                .without_local();
-            if self.gpu {
-                self.editor.gpu_before = Some(gpu::ViewData::new(&before, None));
-            } else {
-                let img = to_color_image(&before.render(cpu_neg, scale.min(1.0)), w, h);
-                set_texture(ctx, &mut self.editor.before_tex, "editor-before", img);
-            }
-        }
-        self.editor.size = Some([full.width, full.height]);
-        if !frozen {
-            self.editor.px = px;
-            self.editor.px_size = [w, h];
-        }
-        self.editor.dirty = use_small || low;
-    }
-
-    /// Zoom by `factor` keeping the image point under `rel` (cursor relative
-    /// to the canvas centre) fixed.
-    fn zoom_by(&mut self, factor: f32, fit: f32, rel: egui::Vec2) {
-        self.editor.zoom_anim = None;
-        let cur = self.editor.zoom.unwrap_or(fit);
-        let next = (cur * factor).clamp(fit, 8.0f32.max(fit));
-        if next <= fit * 1.001 && factor < 1.0 {
-            self.editor.zoom = None;
-            self.editor.pan = egui::Vec2::ZERO;
-        } else {
-            let k = next / cur;
-            self.editor.pan = (self.editor.pan - rel) * k + rel;
-            self.editor.zoom = Some(next);
-        }
-    }
-
     pub fn editor_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let Some(i) = self.editor_index() else {
@@ -751,7 +449,7 @@ impl NlpApp {
         }
         self.track_history(i, pointer_down);
         self.update_preview(&ctx, i, pointer_down);
-        if self.editor.dirty {
+        if self.editor.preview.dirty {
             ctx.request_repaint();
         }
 
@@ -850,46 +548,6 @@ impl NlpApp {
             });
     }
 
-    /// The text toggled with I, at the canvas's top left: name, roll and the
-    /// frame's conversion state, as in Lightroom's info overlay.
-    fn info_overlay(&self, ui: &egui::Ui, i: usize) {
-        if !self.editor.info || self.editor.crop().is_some() {
-            return;
-        }
-        let f = &self.frames[i];
-        let s = &f.sc.settings;
-        let mut lines: Vec<String> = vec![f.name.clone()];
-        lines.extend(self.roll_name());
-        if let Some(src) = self.editor.src() {
-            let info = &src.info;
-            lines.push(format!("{} × {} px", info.full_width, info.full_height));
-        }
-        if self.editor.before {
-            lines.push("Before: without slider edits".into());
-        } else if f.sc.is_converted() {
-            if f.is_roll() {
-                lines.push("Roll balance".into());
-            }
-            lines.push(s.tone_profile.label().to_string());
-        } else {
-            lines.push("Not converted".into());
-        }
-        let rect = ui.max_rect();
-        let mut pos = rect.left_top() + vec2(16.0, 14.0);
-        let p = ui.painter();
-        for (k, line) in lines.iter().enumerate() {
-            let (font, color) = if k == 0 {
-                (theme::medium(13.5), theme::TEXT)
-            } else {
-                (egui::FontId::proportional(11.5), theme::MUTED)
-            };
-            let g = p.layout_no_wrap(line.clone(), font, color);
-            let h = g.size().y;
-            p.galley(pos, g, color);
-            pos.y += h + 2.0;
-        }
-    }
-
     /// Display scale of 100 % relative to the preview's own size.
     fn full_scale(&self) -> f32 {
         self.editor
@@ -965,7 +623,7 @@ impl NlpApp {
             ) {
                 self.editor.before = !self.editor.before;
                 self.editor.split = false;
-                self.editor.dirty = true;
+                self.editor.preview.dirty = true;
             }
             if ib(
                 ui,
@@ -975,7 +633,7 @@ impl NlpApp {
             ) {
                 self.editor.split = !self.editor.split;
                 self.editor.before = false;
-                self.editor.dirty = true;
+                self.editor.preview.dirty = true;
             }
             divider(ui);
             // Flags: a click sets, a second click clears (P / X / U).
@@ -1137,71 +795,29 @@ impl NlpApp {
         if ctx.egui_wants_keyboard_input() || self.modal_open() {
             return false;
         }
+        self.handle_edit_shortcuts(ctx, i);
+        self.handle_view_shortcuts(ctx, i);
+        self.handle_tool_shortcuts(ctx, i)
+    }
+
+    fn handle_edit_shortcuts(&mut self, ctx: &egui::Context, i: usize) {
         let mac = ctx.os() == egui::os::OperatingSystem::Mac;
-        let k = ctx.input(|inp| {
+        let (undo, redo, copy, paste, sync, rot_left, rot_right, flip, export) = ctx.input(|inp| {
             let cmd = inp.modifiers.command;
-            [
-                inp.key_pressed(egui::Key::B) && !inp.modifiers.shift,
-                cmd && !inp.modifiers.shift && inp.key_pressed(egui::Key::Z),
-                (cmd && inp.modifiers.shift && inp.key_pressed(egui::Key::Z))
+            let shift = inp.modifiers.shift;
+            (
+                cmd && !shift && inp.key_pressed(egui::Key::Z),
+                (cmd && shift && inp.key_pressed(egui::Key::Z))
                     || (cmd && !mac && inp.key_pressed(egui::Key::Y)),
-                inp.key_pressed(egui::Key::ArrowLeft),
-                inp.key_pressed(egui::Key::ArrowRight),
-                inp.key_pressed(egui::Key::Escape),
-                inp.key_pressed(egui::Key::W),
-                inp.key_pressed(egui::Key::Plus) || inp.key_pressed(egui::Key::Equals),
-                inp.key_pressed(egui::Key::Minus),
-                inp.key_pressed(egui::Key::Enter),
-                inp.key_pressed(egui::Key::C) && !cmd,
-                inp.key_pressed(egui::Key::B) && inp.modifiers.shift,
-                inp.key_pressed(egui::Key::J) && !cmd,
                 cmd && inp.key_pressed(egui::Key::C),
-                cmd && !inp.modifiers.shift && inp.key_pressed(egui::Key::V),
-                cmd && inp.modifiers.shift && inp.key_pressed(egui::Key::V),
+                cmd && !shift && inp.key_pressed(egui::Key::V),
+                cmd && shift && inp.key_pressed(egui::Key::V),
                 cmd && inp.key_pressed(egui::Key::OpenBracket),
                 cmd && inp.key_pressed(egui::Key::CloseBracket),
                 !cmd && inp.key_pressed(egui::Key::H),
-                !cmd && inp.key_pressed(egui::Key::F),
-                !cmd && inp.key_pressed(egui::Key::I),
-                cmd && !inp.modifiers.shift && inp.key_pressed(egui::Key::E),
-                !cmd && inp.key_pressed(egui::Key::Q),
-                !cmd && inp.key_pressed(egui::Key::K),
-                !cmd && inp.key_pressed(egui::Key::O),
-                !cmd && inp.key_pressed(egui::Key::OpenBracket),
-                !cmd && inp.key_pressed(egui::Key::CloseBracket),
-                inp.key_pressed(egui::Key::Delete) || inp.key_pressed(egui::Key::Backspace),
-            ]
+                cmd && !shift && inp.key_pressed(egui::Key::E),
+            )
         });
-        let [
-            b,
-            undo,
-            redo,
-            left,
-            right,
-            esc,
-            w,
-            plus,
-            minus,
-            enter,
-            c,
-            shift_b,
-            j,
-            copy,
-            paste,
-            sync,
-            rot_left,
-            rot_right,
-            flip,
-            strip,
-            info,
-            export,
-            q,
-            kk,
-            o,
-            smaller,
-            larger,
-            delete,
-        ] = k;
         if copy {
             self.copy_settings();
         }
@@ -1226,13 +842,7 @@ impl NlpApp {
                 s.crop = rotate_insets(s.crop, false);
             }
             self.mark_changed(i);
-            self.editor.dirty = true;
-        }
-        if strip {
-            self.editor.filmstrip = !self.editor.filmstrip;
-        }
-        if info {
-            self.editor.info = !self.editor.info;
+            self.editor.preview.dirty = true;
         }
         if export {
             self.open_export_dialog(vec![i]);
@@ -1240,25 +850,11 @@ impl NlpApp {
         if let Some(flag) = Self::flag_key(ctx) {
             self.set_flag(&[i], flag);
             let what = match flag {
-                crate::engine::sidecar::Flag::Pick => "Picked",
-                crate::engine::sidecar::Flag::Reject => "Rejected",
-                crate::engine::sidecar::Flag::None => "Unflagged",
+                Flag::Pick => "Picked",
+                Flag::Reject => "Rejected",
+                Flag::None => "Unflagged",
             };
             self.toast(format!("{what} {}", self.frames[i].name), false);
-        }
-        if b {
-            self.editor.before = !self.editor.before;
-            self.editor.split = false;
-            self.editor.dirty = true;
-        }
-        if shift_b {
-            self.editor.split = !self.editor.split;
-            self.editor.before = false;
-            self.editor.dirty = true;
-        }
-        if j {
-            self.editor.clip_view = !self.editor.clip_view;
-            self.editor.dirty = true;
         }
         let path = self.frames[i].path.clone();
         if undo {
@@ -1267,12 +863,68 @@ impl NlpApp {
         if redo {
             self.history_step_for(&path, false);
         }
+    }
+
+    fn handle_view_shortcuts(&mut self, ctx: &egui::Context, _i: usize) {
+        let (b, shift_b, j, strip, info, plus, minus) = ctx.input(|inp| {
+            let cmd = inp.modifiers.command;
+            let shift = inp.modifiers.shift;
+            (
+                inp.key_pressed(egui::Key::B) && !shift,
+                inp.key_pressed(egui::Key::B) && shift,
+                inp.key_pressed(egui::Key::J) && !cmd,
+                !cmd && inp.key_pressed(egui::Key::F),
+                !cmd && inp.key_pressed(egui::Key::I),
+                inp.key_pressed(egui::Key::Plus) || inp.key_pressed(egui::Key::Equals),
+                inp.key_pressed(egui::Key::Minus),
+            )
+        });
+        if strip {
+            self.editor.filmstrip = !self.editor.filmstrip;
+        }
+        if info {
+            self.editor.info = !self.editor.info;
+        }
+        if b {
+            self.editor.before = !self.editor.before;
+            self.editor.split = false;
+            self.editor.preview.dirty = true;
+        }
+        if shift_b {
+            self.editor.split = !self.editor.split;
+            self.editor.before = false;
+            self.editor.preview.dirty = true;
+        }
+        if j {
+            self.editor.clip_view = !self.editor.clip_view;
+            self.editor.preview.dirty = true;
+        }
         if plus {
             self.editor.zoom_req = Some(ZoomReq::Factor(1.5));
         }
         if minus {
             self.editor.zoom_req = Some(ZoomReq::Factor(1.0 / 1.5));
         }
+    }
+
+    fn handle_tool_shortcuts(&mut self, ctx: &egui::Context, i: usize) -> bool {
+        let (left, right, esc, w, enter, c, q, kk, o, smaller, larger, delete) = ctx.input(|inp| {
+            let cmd = inp.modifiers.command;
+            (
+                inp.key_pressed(egui::Key::ArrowLeft),
+                inp.key_pressed(egui::Key::ArrowRight),
+                inp.key_pressed(egui::Key::Escape),
+                inp.key_pressed(egui::Key::W),
+                inp.key_pressed(egui::Key::Enter),
+                inp.key_pressed(egui::Key::C) && !cmd,
+                !cmd && inp.key_pressed(egui::Key::Q),
+                !cmd && inp.key_pressed(egui::Key::K),
+                !cmd && inp.key_pressed(egui::Key::O),
+                !cmd && inp.key_pressed(egui::Key::OpenBracket),
+                !cmd && inp.key_pressed(egui::Key::CloseBracket),
+                inp.key_pressed(egui::Key::Delete) || inp.key_pressed(egui::Key::Backspace),
+            )
+        });
         if c {
             if self.editor.crop().is_some() {
                 self.apply_crop(i);
@@ -1644,515 +1296,4 @@ impl NlpApp {
             ui.close();
         }
     }
-
-    // ---- canvas -----------------------------------------------------------------
-
-    fn canvas(&mut self, ui: &mut egui::Ui, i: usize) {
-        let avail = ui.max_rect();
-        let Some([tw, th]) = self.editor.size else {
-            if let Some(e) = self.editor.load_error().map(str::to_owned) {
-                let mut retry = false;
-                ui.vertical_centered(|ui| {
-                    ui.add_space((avail.height() * 0.5 - 40.0).max(0.0));
-                    ui.label(RichText::new("Couldn't open this frame").color(theme::TEXT));
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(e).small().color(theme::MUTED));
-                    ui.add_space(10.0);
-                    retry = ui.add(widgets::ghost("Try again")).clicked();
-                });
-                if retry {
-                    self.load_editor_image(i);
-                }
-                return;
-            }
-            ui.centered_and_justified(|ui| {
-                ui.add(egui::Spinner::new().size(24.0).color(theme::MUTED));
-            });
-            return;
-        };
-        let cropping = self.editor.crop().is_some();
-        let margin = vec2(32.0, 32.0);
-        let ts = vec2(tw as f32, th as f32);
-        let fit = ((avail.width() - margin.x) / ts.x)
-            .min((avail.height() - margin.y) / ts.y)
-            .max(0.01);
-        let center = avail.center();
-        let now = ui.input(|inp| inp.time);
-        let max_pan = |z: f32| ((ts * z - avail.size()) * 0.5).max(egui::Vec2::ZERO);
-        // Turn a zoom request into an animation from the current view.
-        if let Some(req) = self.editor.zoom_req.take() {
-            let cur_z = self.editor.zoom.unwrap_or(fit);
-            let cur_pan = self.editor.pan;
-            let (to_z, to_pan, to_fit) = match req {
-                ZoomReq::Factor(f) => {
-                    let z = (cur_z * f).clamp(fit, 8.0);
-                    if z <= fit * 1.001 {
-                        (fit, egui::Vec2::ZERO, true)
-                    } else {
-                        (z, cur_pan * (z / cur_z), false)
-                    }
-                }
-                ZoomReq::Absolute(a) => {
-                    let z = a.clamp(fit, 8.0f32.max(fit));
-                    if z <= fit * 1.001 {
-                        (fit, egui::Vec2::ZERO, true)
-                    } else {
-                        (z, cur_pan * (z / cur_z), false)
-                    }
-                }
-                ZoomReq::Toggle(pos) => {
-                    if self.editor.zoom.is_some() {
-                        (fit, egui::Vec2::ZERO, true)
-                    } else {
-                        // Keep the clicked image point under the cursor.
-                        let z = (fit * 2.5).clamp(fit * 1.5, 4.0f32.max(fit * 1.5));
-                        let rect_now = Rect::from_center_size(center + cur_pan, ts * cur_z);
-                        let u = (pos - rect_now.min) / cur_z;
-                        let pan = pos - center + ts * z * 0.5 - u * z;
-                        (z, pan, false)
-                    }
-                }
-            };
-            let to_pan = to_pan.clamp(-max_pan(to_z), max_pan(to_z));
-            self.editor.zoom_anim = Some(ZoomAnim {
-                from_z: cur_z,
-                to_z,
-                to_fit,
-                from_pan: cur_pan,
-                to_pan,
-                start: now,
-            });
-        }
-        if let Some(a) = self.editor.zoom_anim {
-            let t = ((now - a.start) / ZOOM_ANIM_SECS).clamp(0.0, 1.0) as f32;
-            let e = 1.0 - (1.0 - t).powi(3);
-            if t >= 1.0 {
-                self.editor.zoom = if a.to_fit { None } else { Some(a.to_z) };
-                self.editor.pan = a.to_pan;
-                self.editor.zoom_anim = None;
-            } else {
-                // Geometric interpolation feels uniform when zooming.
-                self.editor.zoom = Some(a.from_z * (a.to_z / a.from_z).powf(e));
-                self.editor.pan = a.from_pan + (a.to_pan - a.from_pan) * e;
-                ui.ctx().request_repaint();
-            }
-        } else if let Some(z) = self.editor.zoom
-            && z <= fit
-        {
-            self.editor.zoom = None;
-            self.editor.pan = egui::Vec2::ZERO;
-        }
-        // Zoom with ⌘/Ctrl + scroll or pinch (about the cursor); scroll pans
-        // when zoomed. Applied before the geometry below so it takes effect
-        // in the same frame.
-        if let Some(hover) = ui
-            .input(|inp| inp.pointer.hover_pos())
-            .filter(|h| avail.contains(*h))
-        {
-            let (zoom_delta, scroll) = ui.input(|inp| (inp.zoom_delta(), inp.smooth_scroll_delta));
-            if zoom_delta != 1.0 {
-                self.zoom_by(zoom_delta, fit, hover - center);
-            } else if self.editor.zoom.is_some() && scroll != egui::Vec2::ZERO {
-                self.editor.zoom_anim = None;
-                self.editor.pan += scroll;
-            }
-        }
-        let scale = self.editor.zoom.unwrap_or(fit);
-        let size = ts * scale;
-        // Clamp pan so the image never leaves the canvas entirely.
-        let maxp = ((size - avail.size()) * 0.5).max(egui::Vec2::ZERO);
-        self.editor.pan = self.editor.pan.clamp(-maxp, maxp);
-        let rect = Rect::from_center_size(center + self.editor.pan, size);
-        let resp = ui.allocate_rect(avail, Sense::click_and_drag());
-
-        let p = ui.painter_at(avail);
-        p.add(
-            egui::Shadow {
-                offset: [0, 6],
-                blur: 28,
-                spread: 0,
-                color: Color32::from_black_alpha(90),
-            }
-            .as_shape(rect, 0.0),
-        );
-        let full_uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        match (
-            &self.editor.gpu_neg,
-            &self.editor.gpu_view,
-            &self.editor.tex,
-        ) {
-            (Some(n), Some(v), _) if self.gpu => {
-                gpu_paint_clipped(&p, rect, avail, 0, n, v, [0.0, 0.0, 1.0, 1.0])
-            }
-            (_, _, Some(t)) => {
-                p.image(t.id(), rect, full_uv, Color32::WHITE);
-            }
-            _ => {}
-        }
-        if let Some(t) = self.editor.clip_tex.as_ref().filter(|_| !cropping) {
-            p.image(
-                t.id(),
-                rect,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
-        let split =
-            !cropping && (self.editor.before_tex.is_some() || self.editor.gpu_before.is_some());
-        if split {
-            let k = self.editor.split_pos;
-            let x = rect.left() + rect.width() * k;
-            let left = Rect::from_min_max(rect.min, pos2(x, rect.bottom()));
-            match (
-                &self.editor.gpu_neg,
-                &self.editor.gpu_before,
-                &self.editor.before_tex,
-            ) {
-                (Some(n), Some(b), _) => {
-                    gpu_paint_clipped(&p, left, avail, 1, n, b, [0.0, 0.0, k, 1.0])
-                }
-                (_, _, Some(t)) => {
-                    p.image(
-                        t.id(),
-                        left,
-                        Rect::from_min_max(pos2(0.0, 0.0), pos2(k, 1.0)),
-                        Color32::WHITE,
-                    );
-                }
-                _ => {}
-            }
-            let shown = rect.intersect(avail);
-            p.line_segment(
-                [pos2(x, shown.top()), pos2(x, shown.bottom())],
-                Stroke::new(1.5, Color32::WHITE),
-            );
-            let knob = pos2(x, shown.center().y);
-            p.circle_filled(knob, 9.0, Color32::WHITE);
-            p.text(
-                knob,
-                egui::Align2::CENTER_CENTER,
-                "↔",
-                egui::FontId::proportional(11.0),
-                theme::CANVAS,
-            );
-            let handle =
-                Rect::from_center_size(pos2(x, shown.center().y), vec2(24.0, shown.height()));
-            let h = ui.interact(handle, ui.id().with("split_handle"), Sense::drag());
-            if h.hovered() || h.dragged() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            }
-            if h.dragged()
-                && let Some(pos) = h.interact_pointer_pos()
-            {
-                self.editor.split_pos = ((pos.x - rect.left()) / rect.width()).clamp(0.02, 0.98);
-            }
-        }
-
-        if cropping {
-            self.crop_overlay(ui, &resp, rect, avail);
-        } else if let Some(pick) = self.editor.pick() {
-            let label = match pick {
-                Pick::WhiteBalance => "Click a neutral grey area · Esc to cancel",
-                Pick::FilmBase => "Click the unexposed film border · Esc to cancel",
-            };
-            pill(&p, pos2(avail.center().x, avail.top() + 22.0), label);
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-            }
-            if resp.clicked() {
-                if let Some(pos) = resp.interact_pointer_pos()
-                    && rect.contains(pos)
-                {
-                    let u = (pos.x - rect.left()) / rect.width();
-                    let v = (pos.y - rect.top()) / rect.height();
-                    self.do_pick(i, pick, u, v);
-                }
-                self.editor.close_tool();
-            }
-        } else if self.editor.heal().is_some() {
-            self.heal_overlay(ui, &resp, rect, avail, i);
-        } else if self.editor.burn().is_some() {
-            self.burn_overlay(ui, &resp, rect, avail, i);
-        } else {
-            if resp.dragged() && self.editor.zoom.is_some() {
-                self.editor.zoom_anim = None;
-                self.editor.pan += resp.drag_delta();
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            } else if resp.hovered() && self.editor.zoom.is_some() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-            }
-            if resp.double_clicked()
-                && let Some(pos) = resp.interact_pointer_pos()
-            {
-                self.editor.zoom_req = Some(ZoomReq::Toggle(pos));
-                ui.ctx().request_repaint();
-            }
-        }
-        if !cropping
-            && self.editor.pick().is_none()
-            && self.editor.heal().is_none()
-            && self.editor.burn().is_none()
-        {
-            resp.context_menu(|ui| self.canvas_menu(ui, i));
-        }
-
-        if self.editor.before && !cropping {
-            pill(&p, pos2(avail.left() + 44.0, avail.top() + 22.0), "Before");
-        }
-        if split {
-            pill(&p, pos2(avail.left() + 44.0, avail.top() + 22.0), "Before");
-            pill(&p, pos2(avail.right() - 40.0, avail.top() + 22.0), "After");
-        }
-        if self.editor.clip_tex.is_some() && !cropping {
-            pill(
-                &p,
-                pos2(avail.center().x, avail.top() + 22.0),
-                "Clipping · red: blown highlights · blue: blocked shadows · J",
-            );
-        }
-        if cropping {
-            return;
-        }
-        // Pixel readout: output RGB and the negative's density above base.
-        if let Some(pos) = resp.hover_pos().filter(|p| rect.contains(*p)) {
-            let u = (pos.x - rect.left()) / rect.width();
-            let v = (pos.y - rect.top()) / rect.height();
-            if let Some(text) = self.readout(u, v) {
-                let w = p
-                    .layout_no_wrap(text.clone(), theme::medium(12.0), theme::TEXT)
-                    .size()
-                    .x;
-                pill(
-                    &p,
-                    pos2(
-                        avail.left() + 16.0 + (w + 22.0) / 2.0,
-                        avail.bottom() - 22.0,
-                    ),
-                    &text,
-                );
-            }
-        }
-    }
-
-    /// Right-click menu on the preview.
-    fn canvas_menu(&mut self, ui: &mut egui::Ui, i: usize) {
-        let before = self.frames[i].sc.settings.clone();
-        let mut s = before.clone();
-        let converted = self.frames[i].sc.is_converted();
-        if ui
-            .button("Auto")
-            .on_hover_text("Detect the frame and open it in Crop & straighten")
-            .clicked()
-        {
-            self.enter_crop(i);
-            self.detect_frame(i);
-            ui.close();
-        }
-        if ui.button("Crop & straighten…").clicked() {
-            self.enter_crop(i);
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Rotate left").clicked() {
-            s.rotation = (s.rotation + 3) % 4;
-            s.crop = rotate_insets(s.crop, false);
-            ui.close();
-        }
-        if ui.button("Rotate right").clicked() {
-            s.rotation = (s.rotation + 1) % 4;
-            s.crop = rotate_insets(s.crop, true);
-            ui.close();
-        }
-        if ui.button("Flip horizontally").clicked() {
-            s.flip_h = !s.flip_h;
-            s.crop = [s.crop[2], s.crop[1], s.crop[0], s.crop[3]];
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Pick white balance").clicked() {
-            self.set_pick(Some(Pick::WhiteBalance));
-            ui.close();
-        }
-        if ui.button("Pick film base").clicked() {
-            self.set_pick(Some(Pick::FilmBase));
-            ui.close();
-        }
-        ui.separator();
-        if widgets::checkbox(ui, &mut self.editor.before.clone(), "Before / after").clicked() {
-            self.editor.before = !self.editor.before;
-            self.editor.split = false;
-            self.editor.dirty = true;
-            ui.close();
-        }
-        if widgets::checkbox(ui, &mut self.editor.split.clone(), "Split view").clicked() {
-            self.editor.split = !self.editor.split;
-            self.editor.before = false;
-            self.editor.dirty = true;
-            ui.close();
-        }
-        if converted
-            && widgets::checkbox(ui, &mut self.editor.clip_view.clone(), "Show clipping").clicked()
-        {
-            self.editor.clip_view = !self.editor.clip_view;
-            self.editor.dirty = true;
-            ui.close();
-        }
-        if ui
-            .button(if self.editor.zoom.is_some() {
-                "Zoom to fit"
-            } else {
-                "Zoom in"
-            })
-            .clicked()
-        {
-            self.editor.zoom_req = Some(if self.editor.zoom.is_some() {
-                ZoomReq::Absolute(0.0)
-            } else {
-                ZoomReq::Factor(2.0)
-            });
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Reset edits").clicked() {
-            self.reset_edits(i, &mut s);
-            ui.close();
-        }
-        self.apply_change(i, &before, s);
-    }
-
-    /// "RGB 231 220 198 · D 0.42 0.51 0.63" at (u, v) of the preview.
-    fn readout(&self, u: f32, v: f32) -> Option<String> {
-        let [w, h] = self.editor.px_size;
-        if self.editor.px.len() != w * h || w == 0 {
-            return None;
-        }
-        let rgb =
-            sample(&self.editor.px, w, h, u, v, 1).map(|c| (c.clamp(0.0, 1.0) * 255.0).round());
-        let mut text = format!("RGB {} {} {}", rgb[0], rgb[1], rgb[2]);
-        if let Some(neg) = &self.editor.neg {
-            let d = sample(&neg.data, neg.width, neg.height, u, v, 1);
-            text += &format!("  ·  D {:.2} {:.2} {:.2}", d[0], d[1], d[2]);
-        }
-        Some(text)
-    }
-
-    fn do_pick(&mut self, i: usize, pick: Pick, u: f32, v: f32) {
-        let before = self.frames[i].sc.settings.clone();
-        let mut s = before.clone();
-        match pick {
-            Pick::WhiteBalance => {
-                let Some(neg) = &self.editor.neg else { return };
-                let f = &self.frames[i];
-                let Some(levels) =
-                    pipeline::levels_for(&s, f.sc.analysis.as_ref(), f.sc.roll.as_ref())
-                else {
-                    self.toast("Convert the negative first, then pick a neutral.", true);
-                    return;
-                };
-                let avg = sample(&neg.data, neg.width, neg.height, u, v, 3).map(|d| d as f64);
-                match crate::engine::curve::eyedropper_wb(avg, &levels, &s) {
-                    Ok((t, n)) => {
-                        s.wb_temp = (t * 100.0).round() / 100.0;
-                        s.wb_tint = (n * 100.0).round() / 100.0;
-                        s.wb_mode = WbMode::Custom;
-                    }
-                    Err(msg) => {
-                        self.toast(msg, true);
-                        return;
-                    }
-                }
-            }
-            Pick::FilmBase => {
-                let Some(src) = self.editor.src() else { return };
-                let (d, w, h) = decode::geometry(
-                    &src.data,
-                    src.width,
-                    src.height,
-                    s.rotation,
-                    s.flip_h,
-                    s.straighten,
-                    s.crop,
-                );
-                s.film_base_sample = sample(&d, w, h, u, v, 4);
-                s.film_base = FilmBase::Sampled;
-            }
-        }
-        self.apply_change(i, &before, s);
-    }
-}
-
-/// Average a (2r+1)² neighbourhood at normalised coordinates.
-fn set_texture(
-    ctx: &egui::Context,
-    slot: &mut Option<egui::TextureHandle>,
-    name: &str,
-    img: egui::ColorImage,
-) {
-    match slot {
-        Some(t) => t.set(img, egui::TextureOptions::LINEAR),
-        None => *slot = Some(ctx.load_texture(name, img, egui::TextureOptions::LINEAR)),
-    }
-}
-
-/// Overlay marking clipped pixels: red where a channel is blown, blue where
-/// every channel is blocked.
-fn clip_image(px: &[[f32; 3]], w: usize, h: usize) -> egui::ColorImage {
-    let pixels = px
-        .iter()
-        .map(|p| {
-            if p.iter().any(|v| *v >= 0.999) {
-                Color32::from_rgb(255, 40, 40)
-            } else if p.iter().all(|v| *v <= 0.002) {
-                Color32::from_rgb(40, 110, 255)
-            } else {
-                Color32::TRANSPARENT
-            }
-        })
-        .collect();
-    egui::ColorImage::new([w, h], pixels)
-}
-
-fn sample(d: &[[f32; 3]], w: usize, h: usize, u: f32, v: f32, r: isize) -> [f32; 3] {
-    let cx = (u.clamp(0.0, 1.0) * (w as f32 - 1.0)).round() as isize;
-    let cy = (v.clamp(0.0, 1.0) * (h as f32 - 1.0)).round() as isize;
-    let mut acc = [0.0f32; 3];
-    let mut n: f32 = 0.0;
-    for y in (cy - r).max(0)..=(cy + r).min(h as isize - 1) {
-        for x in (cx - r).max(0)..=(cx + r).min(w as isize - 1) {
-            let p = d[y as usize * w + x as usize];
-            for c in 0..3 {
-                acc[c] += p[c];
-            }
-            n += 1.0;
-        }
-    }
-    acc.map(|v| v / n.max(1.0))
-}
-
-/// Draw the part of `rect` that lies inside `clip`. The GPU callback's
-/// viewport is clipped to the canvas, so a zoomed rectangle has to be cut down
-/// together with its UVs, otherwise the whole image is squeezed into the view.
-fn gpu_paint_clipped(
-    painter: &egui::Painter,
-    rect: Rect,
-    clip: Rect,
-    slot: u8,
-    neg: &std::sync::Arc<gpu::NegData>,
-    view: &std::sync::Arc<gpu::ViewData>,
-    part: [f32; 4],
-) {
-    let vis = rect.intersect(clip);
-    if vis.width() <= 0.0 || vis.height() <= 0.0 {
-        return;
-    }
-    let fx = |x: f32| (x - rect.left()) / rect.width();
-    let fy = |y: f32| (y - rect.top()) / rect.height();
-    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let uv = [
-        lerp(part[0], part[2], fx(vis.left())),
-        lerp(part[1], part[3], fy(vis.top())),
-        lerp(part[0], part[2], fx(vis.right())),
-        lerp(part[1], part[3], fy(vis.bottom())),
-    ];
-    gpu::paint(painter, vis, slot, neg, view, uv);
 }

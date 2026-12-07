@@ -31,8 +31,6 @@ target/
 
 # Added by cargo
 
-/target
-
 # Environment files
 .env
 .env.local
@@ -44,7 +42,6 @@ target/
 *.swp
 *.swo
 *~
-.DS_Store
 
 # OS files
 Thumbs.db
@@ -66,4 +63,3 @@ lcov.info
 
 # Lock file for libraries (uncomment for library crates, keep committed for binaries)
 # Cargo.lock
-SPEC.md

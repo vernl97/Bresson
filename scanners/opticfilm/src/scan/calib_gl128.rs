@@ -1162,7 +1162,6 @@ pub fn estimate_ir_detection(ir_flat: ArrayView2<u16>) -> i64 {
 }
 
 /// Wash film ghost and punch local dark defects toward SilverFast IR levels.
-#[allow(clippy::too_many_arguments)]
 pub fn enhance_ir_defect_contrast(
     ir: ArrayView2<u16>,
     detection: Option<i64>,
@@ -1439,7 +1438,6 @@ pub fn dichotomy_bracket_update(
 }
 
 /// Dichotomy per RGB channel with a shared strip acquire via `apply`.
-#[allow(clippy::too_many_arguments)]
 pub fn search_afe_codes(
     initial: [i64; 3],
     code_max: i64,

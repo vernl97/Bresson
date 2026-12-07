@@ -699,8 +699,6 @@ pub struct FilmMetadata {
     pub development_notes: String,
 }
 
-impl FilmMetadata {}
-
 /// Folds the retired White point / Black point of stored settings JSON into
 /// Whites and Blacks. Both pairs are straight lines on the normalised tone,
 /// so the print stays exactly the same. Glow and Fade add to Whites and Blacks

@@ -34,7 +34,7 @@ use crate::asic::Gl128;
 use crate::asic::gl128::MOTOR_GATED_HINT;
 use crate::asic::registers::gl128 as r;
 use crate::clock::{monotonic, sleep};
-use crate::device::model::{FilmModel, RegMap, ScanMethod};
+use crate::device::model::{FilmModel, ScanMethod};
 use crate::device::tables::exposure_table;
 use crate::error::{Error, Result};
 use crate::image::ScanImage;
@@ -798,7 +798,6 @@ impl Gl128ScanSession {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn mp_acquire_pass(
         &mut self,
         asic: &mut Gl128,
@@ -882,7 +881,6 @@ impl Gl128ScanSession {
     }
 
     /// Capture `key` `n_passes` times, align repeats 2..N to repeat 1 and stack.
-    #[allow(clippy::too_many_arguments)]
     fn capture_stacked_slot(
         &mut self,
         asic: &mut Gl128,
@@ -1150,7 +1148,3 @@ fn report_acquire_timing(
         Err(e) => warn!("Could not write {ACQUIRE_TIMING_ENV}={path}: {e}"),
     }
 }
-
-/// Keep the `RegMap` type referenced for docs.
-#[allow(dead_code)]
-fn _regmap(_: &RegMap) {}

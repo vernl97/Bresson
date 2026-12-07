@@ -123,7 +123,7 @@ impl NlpApp {
         if self.editor.before || self.editor.split {
             self.editor.before = false;
             self.editor.split = false;
-            self.editor.dirty = true;
+            self.editor.preview.dirty = true;
         }
         self.editor.set_tool(Tool::Burn(BurnEdit::default()));
     }
@@ -168,50 +168,28 @@ impl NlpApp {
                 });
                 ui.add_space(4.0);
                 ui.add_enabled_ui(b.mode != BurnMode::Erase, |ui| {
-                    widgets::fl_slider(
-                        ui,
-                        "Exposure",
-                        &mut b.ev,
-                        0.05..=2.0,
-                        d.ev,
-                        2,
-                        "Stops of print time the brush holds back (Dodge) or adds (Burn) where it covers fully",
-                        None,
-                    );
+                    widgets::Slider::new("Exposure", &mut b.ev, 0.05..=2.0)
+                        .default(d.ev)
+                        .decimals(2)
+                        .tip("Stops of print time the brush holds back (Dodge) or adds (Burn) where it covers fully")
+                        .show(ui);
                 });
                 let mut size = size_of(b.radius);
-                if widgets::fl_slider(
-                    ui,
-                    "Size",
-                    &mut size,
-                    1.0..=100.0,
-                    size_of(d.radius),
-                    0,
-                    "Brush size ([ and ])",
-                    None,
-                ) {
+                if widgets::Slider::new("Size", &mut size, 1.0..=100.0)
+                    .default(size_of(d.radius))
+                    .tip("Brush size ([ and ])")
+                    .show(ui)
+                {
                     b.radius = radius_of(size);
                 }
-                widgets::fl_slider(
-                    ui,
-                    "Feather",
-                    &mut b.feather,
-                    0.0..=100.0,
-                    d.feather,
-                    0,
-                    "How softly the brush's edge fades",
-                    None,
-                );
-                widgets::fl_slider(
-                    ui,
-                    "Flow",
-                    &mut b.flow,
-                    1.0..=100.0,
-                    d.flow,
-                    0,
-                    "How quickly a stroke builds up to its full exposure",
-                    None,
-                );
+                widgets::Slider::new("Feather", &mut b.feather, 0.0..=100.0)
+                    .default(d.feather)
+                    .tip("How softly the brush's edge fades")
+                    .show(ui);
+                widgets::Slider::new("Flow", &mut b.flow, 1.0..=100.0)
+                    .default(d.flow)
+                    .tip("How quickly a stroke builds up to its full exposure")
+                    .show(ui);
                 ui.add_space(4.0);
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), 28.0),
@@ -255,18 +233,18 @@ impl NlpApp {
 
     /// The strokes' tint over the picture, made again whenever the map changes.
     fn paint_burn_overlay(&mut self, ctx: &egui::Context, p: &egui::Painter, rect: Rect) {
-        let Some(neg) = &self.editor.neg else {
+        let Some(neg) = &self.editor.preview.neg else {
             return;
         };
         let Some(map) = neg.local.as_ref() else {
             return;
         };
-        if self.editor.burn_tex.is_none() {
+        if self.editor.preview.burn_tex.is_none() {
             let img = overlay_image(map, neg.width, neg.height);
-            self.editor.burn_tex =
+            self.editor.preview.burn_tex =
                 Some(ctx.load_texture("burn-overlay", img, egui::TextureOptions::LINEAR));
         }
-        if let Some(t) = &self.editor.burn_tex {
+        if let Some(t) = &self.editor.preview.burn_tex {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             p.image(t.id(), rect, uv, Color32::WHITE);
         }
@@ -311,7 +289,7 @@ impl NlpApp {
                 && rect.contains(origin)
             {
                 b.stroke = Some((b.start(canvas.to_uv(origin), mode), origin));
-                self.editor.dirty = true;
+                self.editor.preview.dirty = true;
             }
             if resp.dragged()
                 && let (Some((stroke, last)), Some(pos)) =
@@ -320,7 +298,7 @@ impl NlpApp {
             {
                 stroke.points.push(canvas.to_uv(pos));
                 *last = pos;
-                self.editor.dirty = true;
+                self.editor.preview.dirty = true;
             }
             if resp.drag_stopped() {
                 commit = b.stroke.take().map(|(s, _)| s);

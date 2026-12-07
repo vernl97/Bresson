@@ -6,25 +6,30 @@ use std::path::{Path, PathBuf};
 pub const NEW_ROLL_PROMPT: &str = "Use Folder";
 pub const LOCATE_PROMPT: &str = "Locate";
 
-/// Let the user choose one or more images, or a folder. Returns the chosen
-/// paths (empty when cancelled).
 #[cfg(target_os = "macos")]
-pub fn pick_files_or_folder(start: Option<&Path>) -> Vec<PathBuf> {
+fn run_open_panel(
+    start: Option<&Path>,
+    can_choose_files: bool,
+    can_choose_dirs: bool,
+    multi: bool,
+    can_create_dirs: bool,
+    message: &str,
+    prompt: &str,
+) -> Vec<PathBuf> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSOpenPanel;
     use objc2_foundation::{NSString, NSURL};
 
     let Some(mtm) = MainThreadMarker::new() else {
-        return rfd_pick_folder(start, None).into_iter().collect();
+        return Vec::new();
     };
     let panel = NSOpenPanel::openPanel(mtm);
-    panel.setCanChooseFiles(true);
-    panel.setCanChooseDirectories(true);
-    panel.setAllowsMultipleSelection(true);
-    panel.setMessage(Some(&NSString::from_str(
-        "Choose a folder of scans, or one or more images",
-    )));
-    panel.setPrompt(Some(&NSString::from_str("Open")));
+    panel.setCanChooseFiles(can_choose_files);
+    panel.setCanChooseDirectories(can_choose_dirs);
+    panel.setAllowsMultipleSelection(multi);
+    panel.setCanCreateDirectories(can_create_dirs);
+    panel.setMessage(Some(&NSString::from_str(message)));
+    panel.setPrompt(Some(&NSString::from_str(prompt)));
     if let Some(dir) = start {
         let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
         panel.setDirectoryURL(Some(&url));
@@ -40,45 +45,6 @@ pub fn pick_files_or_folder(start: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Choose an output directory or scan folder.
-#[cfg(target_os = "macos")]
-pub fn pick_folder(start: Option<&Path>, prompt: Option<&str>) -> Option<PathBuf> {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::NSOpenPanel;
-    use objc2_foundation::{NSString, NSURL};
-
-    let Some(mtm) = MainThreadMarker::new() else {
-        return rfd_pick_folder(start, prompt);
-    };
-    let panel = NSOpenPanel::openPanel(mtm);
-    panel.setCanChooseFiles(false);
-    panel.setCanChooseDirectories(true);
-    panel.setAllowsMultipleSelection(false);
-    panel.setCanCreateDirectories(true);
-
-    let prompt_str = prompt.unwrap_or("Open");
-    panel.setMessage(Some(&NSString::from_str(folder_message(prompt))));
-    panel.setPrompt(Some(&NSString::from_str(prompt_str)));
-
-    if let Some(dir) = start {
-        let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
-        panel.setDirectoryURL(Some(&url));
-    }
-    if panel.runModal() != 1 {
-        return None;
-    }
-    panel
-        .URLs()
-        .iter()
-        .next()
-        .and_then(|u| u.path().map(|p| PathBuf::from(p.to_string())))
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn pick_folder(start: Option<&Path>, prompt: Option<&str>) -> Option<PathBuf> {
-    rfd_pick_folder(start, prompt)
-}
-
 /// The folder chooser's message, by its confirm button.
 fn folder_message(prompt: Option<&str>) -> &'static str {
     match prompt.unwrap_or("") {
@@ -89,6 +55,52 @@ fn folder_message(prompt: Option<&str>) -> &'static str {
     }
 }
 
+/// Let the user choose one or more images, or a folder. Returns the chosen
+/// paths (empty when cancelled).
+#[cfg(target_os = "macos")]
+pub fn pick_files_or_folder(start: Option<&Path>) -> Vec<PathBuf> {
+    run_open_panel(
+        start,
+        true,
+        true,
+        true,
+        false,
+        "Choose a folder of scans, or one or more images",
+        "Open",
+    )
+}
+
+/// Choose an output directory or scan folder.
+#[cfg(target_os = "macos")]
+pub fn pick_folder(start: Option<&Path>, prompt: Option<&str>) -> Option<PathBuf> {
+    run_open_panel(
+        start,
+        false,
+        true,
+        false,
+        true,
+        folder_message(prompt),
+        prompt.unwrap_or("Open"),
+    )
+    .into_iter()
+    .next()
+}
+
+/// Choose one or more scan image files.
+#[cfg(target_os = "macos")]
+pub fn pick_files(start: Option<&Path>) -> Vec<PathBuf> {
+    run_open_panel(
+        start,
+        true,
+        false,
+        true,
+        false,
+        "Choose one or more image scans",
+        "Open",
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
 fn rfd_pick_folder(start: Option<&Path>, prompt: Option<&str>) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new().set_title(folder_message(prompt));
     if let Some(s) = start {
@@ -97,42 +109,13 @@ fn rfd_pick_folder(start: Option<&Path>, prompt: Option<&str>) -> Option<PathBuf
     d.pick_folder()
 }
 
-/// Choose one or more scan image files.
-#[cfg(target_os = "macos")]
-pub fn pick_files(start: Option<&Path>) -> Vec<PathBuf> {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::NSOpenPanel;
-    use objc2_foundation::{NSString, NSURL};
-
-    let Some(mtm) = MainThreadMarker::new() else {
-        return rfd_pick_files(start);
-    };
-    let panel = NSOpenPanel::openPanel(mtm);
-    panel.setCanChooseFiles(true);
-    panel.setCanChooseDirectories(false);
-    panel.setAllowsMultipleSelection(true);
-    panel.setMessage(Some(&NSString::from_str("Choose one or more image scans")));
-    panel.setPrompt(Some(&NSString::from_str("Open")));
-    if let Some(dir) = start {
-        let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
-        panel.setDirectoryURL(Some(&url));
-    }
-    if panel.runModal() != 1 {
-        return Vec::new();
-    }
-    panel
-        .URLs()
-        .iter()
-        .filter_map(|u| u.path().map(|p| PathBuf::from(p.to_string())))
-        .collect()
+#[cfg(not(target_os = "macos"))]
+pub fn pick_folder(start: Option<&Path>, prompt: Option<&str>) -> Option<PathBuf> {
+    rfd_pick_folder(start, prompt)
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn pick_files(start: Option<&Path>) -> Vec<PathBuf> {
-    rfd_pick_files(start)
-}
-
-fn rfd_pick_files(start: Option<&Path>) -> Vec<PathBuf> {
     let mut exts: Vec<&str> = crate::engine::decode::RAW_EXTENSIONS.to_vec();
     exts.extend_from_slice(crate::engine::decode::BITMAP_EXTENSIONS);
     let upper: Vec<String> = exts.iter().map(|e| e.to_uppercase()).collect();

@@ -10,10 +10,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
+use crate::engine::batch::{self, BatchOptions, BatchOutcome, ExposurePolicy, FrameInput};
 use crate::engine::decode::{self, SourceImage, SourceInfo};
-use crate::engine::frame::{self, Detected};
-use crate::engine::pipeline::{self, Analysis};
-use crate::engine::settings::{CropAspect, Settings};
+use crate::engine::frame::Detected;
+use crate::engine::pipeline::Analysis;
+use crate::engine::settings::Settings;
 use crate::engine::sidecar::{self, RollData};
 
 /// Long edge of the per-frame proxy used for thumbnails and analysis.
@@ -402,25 +403,6 @@ pub fn load_proxy_and_thumb(path: &Path) -> anyhow::Result<(SourceImage, SourceI
 
 // ---- conversion ------------------------------------------------------------------
 
-/// Whether a frame converted with `auto_crop` has no crop or straighten of
-/// its own yet.
-fn wants_auto_crop(s: &Settings) -> bool {
-    s.auto_crop && s.crop == [0.0; 4] && s.straighten == 0.0
-}
-
-/// Frame detection for a frame that [`wants_auto_crop`], free-form: the crop
-/// follows the frame rather than the aspect ratio.
-pub fn auto_crop(src: &SourceImage, s: &Settings) -> Option<Detected> {
-    if !wants_auto_crop(s) {
-        return None;
-    }
-    let s = &Settings {
-        crop_aspect: CropAspect::Free,
-        ..s.clone()
-    };
-    frame::detect(src, s, pipeline::resolve_base(src, s, None))
-}
-
 pub struct ConvertItem {
     pub path: PathBuf,
     pub proxy: Option<Arc<SourceImage>>,
@@ -459,8 +441,7 @@ pub fn convert(items: Vec<ConvertItem>, as_roll: bool, use_exposure: bool) -> Jo
         .collect();
     let ticket = |p: &PathBuf| tickets.get(p).copied().unwrap_or_default();
     let auto = !items.is_empty() && items.iter().all(|it| it.auto);
-    type Loaded = (PathBuf, Arc<SourceImage>, Settings);
-    let loaded: Vec<Result<Loaded, ConvertError>> = items
+    let loaded: Vec<Result<FrameInput, ConvertError>> = items
         .into_par_iter()
         .map(|it| {
             let src = match it.proxy {
@@ -471,11 +452,15 @@ pub fn convert(items: Vec<ConvertItem>, as_roll: bool, use_exposure: bool) -> Jo
                     ticket: it.ticket,
                 })?),
             };
-            Ok((it.path, src, it.settings))
+            Ok(FrameInput {
+                path: it.path,
+                src,
+                settings: it.settings,
+            })
         })
         .collect();
     let mut errors = Vec::new();
-    let mut ok: Vec<(PathBuf, Arc<SourceImage>, Settings)> = loaded
+    let ok: Vec<FrameInput> = loaded
         .into_iter()
         .filter_map(|r| r.map_err(|e| errors.push(e)).ok())
         .collect();
@@ -487,121 +472,54 @@ pub fn convert(items: Vec<ConvertItem>, as_roll: bool, use_exposure: bool) -> Jo
             auto,
         };
     }
-    // Crop before analysing, so the analysis sees only the image. A frame
-    // whose detection finds nothing, or something far from the rest, takes
-    // the geometry the auto-cropped frames share (`frame::settle`).
-    let found: Vec<Option<Option<Detected>>> = ok
-        .par_iter()
-        .map(|(_, src, s)| wants_auto_crop(s).then(|| auto_crop(src, s)))
-        .collect();
-    let shapes = frame::roll_shapes(ok.iter().zip(&found).filter_map(|((_, src, s), f)| {
-        let d = match f {
-            Some(d) => *d,
-            None => s.auto_crop.then_some(Detected {
-                crop: s.crop,
-                straighten: s.straighten,
-            }),
-        };
-        d.map(|d| (frame::is_landscape(src, s), d))
-    }));
-    let detected: Vec<Option<Detected>> = ok
-        .iter_mut()
-        .zip(found)
-        .map(|((_, src, s), f)| {
-            let shared = shapes.of(frame::is_landscape(src, s));
-            if let Some(d) = f.and_then(|f| frame::settle(f, shared)) {
-                (s.crop, s.straighten) = (d.crop, d.straighten);
-            }
-            // Also report geometry detected by an earlier pass (the exposure
-            // variance prompt re-runs the conversion with it).
-            s.auto_crop.then_some(Detected {
-                crop: s.crop,
-                straighten: s.straighten,
-            })
-        })
-        .collect();
-    // `createRoll` only runs for more than one frame.
-    let as_roll = as_roll && ok.len() > 1;
-    let bases: Vec<[f32; 3]> = ok
-        .par_iter()
-        .map(|(_, src, s)| pipeline::resolve_base(src, s, None))
-        .collect();
-    let roll_base = as_roll.then(|| pipeline::roll_base(&bases));
-    let analyses: Vec<Analysis> = ok
-        .par_iter()
-        .zip(bases.par_iter())
-        .map(|((_, src, s), base)| {
-            let base = if as_roll && s.film_base == crate::engine::settings::FilmBase::Auto {
-                pipeline::base_at_exposure(roll_base.unwrap(), *base)
-            } else {
-                *base
-            };
-            let neg = pipeline::prepare_negative(src, s, base);
-            pipeline::analyze(&neg, s, base, pipeline::frame_ev(&src.info))
-        })
-        .collect();
-    let common_ev = (as_roll && use_exposure)
-        .then(|| pipeline::common_ev(&analyses))
-        .flatten();
-    if let Some(c) = common_ev {
-        let spread = pipeline::ev_spread(&analyses, c);
-        if spread > 1.0 {
-            let items = ok
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let opts = BatchOptions {
+        as_roll,
+        exposure: if use_exposure {
+            ExposurePolicy::PromptIfSpreadExceeds(1.0)
+        } else {
+            ExposurePolicy::Ignore
+        },
+        free_aspect_crop: true,
+        only_uncropped: true,
+        roll_id: format!("roll-{stamp}"),
+        full_excluded_paths: false,
+    };
+    match batch::run(ok, &opts) {
+        BatchOutcome::ExposureVariance { frames, spread } => {
+            let items = frames
                 .into_iter()
-                .map(|(path, src, settings)| ConvertItem {
-                    ticket: ticket(&path),
-                    path,
-                    proxy: Some(src),
-                    settings,
+                .map(|f| ConvertItem {
+                    ticket: ticket(&f.path),
+                    path: f.path,
+                    proxy: Some(f.src),
+                    settings: f.settings,
                     auto,
                 })
                 .collect();
-            return JobResult::ExposureVariance { items, spread };
+            JobResult::ExposureVariance { items, spread }
         }
-    }
-    let roll = as_roll.then(|| {
-        let (agg, excluded) = pipeline::aggregate_roll(&analyses, common_ev);
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        RollData {
-            auto_wb: Some(agg.auto_wb),
-            common_ev: agg.common_ev,
-            id: format!("roll-{stamp}"),
-            levels: agg.levels,
-            balance: agg.balance,
-            base: roll_base.unwrap(),
-            frames: ok.len(),
-            excluded: excluded
-                .iter()
-                .map(|i| {
-                    ok[*i]
-                        .0
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default()
+        BatchOutcome::Done { frames, roll } => {
+            let frames = frames
+                .into_iter()
+                .map(|f| ConvertedFrame {
+                    ticket: ticket(&f.path),
+                    path: f.path,
+                    src: f.src,
+                    analysis: f.analysis,
+                    detected: f.detected,
                 })
-                .collect(),
+                .collect();
+            JobResult::Converted {
+                frames,
+                roll: roll.map(|r| *r),
+                errors,
+                auto,
+            }
         }
-    });
-    let frames = ok
-        .into_iter()
-        .zip(analyses)
-        .zip(detected)
-        .map(|(((path, src, _), analysis), detected)| ConvertedFrame {
-            ticket: ticket(&path),
-            path,
-            src,
-            analysis,
-            detected,
-        })
-        .collect();
-    JobResult::Converted {
-        frames,
-        roll,
-        errors,
-        auto,
     }
 }
 

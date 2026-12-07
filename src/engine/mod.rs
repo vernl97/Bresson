@@ -5,6 +5,7 @@
 // formulas in docs/conversion-engine.md; iterator chains would hide them.
 #![allow(clippy::needless_range_loop)]
 
+pub mod batch;
 pub mod burn;
 pub mod color;
 pub mod contact;

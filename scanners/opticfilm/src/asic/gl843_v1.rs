@@ -304,7 +304,6 @@ impl Gl843V1Motion {
         self.wait_idle(usb, 5.0)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn do_move(
         &mut self,
         usb: &mut Gl843V1Usb,

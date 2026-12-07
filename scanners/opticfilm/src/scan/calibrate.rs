@@ -154,7 +154,6 @@ pub struct CalibEntry {
 }
 
 impl CalibEntry {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         method: ScanMethod,
         resolution: i64,
@@ -1276,7 +1275,6 @@ pub enum Reduce {
 }
 
 /// One stationary (or short-feed) strip, averaged per column.
-#[allow(clippy::too_many_arguments)]
 pub fn capture_average(
     pipeline: &mut ImagePipeline,
     session: &mut ScanSession,

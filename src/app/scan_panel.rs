@@ -109,6 +109,36 @@ fn corner_toward(fixed: [f32; 2], p: [f32; 2]) -> usize {
     }
 }
 
+fn to_screen(rect: egui::Rect, c: [f32; 4]) -> egui::Rect {
+    egui::Rect::from_min_max(
+        rect.min + vec2(c[0], c[1]) * rect.size(),
+        rect.min + vec2(c[2], c[3]) * rect.size(),
+    )
+}
+
+fn close_box_rect(r: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_size(pos2(r.max.x - 18.0, r.min.y + 2.0), vec2(16.0, 16.0))
+}
+
+fn hit_corner(rect: egui::Rect, p: egui::Pos2, crops: &[[f32; 4]]) -> Option<(usize, usize)> {
+    crops.iter().enumerate().rev().find_map(|(i, c)| {
+        let r = to_screen(rect, *c);
+        [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+        ]
+        .iter()
+        .position(|q| q.distance(p) <= HANDLE)
+        .map(|k| (i, k))
+    })
+}
+
+fn hit_box(rect: egui::Rect, p: egui::Pos2, crops: &[[f32; 4]]) -> Option<usize> {
+    crops.iter().rposition(|c| to_screen(rect, *c).contains(p))
+}
+
 impl NlpApp {
     pub fn toggle_scan_panel(&mut self) {
         if self.scan.open {
@@ -566,37 +596,24 @@ impl NlpApp {
             egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+        self.handle_prescan_boxes(ui, rect, &resp, multi);
+        self.paint_prescan_overlay(ui, rect, &resp, multi);
+        if multi {
+            self.flatbed_box_controls(ui);
+        }
+    }
+
+    fn handle_prescan_boxes(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        resp: &egui::Response,
+        multi: bool,
+    ) {
         let to_norm = |p: egui::Pos2| {
             let v = ((p - rect.min) / rect.size()).clamp(vec2(0.0, 0.0), vec2(1.0, 1.0));
             [v.x, v.y]
         };
-        let to_screen = |c: [f32; 4]| {
-            egui::Rect::from_min_max(
-                rect.min + vec2(c[0], c[1]) * rect.size(),
-                rect.min + vec2(c[2], c[3]) * rect.size(),
-            )
-        };
-        let close_box = |r: egui::Rect| {
-            egui::Rect::from_min_size(pos2(r.max.x - 18.0, r.min.y + 2.0), vec2(16.0, 16.0))
-        };
-        let hit_corner = |p: egui::Pos2, crops: &[[f32; 4]]| {
-            crops.iter().enumerate().rev().find_map(|(i, c)| {
-                let r = to_screen(*c);
-                [
-                    r.left_top(),
-                    r.right_top(),
-                    r.right_bottom(),
-                    r.left_bottom(),
-                ]
-                .iter()
-                .position(|q| q.distance(p) <= HANDLE)
-                .map(|k| (i, k))
-            })
-        };
-        let hit_box = |p: egui::Pos2, crops: &[[f32; 4]]| {
-            crops.iter().rposition(|c| to_screen(*c).contains(p))
-        };
-
         if resp.clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
@@ -604,23 +621,23 @@ impl NlpApp {
                 .scan
                 .crops
                 .iter()
-                .rposition(|c| multi && close_box(to_screen(*c)).contains(p));
+                .rposition(|c| multi && close_box_rect(to_screen(rect, *c)).contains(p));
             if let Some(i) = close.filter(|&i| {
-                self.scan.selected == Some(i) || hit_box(p, &self.scan.crops) == Some(i)
+                self.scan.selected == Some(i) || hit_box(rect, p, &self.scan.crops) == Some(i)
             }) {
                 self.scan.crops.remove(i);
                 self.scan.selected = None;
             } else {
-                self.scan.selected = hit_box(p, &self.scan.crops);
+                self.scan.selected = hit_box(rect, p, &self.scan.crops);
             }
         }
         if resp.drag_started()
             && let Some(p) = resp.interact_pointer_pos()
         {
             let crops = &self.scan.crops;
-            self.scan.drag = Some(if let Some((i, corner)) = hit_corner(p, crops) {
+            self.scan.drag = Some(if let Some((i, corner)) = hit_corner(rect, p, crops) {
                 Drag::Resize { i, corner }
-            } else if let Some(i) = hit_box(p, crops) {
+            } else if let Some(i) = hit_box(rect, p, crops) {
                 Drag::Move {
                     i,
                     grab: to_norm(p),
@@ -697,13 +714,21 @@ impl NlpApp {
             self.scan.crops.remove(i);
             self.scan.selected = None;
         }
+    }
 
+    fn paint_prescan_overlay(
+        &self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        resp: &egui::Response,
+        multi: bool,
+    ) {
         // Shade outside the frame (film) or dim until a box exists (flatbed), then outline.
         let p = ui.painter().with_clip_rect(rect);
         if self.scan.crops.is_empty() {
             p.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(50));
         } else if !multi {
-            let crop = to_screen(self.scan.crops[0]);
+            let crop = to_screen(rect, self.scan.crops[0]);
             for r in [
                 egui::Rect::from_min_max(rect.min, pos2(rect.max.x, crop.min.y)),
                 egui::Rect::from_min_max(pos2(rect.min.x, crop.max.y), rect.max),
@@ -720,9 +745,9 @@ impl NlpApp {
             }
         }
         let hover = resp.hover_pos();
-        let hovered_box = hover.and_then(|h| hit_box(h, &self.scan.crops));
+        let hovered_box = hover.and_then(|h| hit_box(rect, h, &self.scan.crops));
         for (i, c) in self.scan.crops.iter().enumerate() {
-            let r = to_screen(*c);
+            let r = to_screen(rect, *c);
             let active = self.scan.selected == Some(i) || hovered_box == Some(i);
             p.rect_stroke(
                 r,
@@ -741,7 +766,7 @@ impl NlpApp {
                     theme::ON_ACCENT,
                 );
                 if active {
-                    let x = close_box(r);
+                    let x = close_box_rect(r);
                     p.rect_filled(x, 3.0, egui::Color32::from_black_alpha(170));
                     p.text(
                         x.center(),
@@ -764,7 +789,7 @@ impl NlpApp {
             }
         }
         if let Some(h) = hover {
-            let cursor = match hit_corner(h, &self.scan.crops) {
+            let cursor = match hit_corner(rect, h, &self.scan.crops) {
                 Some((_, k)) if k % 2 == 0 => egui::CursorIcon::ResizeNwSe,
                 Some(_) => egui::CursorIcon::ResizeNeSw,
                 None if hovered_box.is_some() => egui::CursorIcon::Grab,
@@ -772,21 +797,22 @@ impl NlpApp {
             };
             ui.ctx().set_cursor_icon(cursor);
         }
-        if multi {
-            ui.horizontal(|ui| {
-                let n = self.scan.crops.len();
-                let text = match n {
-                    0 => "Drag to draw a box around each frame.".to_string(),
-                    1 => "1 frame boxed".to_string(),
-                    n => format!("{n} frames boxed"),
-                };
-                ui.label(RichText::new(text).color(theme::MUTED));
-                if n > 0 && ui.add(widgets::ghost("Clear boxes")).clicked() {
-                    self.scan.crops.clear();
-                    self.scan.selected = None;
-                }
-            });
-        }
+    }
+
+    fn flatbed_box_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let n = self.scan.crops.len();
+            let text = match n {
+                0 => "Drag to draw a box around each frame.".to_string(),
+                1 => "1 frame boxed".to_string(),
+                n => format!("{n} frames boxed"),
+            };
+            ui.label(RichText::new(text).color(theme::MUTED));
+            if n > 0 && ui.add(widgets::ghost("Clear boxes")).clicked() {
+                self.scan.crops.clear();
+                self.scan.selected = None;
+            }
+        });
     }
 
     fn scan_status(&self, ui: &mut egui::Ui) {
