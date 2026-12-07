@@ -110,68 +110,38 @@ pub struct RollDialog {
 pub fn film_fields(ui: &mut egui::Ui, id: &str, m: &mut FilmMetadata, notes: bool) -> bool {
     let mut changed = false;
     ui.push_id(id, |ui| {
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            ui.label(RichText::new("Film stock").small().color(theme::MUTED));
-            let w = ui.available_width();
-            changed |= widgets::stock_combo(ui, &mut m.film_stock, "Portra 400", w).changed();
-            changed |= pair(
-                ui,
-                ("ISO", &mut m.film_iso, "400"),
-                ("Shot at ISO", &mut m.shot_at_iso, "800 push"),
-            );
-            changed |= field(ui, "Developer", &mut m.developer, "C-41");
+        widgets::form_with(ui, FILM_LABEL_W, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                widgets::form_label(ui, "Film stock", "");
+                let w = ui.available_width();
+                changed |= widgets::stock_combo(ui, &mut m.film_stock, "Portra 400", w).changed();
+            });
+            changed |= widgets::form_text(ui, "ISO", &mut m.film_iso, "400");
+            changed |= widgets::form_text(ui, "Shot at ISO", &mut m.shot_at_iso, "800 push");
+            changed |= widgets::form_text(ui, "Developer", &mut m.developer, "C-41");
 
             group_heading(ui, "Camera");
-            changed |= pair(
-                ui,
-                ("Make", &mut m.camera_make, "Nikon"),
-                ("Model", &mut m.camera_model, "FM2"),
-            );
-            changed |= field(ui, "Lens", &mut m.lens, "50mm f/1.8");
-            changed |= pair(
-                ui,
-                ("Shutter", &mut m.shutter_speed, "1/125"),
-                ("Aperture", &mut m.aperture, "f/8"),
-            );
+            changed |= widgets::form_text(ui, "Make", &mut m.camera_make, "Nikon");
+            changed |= widgets::form_text(ui, "Model", &mut m.camera_model, "FM2");
+            changed |= widgets::form_text(ui, "Lens", &mut m.lens, "50mm f/1.8");
+            changed |= widgets::form_text(ui, "Shutter", &mut m.shutter_speed, "1/125");
+            changed |= widgets::form_text(ui, "Aperture", &mut m.aperture, "f/8");
             if notes {
-                changed |= field(ui, "Notes", &mut m.development_notes, "");
+                changed |= widgets::form_text(ui, "Notes", &mut m.development_notes, "");
             }
         });
     });
     changed
 }
 
-/// A muted sub-heading between the groups of film fields.
+/// Label column of the film-detail forms: short labels, so narrower than the dialogs'.
+const FILM_LABEL_W: f32 = 76.0;
+
+/// A sub-heading between the groups of film fields.
 fn group_heading(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(4.0);
-    ui.label(
-        RichText::new(title)
-            .font(theme::medium(11.5))
-            .color(theme::MUTED),
-    );
-}
-
-/// A label above a single-line field that fills its column.
-fn field(ui: &mut egui::Ui, label: &str, v: &mut String, hint: &str) -> bool {
-    ui.label(RichText::new(label).small().color(theme::MUTED));
-    ui.add(
-        egui::TextEdit::singleline(v)
-            .hint_text(hint)
-            // desired_width excludes the field's margin.
-            .desired_width(ui.available_width() - 8.0),
-    )
-    .changed()
-}
-
-/// Two short fields side by side, each `(label, value, hint)`.
-fn pair(ui: &mut egui::Ui, a: (&str, &mut String, &str), b: (&str, &mut String, &str)) -> bool {
-    let (mut changed_a, mut changed_b) = (false, false);
-    ui.columns(2, |cols| {
-        changed_a = field(&mut cols[0], a.0, a.1, a.2);
-        changed_b = field(&mut cols[1], b.0, b.1, b.2);
-    });
-    changed_a || changed_b
+    widgets::form_heading(ui, title);
 }
 
 fn folder_name(dir: &Path) -> String {
@@ -229,8 +199,7 @@ impl NlpApp {
                 ui.horizontal_centered(|ui| {
                     // The roll's name is already in the top bar (and in More
                     // details); the banner only asks what film it is.
-                    ui.label(RichText::new("New roll").font(theme::medium(13.0)));
-                    ui.label(RichText::new("· What film is it?").color(theme::MUTED));
+                    ui.label(RichText::new("Film on this roll").color(theme::MUTED));
                     ui.add_space(4.0);
                     let enter = |r: &egui::Response| {
                         r.lost_focus() && r.ctx.input(|i| i.key_pressed(egui::Key::Enter))
@@ -242,7 +211,18 @@ impl NlpApp {
                         220.0,
                     );
                     save |= enter(&r);
-                    save |= ui.add(widgets::primary("Save")).clicked();
+                    // Saving is the main action only once there is a stock to save.
+                    let has_stock = !d.info.metadata.film_stock.trim().is_empty();
+                    save |= ui
+                        .add_enabled(
+                            has_stock,
+                            if has_stock {
+                                widgets::primary("Save")
+                            } else {
+                                widgets::ghost("Save")
+                            },
+                        )
+                        .clicked();
                     more = ui
                         .add(
                             egui::Button::new(
@@ -339,7 +319,7 @@ impl NlpApp {
         let frame = egui::Frame::new()
             .fill(theme::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::LINE))
-            .corner_radius(12.0)
+            .corner_radius(theme::RADIUS_PANEL as f32)
             .inner_margin(egui::Margin::same(22))
             .shadow(ctx.global_style().visuals.window_shadow);
         let r = egui::Modal::new(egui::Id::new("roll_modal"))
@@ -358,37 +338,25 @@ impl NlpApp {
                         .color(theme::MUTED),
                 );
                 ui.add_space(14.0);
-                egui::Grid::new("roll_head")
-                    .num_columns(2)
-                    .spacing(vec2(8.0, 4.0))
-                    .min_col_width(78.0)
-                    .show(ui, |ui| {
-                        ui.label(RichText::new("Name").small().color(theme::MUTED));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut d.info.name)
-                                .desired_width(ui.available_width() - 8.0),
-                        );
-                        ui.end_row();
-                        ui.label(RichText::new("Date").small().color(theme::MUTED));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut d.info.date)
-                                .hint_text("e.g. 2026-10-01")
-                                .desired_width(ui.available_width() - 8.0),
-                        );
-                        ui.end_row();
-                    });
+                widgets::form_with(ui, FILM_LABEL_W, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    widgets::form_text(ui, "Name", &mut d.info.name, "");
+                    widgets::form_text(ui, "Date", &mut d.info.date, "e.g. 2026-10-01");
+                });
                 ui.add_space(4.0);
                 film_fields(ui, "roll_film", &mut d.info.metadata, false);
                 if let Some(source) = d.source.as_mut() {
                     ui.add_space(4.0);
-                    widgets::fl_combo(
-                        ui,
-                        "Scan source",
-                        source,
-                        Source::ALL,
-                        Source::label,
-                        "Detected from the files. Changing it converts the whole roll again.",
-                    );
+                    widgets::form_with(ui, FILM_LABEL_W, |ui| {
+                        widgets::fl_combo(
+                            ui,
+                            "Scan source",
+                            source,
+                            Source::ALL,
+                            Source::label,
+                            "Detected from the files. Changing it converts the whole roll again.",
+                        );
+                    });
                 }
                 ui.add_space(4.0);
                 ui.label(RichText::new("Notes").small().color(theme::MUTED));

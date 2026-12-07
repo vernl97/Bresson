@@ -207,12 +207,20 @@ pub fn flat_field_ui(
     flat: &mut Option<std::path::PathBuf>,
     start: Option<&std::path::Path>,
 ) {
-    ui.label(RichText::new("Flat field").small().color(theme::MUTED))
-        .on_hover_text(
-            "A frame of the bare light source (or clear film leader) shot with the same camera, \
-         lens and light. Divides out uneven light and lens falloff.",
-        );
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (col, _) = ui.allocate_exact_size(vec2(widgets::FORM_LABEL_W + 11.0, 28.0), Sense::hover());
+        let mut label_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(col)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        label_ui
+            .label(RichText::new("Flat field").color(theme::MUTED))
+            .on_hover_text(
+                "A frame of the bare light source (or clear film leader) shot with the same camera, \
+                 lens and light. Divides out uneven light and lens falloff.",
+            );
         let name = flat
             .as_ref()
             .and_then(|p| p.file_name())
@@ -946,67 +954,75 @@ pub struct ConvertDialog {
 
 /// The conversion options of the folder Convert dialog.
 pub fn conversion_fields(ui: &mut egui::Ui, s: &mut Settings, start: Option<&std::path::Path>) {
-    widgets::fl_combo(
-        ui,
-        "Image type",
-        &mut s.image_type,
-        ImageType::ALL,
-        ImageType::label,
-        "",
-    );
-    if widgets::fl_combo(
-        ui,
-        "Scan source",
-        &mut s.source,
-        Source::ALL,
-        Source::label,
-        "",
-    ) {
-        s.film_base = match s.source {
-            Source::TifScan | Source::LinearScan => FilmBase::Off,
-            _ => FilmBase::Auto,
-        };
-    }
-    ui.add(
-        egui::Label::new(
-            RichText::new(source_instructions(s.source))
-                .small()
-                .color(theme::FAINT),
-        )
-        .wrap(),
-    );
-    ui.add_space(6.0);
-    widgets::fl_combo(
-        ui,
-        "Colour model",
-        &mut s.color_model,
-        ColorModel::ALL,
-        ColorModel::label,
-        "Basic: neutral · Frontier: teal-blues, golden yellows, warm skin · Noritsu: cleaner and cooler · B+W: monochrome · None: no calibration",
-    );
-    crosstalk_ui(ui, s);
-    widgets::fl_combo(
-        ui,
-        "Film base",
-        &mut s.film_base,
-        FilmBase::ALL,
-        FilmBase::label,
-        "Neutralises the orange mask before analysis. Sampled uses each frame's own border sample.",
-    );
-    flat_field_ui(ui, &mut s.flat_field, start);
-    ui.add_space(4.0);
-    widgets::fl_combo(
-        ui,
-        "White balance",
-        &mut s.wb_mode,
-        WbMode::ALL,
-        WbMode::label,
-        "",
-    );
-    ui.add_space(6.0);
-    widgets::checkbox(ui, &mut s.auto_crop, "Auto-crop frames").on_hover_text(
-        "Find each uncropped frame inside the film rebate and holder, and straighten it",
-    );
+    widgets::form(ui, |ui| {
+        widgets::form_heading(ui, "Scan");
+        widgets::fl_combo(
+            ui,
+            "Image type",
+            &mut s.image_type,
+            ImageType::ALL,
+            ImageType::label,
+            "",
+        );
+        if widgets::fl_combo(
+            ui,
+            "Scan source",
+            &mut s.source,
+            Source::ALL,
+            Source::label,
+            "",
+        ) {
+            s.film_base = match s.source {
+                Source::TifScan | Source::LinearScan => FilmBase::Off,
+                _ => FilmBase::Auto,
+            };
+        }
+        ui.horizontal(|ui| {
+            ui.add_space(widgets::FORM_LABEL_W + 11.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(source_instructions(s.source))
+                        .small()
+                        .color(theme::FAINT),
+                )
+                .wrap(),
+            );
+        });
+        widgets::form_heading(ui, "Print");
+        widgets::fl_combo(
+            ui,
+            "White balance",
+            &mut s.wb_mode,
+            WbMode::ALL,
+            WbMode::label,
+            "",
+        );
+        widgets::fl_combo(
+            ui,
+            "Colour model",
+            &mut s.color_model,
+            ColorModel::ALL,
+            ColorModel::label,
+            "Basic: neutral · Frontier: teal-blues, golden yellows, warm skin · Noritsu: cleaner and cooler · B+W: monochrome · None: no calibration",
+        );
+        ui.add_space(6.0);
+        widgets::checkbox(ui, &mut s.auto_crop, "Auto-crop frames").on_hover_text(
+            "Find each uncropped frame inside the film rebate and holder, and straighten it",
+        );
+        if widgets::form_disclosure(ui, "Film base and dye correction", false) {
+            ui.add_space(4.0);
+            crosstalk_ui(ui, s);
+            widgets::fl_combo(
+                ui,
+                "Film base",
+                &mut s.film_base,
+                FilmBase::ALL,
+                FilmBase::label,
+                "Neutralises the orange mask before analysis. Sampled uses each frame's own border sample.",
+            );
+            flat_field_ui(ui, &mut s.flat_field, start);
+        }
+    });
 }
 
 impl NlpApp {
@@ -1041,7 +1057,7 @@ impl NlpApp {
         let frame = egui::Frame::new()
             .fill(theme::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::LINE))
-            .corner_radius(12.0)
+            .corner_radius(theme::RADIUS_PANEL as f32)
             .inner_margin(egui::Margin::same(22))
             .shadow(ctx.global_style().visuals.window_shadow);
         let r = egui::Modal::new(egui::Id::new("convert_modal"))
@@ -1068,14 +1084,16 @@ impl NlpApp {
                     );
                 }
                 if d.as_roll {
-                    widgets::fl_combo(
-                        ui,
-                        "Roll process",
-                        &mut d.settings.roll_mode,
-                        RollMode::ALL,
-                        RollMode::label,
-                        "Both use the film's channel slopes from the roll. Lab: each frame's own colour and density, like a lab scanner · Darkroom: the whole roll at one colour balance and one exposure",
-                    );
+                    widgets::form(ui, |ui| {
+                        widgets::fl_combo(
+                            ui,
+                            "Roll process",
+                            &mut d.settings.roll_mode,
+                            RollMode::ALL,
+                            RollMode::label,
+                            "Both use the film's channel slopes from the roll. Lab: each frame's own colour and density, like a lab scanner · Darkroom: the whole roll at one colour balance and one exposure",
+                        );
+                    });
                 }
                 ui.add_space(22.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1135,7 +1153,7 @@ impl NlpApp {
         let frame = egui::Frame::new()
             .fill(theme::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::LINE))
-            .corner_radius(12.0)
+            .corner_radius(theme::RADIUS_PANEL as f32)
             .inner_margin(egui::Margin::same(22))
             .shadow(ctx.global_style().visuals.window_shadow);
         let r = egui::Modal::new(egui::Id::new("exposure_variance_modal"))
@@ -1199,10 +1217,17 @@ fn filter_tab(ui: &mut egui::Ui, on: bool, label: &str) -> egui::Response {
     );
     let (rect, resp) = ui.allocate_exact_size(g.size() + vec2(20.0, 10.0), Sense::click());
     let p = ui.painter();
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hot"), resp.hovered(), 0.1);
     if on {
         p.rect_filled(rect, rect.height() / 2.0, theme::SURFACE);
-    } else if resp.hovered() {
-        p.rect_filled(rect, rect.height() / 2.0, theme::HOVER.gamma_multiply(0.5));
+    } else if t > 0.0 {
+        p.rect_filled(
+            rect,
+            rect.height() / 2.0,
+            theme::HOVER.gamma_multiply(0.5 * t),
+        );
     }
     let col = if on || resp.hovered() {
         theme::TEXT

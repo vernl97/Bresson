@@ -161,73 +161,69 @@ impl NlpApp {
         ui.add_space(2.0);
     }
 
-    /// The tool strip under the histogram: Crop, Heal, Dodge & burn, and a placeholder
-    /// for a tool to come.
+    /// The tool strip under the histogram: Crop, Heal, Dodge & burn.
     fn tool_strip(&mut self, ui: &mut egui::Ui, i: usize) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            let n = 4.0;
-            let size = vec2((ui.available_width() - 2.0 * (n - 1.0)) / n, 36.0);
-            let cropping = self.editor.crop().is_some();
-            if widgets::sized_icon_button(
-                ui,
-                Icon::Crop,
-                "Crop & straighten (C)",
-                cropping,
-                true,
-                None,
-                size,
-                3.0,
-            )
-            .clicked()
-            {
-                if cropping {
-                    self.apply_crop(i);
-                } else {
-                    self.enter_crop(i);
-                }
-            }
-            let healing = self.editor.heal().is_some();
-            if widgets::sized_icon_button(
-                ui,
-                Icon::Heal,
-                "Spot healing: remove dust and scratches (Q)",
-                healing,
-                true,
-                None,
-                size,
-                3.0,
-            )
-            .clicked()
-            {
-                self.toggle_heal(i);
-            }
-            let burning = self.editor.burn().is_some();
-            if widgets::sized_icon_button(
-                ui,
-                Icon::Burn,
-                "Dodge & burn: lighten or darken areas by hand (K)",
-                burning,
-                true,
-                None,
-                size,
-                3.0,
-            )
-            .clicked()
-            {
-                self.toggle_burn(i);
-            }
-            widgets::sized_icon_button(
-                ui,
-                Icon::Placeholder,
-                "Tool 4 (coming soon)",
-                false,
-                false,
-                None,
-                size,
-                3.0,
-            );
-        });
+        // The tools sit in one inset tray, like the segmented controls.
+        egui::Frame::new()
+            .fill(theme::BG)
+            .corner_radius(theme::RADIUS as f32 + 1.0)
+            .inner_margin(2.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let n = 3.0;
+                    let size = vec2((ui.available_width() - 2.0 * (n - 1.0)) / n, 32.0);
+                    let cropping = self.editor.crop().is_some();
+                    if widgets::sized_icon_button(
+                        ui,
+                        Icon::Crop,
+                        "Crop & straighten (C)",
+                        cropping,
+                        true,
+                        None,
+                        size,
+                        3.0,
+                    )
+                    .clicked()
+                    {
+                        if cropping {
+                            self.apply_crop(i);
+                        } else {
+                            self.enter_crop(i);
+                        }
+                    }
+                    let healing = self.editor.heal().is_some();
+                    if widgets::sized_icon_button(
+                        ui,
+                        Icon::Heal,
+                        "Spot healing: remove dust and scratches (Q)",
+                        healing,
+                        true,
+                        None,
+                        size,
+                        3.0,
+                    )
+                    .clicked()
+                    {
+                        self.toggle_heal(i);
+                    }
+                    let burning = self.editor.burn().is_some();
+                    if widgets::sized_icon_button(
+                        ui,
+                        Icon::Burn,
+                        "Dodge & burn: lighten or darken areas by hand (K)",
+                        burning,
+                        true,
+                        None,
+                        size,
+                        3.0,
+                    )
+                    .clicked()
+                    {
+                        self.toggle_burn(i);
+                    }
+                });
+            });
         ui.add_space(2.0);
     }
 
@@ -342,7 +338,7 @@ impl NlpApp {
         let frame = egui::Frame::new()
             .fill(theme::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::LINE))
-            .corner_radius(12.0)
+            .corner_radius(theme::RADIUS_PANEL as f32)
             .inner_margin(egui::Margin::same(22))
             .shadow(ui.ctx().global_style().visuals.window_shadow);
         let r = egui::Modal::new(egui::Id::new("film_modal"))

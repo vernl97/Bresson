@@ -564,8 +564,7 @@ impl NlpApp {
 
         // Space-drag pans a zoomed picture, as in the dodge & burn brush.
         let space = ui.input(|inp| inp.key_down(egui::Key::Space));
-        let panning =
-            space && self.editor.zoom.is_some() && h.drag.is_none() && h.paint.is_none();
+        let panning = space && self.editor.zoom.is_some() && h.drag.is_none() && h.paint.is_none();
         let brush = canvas.screen_radius(h.radius);
         if resp.drag_started()
             && !panning
@@ -665,7 +664,11 @@ impl NlpApp {
             }
         }
         if let Some(paint) = &h.paint {
-            let pts: Vec<egui::Pos2> = paint.points.iter().map(|uv| canvas.to_screen(*uv)).collect();
+            let pts: Vec<egui::Pos2> = paint
+                .points
+                .iter()
+                .map(|uv| canvas.to_screen(*uv))
+                .collect();
             outline(&p, &pts, brush, Color32::WHITE, 1.5);
         }
         match hovered.map(|(_, grab, _)| grab) {
@@ -689,7 +692,11 @@ impl NlpApp {
             } else {
                 "Click a speck or paint over a hair to heal it · [ ] change the size"
             };
-            pill(ui.painter(), pos2(avail.center().x, avail.top() + 22.0), hint);
+            pill(
+                ui.painter(),
+                pos2(avail.center().x, avail.top() + 22.0),
+                hint,
+            );
         }
 
         let clicked = resp
@@ -724,7 +731,10 @@ impl NlpApp {
 
 /// A spot's brush centres on screen.
 fn spot_on_screen(canvas: &CanvasMap, spot: &HealSpot) -> Vec<egui::Pos2> {
-    spot.points().iter().map(|uv| canvas.to_screen(*uv)).collect()
+    spot.points()
+        .iter()
+        .map(|uv| canvas.to_screen(*uv))
+        .collect()
 }
 
 /// Where a spot is copied from: its shape moved to `from`.

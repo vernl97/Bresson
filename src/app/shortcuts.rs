@@ -60,7 +60,10 @@ impl NlpApp {
                     ("[ ]".into(), "Spot or brush size"),
                     (k(none, Key::O), "Dodge & burn overlay, while brushing"),
                     ("Alt-drag".into(), "Burn while dodging, and back"),
-                    ("Space-drag".into(), "Pan while healing or brushing, zoomed in"),
+                    (
+                        "Space-drag".into(),
+                        "Pan while healing or brushing, zoomed in",
+                    ),
                     (k(none, Key::H), "Flip horizontally"),
                     (k(none, Key::F), "Show / hide the filmstrip"),
                     (k(none, Key::I), "Show / hide the image info"),
@@ -86,7 +89,7 @@ impl NlpApp {
         let frame = egui::Frame::new()
             .fill(theme::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::LINE))
-            .corner_radius(12.0)
+            .corner_radius(theme::RADIUS_PANEL as f32)
             .inner_margin(egui::Margin::same(22))
             .shadow(ctx.global_style().visuals.window_shadow);
         let r = egui::Modal::new(egui::Id::new("shortcuts_modal"))

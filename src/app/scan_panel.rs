@@ -738,7 +738,7 @@ impl NlpApp {
                     egui::Align2::CENTER_CENTER,
                     format!("{}", i + 1),
                     egui::FontId::proportional(11.0),
-                    egui::Color32::WHITE,
+                    theme::ON_ACCENT,
                 );
                 if active {
                     let x = close_box(r);

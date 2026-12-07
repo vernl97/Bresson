@@ -177,7 +177,10 @@ impl Polyline {
     pub fn new(pts: Vec<[f32; 2]>, reach: f32) -> Self {
         let cell = reach.max(4.0);
         let mut grid: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
-        let segs = pts.len().saturating_sub(1).max(usize::from(!pts.is_empty()));
+        let segs = pts
+            .len()
+            .saturating_sub(1)
+            .max(usize::from(!pts.is_empty()));
         for k in 0..segs {
             let (a, b) = (pts[k], pts[(k + 1).min(pts.len() - 1)]);
             let cx0 = ((a[0].min(b[0]) - reach) / cell).floor() as i32;
@@ -369,7 +372,10 @@ pub fn find_source(
             .map(|o| [o[0] * w as f32, o[1] * h as f32])
             .collect()
     } else {
-        vec![path.first().map_or([0.0; 2], |o| [o[0] * w as f32, o[1] * h as f32])]
+        vec![
+            path.first()
+                .map_or([0.0; 2], |o| [o[0] * w as f32, o[1] * h as f32]),
+        ]
     };
     let stroke = rel.len() > 1;
     let line = Polyline::new(rel.clone(), 2.5 * r + 1.0);
@@ -797,7 +803,10 @@ mod tests {
         let pts: Vec<[f32; 2]> = (0..=10)
             .map(|k| {
                 let t = k as f32 / 10.0;
-                [(100.0 + 200.0 * t + 0.5) / W as f32, (150.5 + 30.0 * t) / H as f32]
+                [
+                    (100.0 + 200.0 * t + 0.5) / W as f32,
+                    (150.5 + 30.0 * t) / H as f32,
+                ]
             })
             .collect();
         let (at, path) = HealSpot::stroke(&pts);
@@ -810,7 +819,10 @@ mod tests {
             .collect();
         let line = Polyline::new(px.clone(), 40.0);
         for p in resample(&px, 2.0) {
-            assert!(line.dist([p[0] + dx, p[1] + dy]) >= 19.9, "the source overlaps the stroke");
+            assert!(
+                line.dist([p[0] + dx, p[1] + dy]) >= 19.9,
+                "the source overlaps the stroke"
+            );
             let (x, y) = (p[0] + dx, p[1] + dy);
             assert!(x >= 8.0 && y >= 8.0 && x <= W as f32 - 9.0 && y <= H as f32 - 9.0);
         }

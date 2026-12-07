@@ -262,7 +262,10 @@ impl HealSpot {
             }
         }
         let at = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-        let path = points.iter().map(|p| [p[0] - at[0], p[1] - at[1]]).collect();
+        let path = points
+            .iter()
+            .map(|p| [p[0] - at[0], p[1] - at[1]])
+            .collect();
         (at, path)
     }
 }

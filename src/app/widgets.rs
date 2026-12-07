@@ -12,9 +12,9 @@ pub mod theme {
     use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Shadow, Stroke};
 
     /// App chrome behind everything.
-    pub const BG: Color32 = Color32::from_rgb(28, 28, 30);
+    pub const BG: Color32 = Color32::from_rgb(23, 23, 26);
     /// Toolbars and the sidebar.
-    pub const PANEL: Color32 = Color32::from_rgb(35, 35, 38);
+    pub const PANEL: Color32 = Color32::from_rgb(32, 32, 36);
     /// Neutral surround for judging the image.
     pub const CANVAS: Color32 = Color32::from_rgb(43, 43, 43);
     /// Inputs, buttons, selected states.
@@ -25,19 +25,35 @@ pub mod theme {
     pub const LINE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
     pub const TEXT: Color32 = Color32::from_rgb(232, 232, 234);
     /// 4.8:1 on the canvas grey, the lightest ground it sits on at rest.
-    pub const MUTED: Color32 = Color32::from_rgb(150, 150, 155);
-    pub const FAINT: Color32 = Color32::from_rgb(90, 90, 96);
+    pub const MUTED: Color32 = Color32::from_rgb(156, 156, 162);
+    pub const FAINT: Color32 = Color32::from_rgb(104, 104, 110);
     pub const TRACK: Color32 = Color32::from_rgb(64, 64, 70);
     /// Slider tracks: 3:1 against the panel, as WCAG asks of controls.
     pub const SLIDER_TRACK: Color32 = Color32::from_rgb(108, 108, 112);
-    pub const ACCENT: Color32 = Color32::from_rgb(76, 141, 255);
-    /// The accent behind white text: 4.7:1, where `ACCENT` only reaches 3.2:1.
-    pub const ACCENT_FILL: Color32 = Color32::from_rgb(47, 111, 224);
+    /// The UI has no hue of its own, so it never tints the picture it frames:
+    /// selection, fills and the primary button are paper white. Colour is for
+    /// state only (`OK`, `WARN`, `ERR`).
+    pub const ACCENT: Color32 = Color32::from_rgb(226, 226, 230);
+    /// Primary button fill, with `ON_ACCENT` text: 14:1.
+    pub const ACCENT_FILL: Color32 = Color32::from_rgb(236, 236, 239);
+    /// Text and marks on `ACCENT_FILL`.
+    pub const ON_ACCENT: Color32 = Color32::from_rgb(23, 23, 26);
+    /// Corner radius of controls (buttons, inputs, tabs); panels and dialogs use `RADIUS_PANEL`.
+    pub const RADIUS: u8 = 5;
+    pub const RADIUS_PANEL: u8 = 10;
     pub const OK: Color32 = Color32::from_rgb(98, 186, 120);
     pub const WARN: Color32 = Color32::from_rgb(222, 168, 72);
     pub const ERR: Color32 = Color32::from_rgb(236, 96, 84);
 
     const MEDIUM: &str = "medium";
+    const TABULAR: &str = "tabular";
+
+    /// Inter Regular with its tabular figures (`tnum`) in place of the
+    /// proportional ones (egui can't switch OpenType features), so numbers
+    /// keep their width as a value is dragged. Derived from Inter under the OFL.
+    pub fn tabular(size: f32) -> FontId {
+        FontId::new(size, FontFamily::Name(TABULAR.into()))
+    }
 
     /// Inter Medium at `size` (titles, section headers).
     pub fn medium(size: f32) -> FontId {
@@ -60,12 +76,21 @@ pub mod theme {
                 "../../assets/fonts/Inter-Medium.ttf"
             ))),
         );
+        f.font_data.insert(
+            "Inter-Tabular".into(),
+            Arc::new(egui::FontData::from_static(include_bytes!(
+                "../../assets/fonts/Inter-Tabular.ttf"
+            ))),
+        );
         let prop = f.families.entry(FontFamily::Proportional).or_default();
         let fallback = prop.clone();
         prop.insert(0, "Inter".into());
+        let mut tabular = vec!["Inter-Tabular".to_string()];
+        tabular.extend(fallback.clone());
         let mut medium = vec!["Inter-Medium".to_string()];
         medium.extend(fallback);
         f.families.insert(FontFamily::Name(MEDIUM.into()), medium);
+        f.families.insert(FontFamily::Name(TABULAR.into()), tabular);
         ctx.set_fonts(f);
     }
 
@@ -85,10 +110,11 @@ pub mod theme {
         v.disabled_alpha = 0.4;
         v.warn_fg_color = WARN;
         v.error_fg_color = ERR;
-        v.selection.bg_fill = ACCENT.gamma_multiply(0.55);
-        v.selection.stroke = Stroke::new(1.0, TEXT);
-        v.window_corner_radius = CornerRadius::same(12);
-        v.menu_corner_radius = CornerRadius::same(8);
+        // Text selection is a mid grey; the stroke is the keyboard focus ring.
+        v.selection.bg_fill = Color32::from_rgb(88, 88, 98);
+        v.selection.stroke = Stroke::new(1.5, ACCENT);
+        v.window_corner_radius = CornerRadius::same(RADIUS_PANEL);
+        v.menu_corner_radius = CornerRadius::same(7);
         v.window_shadow = Shadow {
             offset: [0, 10],
             blur: 32,
@@ -130,7 +156,7 @@ pub mod theme {
             &mut w.active,
             &mut w.open,
         ] {
-            s.corner_radius = CornerRadius::same(6);
+            s.corner_radius = CornerRadius::same(RADIUS);
             s.expansion = 0.0;
         }
         v
@@ -153,8 +179,8 @@ pub mod theme {
             for (style, font) in [
                 (Body, FontId::proportional(13.0)),
                 (Button, FontId::proportional(13.0)),
-                (Small, FontId::proportional(11.0)),
-                (Heading, medium(17.0)),
+                (Small, FontId::proportional(11.5)),
+                (Heading, medium(16.0)),
                 (Monospace, FontId::monospace(12.0)),
             ] {
                 s.text_styles.insert(style, font);
@@ -177,17 +203,17 @@ pub fn primary<'a>(text: &str) -> egui::Button<'a> {
     egui::Button::new(
         egui::RichText::new(text)
             .font(theme::medium(13.0))
-            .color(Color32::WHITE),
+            .color(theme::ON_ACCENT),
     )
     .fill(theme::ACCENT_FILL)
-    .corner_radius(6.0)
+    .corner_radius(theme::RADIUS as f32)
     .min_size(egui::vec2(0.0, 28.0))
 }
 
 /// Quiet secondary button.
 pub fn ghost<'a>(text: &str) -> egui::Button<'a> {
     egui::Button::new(egui::RichText::new(text).color(theme::TEXT))
-        .corner_radius(6.0)
+        .corner_radius(theme::RADIUS as f32)
         .min_size(egui::vec2(0.0, 28.0))
 }
 
@@ -225,7 +251,7 @@ pub fn histogram(
         },
     );
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 6.0, theme::BG);
+    p.rect_filled(rect, theme::RADIUS as f32, theme::BG);
     // Clipping corners: shadows left, highlights right. They are buttons.
     let corners = [
         Rect::from_min_size(rect.left_top(), egui::vec2(16.0, 16.0)),
@@ -429,7 +455,7 @@ pub struct HistEvent {
 pub fn curves_plot(ui: &mut Ui, samples: &[[f32; 4]], size: egui::Vec2) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 6.0, theme::BG);
+    p.rect_filled(rect, theme::RADIUS as f32, theme::BG);
     for i in 1..4 {
         let t = i as f32 / 4.0;
         let s = egui::Stroke::new(1.0, theme::LINE);
@@ -518,8 +544,6 @@ pub enum Icon {
     /// The crop's aspect lock, closed and open.
     Lock,
     Unlock,
-    /// A stand-in glyph for tools that are not built yet.
-    Placeholder,
 }
 
 fn arc(c: egui::Pos2, r: f32, a0: f32, a1: f32, n: usize) -> Vec<egui::Pos2> {
@@ -751,14 +775,6 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             ));
             p.add(line(shackle));
         }
-        Icon::Placeholder => {
-            p.rect_stroke(
-                Rect::from_center_size(c, vec2(14.0 * s, 14.0 * s)),
-                3.0,
-                st,
-                egui::StrokeKind::Middle,
-            );
-        }
         Icon::Reject => {
             p.circle_stroke(c, 7.0 * s, st);
             p.line_segment([q(-4.9, -4.9), q(4.9, 4.9)], st);
@@ -841,10 +857,14 @@ pub fn sized_icon_button(
     );
     let p = ui.painter();
     let hot = resp.hovered() && enabled;
+    // Hover fades in over 100 ms rather than snapping.
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hot"), hot, 0.1);
     if selected {
-        p.rect_filled(rect, 6.0, theme::HOVER);
-    } else if hot {
-        p.rect_filled(rect, 6.0, theme::SURFACE);
+        p.rect_filled(rect, theme::RADIUS as f32, theme::HOVER);
+    } else if t > 0.0 {
+        p.rect_filled(rect, theme::RADIUS as f32, theme::SURFACE.gamma_multiply(t));
     }
     let col = match (enabled, tint) {
         (false, _) => theme::FAINT,
@@ -867,7 +887,110 @@ pub fn combo(id: impl std::hash::Hash + std::fmt::Debug) -> egui::ComboBox {
     })
 }
 
-/// Label-above dropdown, full width.
+/// Width of the label column in dialog forms (see [`form`]).
+pub const FORM_LABEL_W: f32 = 118.0;
+
+fn form_label_w(ui: &Ui) -> Option<f32> {
+    ui.data(|d| d.get_temp::<f32>(egui::Id::new("form_label_w")))
+}
+
+/// Lay out `add` as a form: every dropdown and slider puts its label in one
+/// left-aligned column and its control in the next, so a dialog reads as one
+/// grid instead of stacked labels beside inline sliders.
+pub fn form<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    form_with(ui, FORM_LABEL_W, add)
+}
+
+/// [`form`] with a label column `w` wide, for forms of short labels.
+pub fn form_with<R>(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = egui::Id::new("form_label_w");
+    ui.data_mut(|d| d.insert_temp(id, w));
+    let r = add(ui);
+    ui.data_mut(|d| d.remove::<f32>(id));
+    r
+}
+
+/// The label column of a form row: allocates it at the row's cursor and
+/// writes `label` in it, so the control that follows starts at the column's end.
+pub fn form_label(ui: &mut Ui, label: &str, tip: &str) {
+    let w = form_label_w(ui).unwrap_or(FORM_LABEL_W);
+    let (col, _) = ui.allocate_exact_size(egui::vec2(w + TRACK_GAP, 28.0), Sense::hover());
+    // A child ui, so the row's cursor stays at the end of the column.
+    let mut label_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(col)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let l = label_ui.label(egui::RichText::new(label).color(theme::MUTED));
+    if !tip.is_empty() {
+        l.on_hover_text(tip);
+    }
+}
+
+/// A single-line text field in a form row: label column, then the field.
+pub fn form_text(ui: &mut Ui, label: &str, v: &mut String, hint: &str) -> bool {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        form_label(ui, label, "");
+        ui.add(
+            egui::TextEdit::singleline(v)
+                .hint_text(hint)
+                .desired_width(ui.available_width() - 4.0),
+        )
+        .changed()
+    })
+    .inner
+}
+
+/// A form group's title: quiet, medium weight, with room above.
+pub fn form_heading(ui: &mut Ui, title: &str) {
+    ui.add_space(10.0);
+    ui.label(
+        egui::RichText::new(title)
+            .font(theme::medium(12.0))
+            .color(theme::TEXT),
+    );
+    ui.add_space(2.0);
+}
+
+/// A collapsible group at the foot of a form: a chevron and a title that
+/// open on click; remembered per title. Returns whether it is open.
+pub fn form_disclosure(ui: &mut Ui, title: &str, default_open: bool) -> bool {
+    let id = ui.make_persistent_id(("disclosure", title));
+    let mut open = ui.data_mut(|d| *d.get_persisted_mut_or(id, default_open));
+    ui.add_space(8.0);
+    let g = ui
+        .painter()
+        .layout_no_wrap(title.to_string(), theme::medium(12.0), theme::TEXT);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 22.0, 22.0), Sense::click());
+    let col = if resp.hovered() {
+        theme::TEXT
+    } else {
+        theme::MUTED
+    };
+    chevron(
+        ui.painter(),
+        egui::pos2(rect.left() + 5.0, rect.center().y),
+        open,
+        col,
+    );
+    ui.painter().galley_with_override_text_color(
+        egui::pos2(rect.left() + 16.0, rect.center().y - g.size().y / 2.0),
+        g,
+        col,
+    );
+    if resp
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        open = !open;
+        ui.data_mut(|d| d.insert_persisted(id, open));
+    }
+    open
+}
+
+/// Dropdown with its label: above it, full width, in the sidebar; in a
+/// [`form`], in the label column with the box beside it.
 pub fn fl_combo<T: Copy + PartialEq>(
     ui: &mut Ui,
     label: &str,
@@ -877,24 +1000,36 @@ pub fn fl_combo<T: Copy + PartialEq>(
     tip: &str,
 ) -> bool {
     let mut changed = false;
+    let in_form = form_label_w(ui);
+    let mut show = |ui: &mut Ui| {
+        combo(("fl_combo", label, std::any::type_name::<T>(), ui.id()))
+            .width((ui.available_width() - 4.0).max(60.0))
+            .height(400.0)
+            .selected_text(name(*v))
+            .show_ui(ui, |ui| {
+                for &o in all {
+                    if ui.selectable_label(*v == o, name(o)).clicked() && *v != o {
+                        *v = o;
+                        changed = true;
+                    }
+                }
+            });
+    };
+    if in_form.is_some() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            form_label(ui, label, tip);
+            show(ui);
+        });
+        return changed;
+    }
     if !label.is_empty() {
         let l = ui.label(egui::RichText::new(label).small().color(theme::MUTED));
         if !tip.is_empty() {
             l.on_hover_text(tip);
         }
     }
-    combo(("fl_combo", label, std::any::type_name::<T>(), ui.id()))
-        .width((ui.available_width() - 4.0).max(60.0))
-        .height(400.0)
-        .selected_text(name(*v))
-        .show_ui(ui, |ui| {
-            for &o in all {
-                if ui.selectable_label(*v == o, name(o)).clicked() && *v != o {
-                    *v = o;
-                    changed = true;
-                }
-            }
-        });
+    show(ui);
     ui.add_space(4.0);
     changed
 }
@@ -1046,13 +1181,19 @@ fn slider_row(
         egui::vec2(ui.available_width(), 24.0),
         Sense::click_and_drag(),
     );
-    let label_rect = Rect::from_min_size(row.min, egui::vec2(LABEL_W, row.height()));
+    let form_w = form_label_w(ui);
+    let label_w = form_w.unwrap_or(LABEL_W);
+    let label_rect = Rect::from_min_size(row.min, egui::vec2(label_w, row.height()));
     let value_rect = Rect::from_min_max(egui::pos2(row.right() - VALUE_W, row.top()), row.max);
     let label_left = ui
         .scope_builder(
             egui::UiBuilder::new()
                 .max_rect(label_rect)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                .layout(if form_w.is_some() {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                } else {
+                    egui::Layout::right_to_left(egui::Align::Center)
+                }),
             |ui| {
                 let l = ui.add(
                     egui::Label::new(egui::RichText::new(label).color(if modified {
@@ -1077,7 +1218,7 @@ fn slider_row(
             },
         )
         .inner;
-    if auto && !modified {
+    if auto && !modified && form_w.is_none() {
         ui.painter().text(
             egui::pos2(label_left - 6.0, row.center().y),
             egui::Align2::RIGHT_CENTER,
@@ -1088,7 +1229,7 @@ fn slider_row(
     }
     // A dot left of the label marks the edit; hovering the row turns it into
     // a reset button, like the section headers.
-    if modified {
+    if modified && form_w.is_none() {
         let c = egui::pos2(label_left - 9.0, row.center().y);
         let hit = Rect::from_center_size(c, egui::vec2(16.0, row.height()));
         let p = ui.painter().with_clip_rect(bleed(row));
@@ -1146,6 +1287,10 @@ fn slider_row(
                 w.bg_fill = Color32::TRANSPARENT;
             }
             vis.inactive.fg_stroke.color = theme::MUTED;
+            // Test harnesses and the like may not have installed the app's fonts.
+            if ui.fonts(|f| f.families().contains(&theme::tabular(13.0).family)) {
+                ui.style_mut().override_font_id = Some(theme::tabular(13.0));
+            }
             let dv = egui::DragValue::new(v)
                 .speed((hi - lo) as f64 / 400.0)
                 .max_decimals(decimals)
@@ -1321,7 +1466,7 @@ pub fn segmented_locked<T: Copy + PartialEq>(
     let w = (ui.available_width() - 4.0) / items.len() as f32;
     egui::Frame::new()
         .fill(theme::BG)
-        .corner_radius(7.0)
+        .corner_radius(theme::RADIUS as f32 + 1.0)
         .inner_margin(2.0)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -1343,7 +1488,8 @@ pub fn segmented_locked<T: Copy + PartialEq>(
                         resp
                     };
                     if sel {
-                        ui.painter().rect_filled(rect, 6.0, theme::HOVER);
+                        ui.painter()
+                            .rect_filled(rect, theme::RADIUS as f32, theme::HOVER);
                     }
                     let hot = resp.hovered() && !is_locked;
                     ui.painter().text(
@@ -1371,13 +1517,6 @@ pub fn segmented_locked<T: Copy + PartialEq>(
             });
         });
     changed
-}
-
-/// Collapsible section header with a chevron, starting collapsed when
-/// `default_open` is false. Returns whether the section is open; the state
-/// is remembered per title.
-pub fn fold_with(ui: &mut Ui, title: &str, default_open: bool) -> bool {
-    fold_section(ui, title, default_open, false).0
 }
 
 /// The next section header follows flush, with no open-section spacing.
@@ -1442,7 +1581,7 @@ pub fn fold_section(ui: &mut Ui, title: &str, default_open: bool, modified: bool
         rect.right_center() - egui::vec2(18.0, 0.0),
         egui::Align2::RIGHT_CENTER,
         title,
-        theme::medium(14.5),
+        theme::medium(13.5),
         theme::TEXT,
     );
     if modified {
@@ -1647,7 +1786,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str) -> egui::Response {
                     b.center() + egui::vec2(-1.0, 2.8),
                     b.center() + egui::vec2(3.6, -2.6),
                 ],
-                egui::Stroke::new(1.8, Color32::WHITE),
+                egui::Stroke::new(1.8, theme::ON_ACCENT),
             ));
         } else {
             p.rect(
@@ -1668,7 +1807,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str) -> egui::Response {
     resp
 }
 
-const ACCENT_HOVER: Color32 = Color32::from_rgb(102, 158, 255);
+const ACCENT_HOVER: Color32 = Color32::WHITE;
 
 /// Small line chevron centred on `c`: pointing down when `down`, else right.
 pub fn chevron(p: &egui::Painter, c: egui::Pos2, down: bool, color: Color32) {

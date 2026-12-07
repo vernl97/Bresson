@@ -859,7 +859,7 @@ impl NlpApp {
         let frame = egui::Frame::new()
             .fill(theme::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::LINE))
-            .corner_radius(12.0)
+            .corner_radius(theme::RADIUS_PANEL as f32)
             .inner_margin(egui::Margin::same(22))
             .shadow(ctx.global_style().visuals.window_shadow);
         let r = egui::Modal::new(egui::Id::new("export_modal"))
@@ -890,9 +890,10 @@ impl NlpApp {
                 ui.add_space(16.0);
 
                 let ex = &mut self.defaults.export;
-                ui.columns(2, |cols| {
+                widgets::form(ui, |ui| {
+                {
                     save |= widgets::fl_combo(
-                        &mut cols[0],
+                        ui,
                         "Format",
                         &mut ex.format,
                         ExportFormat::ALL,
@@ -900,14 +901,14 @@ impl NlpApp {
                         "",
                     );
                     save |= widgets::fl_combo(
-                        &mut cols[1],
+                        ui,
                         "Colour space",
                         &mut ex.space,
                         OutputSpace::ALL,
                         OutputSpace::label,
                         "",
                     );
-                });
+                }
 
                 if ex.format == ExportFormat::Jpeg {
                     ui.add_space(6.0);
@@ -938,13 +939,9 @@ impl NlpApp {
                     crate::engine::settings::Sharpening::label,
                     "Applied to the exported file only. Leave As Set uses the frame's own setting.",
                 );
+                });
 
                 ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("Destination")
-                        .small()
-                        .color(theme::MUTED),
-                );
                 let dest_name = |custom: bool, p: Placement| match (custom, p) {
                     (true, _) => "Custom folder",
                     (false, Placement::Subfolder) => "Subfolder next to the scans",
@@ -952,6 +949,9 @@ impl NlpApp {
                 };
                 let custom = custom_dir.is_some();
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    widgets::form_label(ui, "Destination", "");
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     widgets::combo("export_dest")
                         .width(if !custom && ex.placement == Placement::Subfolder {
                             220.0
@@ -1004,10 +1004,13 @@ impl NlpApp {
                     },
                 );
                 let dest = dest.parent().unwrap_or(&scan_dir).display().to_string();
-                widgets::path_label(ui, &dest);
+                ui.horizontal(|ui| {
+                    ui.add_space(widgets::FORM_LABEL_W + 11.0);
+                    widgets::path_label(ui, &dest);
+                });
 
                 ui.add_space(10.0);
-                if widgets::fold_with(ui, "Size, file name and presets", false) {
+                if widgets::form_disclosure(ui, "Size, file name and presets", false) {
                     let current = presets.iter().position(|p| p.matches(ex));
                     ui.label(egui::RichText::new("Preset").small().color(theme::MUTED));
                     ui.horizontal(|ui| {
@@ -2552,7 +2555,11 @@ mod ui_tests {
             h.hover_at(egui::pos2(260.0 + 160.0 * t, 520.0 + 40.0 * t * t));
             h.step();
         }
-        assert_eq!(spots(&h).len(), 1, "the stroke isn't applied until released");
+        assert_eq!(
+            spots(&h).len(),
+            1,
+            "the stroke isn't applied until released"
+        );
         snap(&mut h, "heal_5_painting");
         h.drop_at(egui::pos2(420.0, 560.0));
         h.run_steps(3);
