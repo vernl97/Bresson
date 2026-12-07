@@ -4,9 +4,7 @@ use eframe::egui::{self, RichText, Sense, vec2};
 
 use super::{ColorTab, HistView, Pick};
 use crate::app::NlpApp;
-use crate::app::widgets::{
-    self, Icon, Slider, fl_combo, grad, icon_button, segmented, theme,
-};
+use crate::app::widgets::{self, Icon, Slider, fl_combo, grad, icon_button, segmented, theme};
 use crate::engine::settings::*;
 
 /// The sidebar's gutter on the right, shared with its scroll bar. With the panel's
@@ -340,20 +338,20 @@ impl NlpApp {
             return;
         }
         let r = widgets::modal(ui.ctx(), "film_modal", 320.0, |ui| {
-                ui.label(
-                    RichText::new("Film & roll")
-                        .font(theme::medium(16.0))
-                        .color(theme::TEXT),
-                );
-                ui.add_space(12.0);
-                self.film_details(ui, i);
-                self.roll_controls(ui, i, s);
-                ui.add_space(12.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(widgets::primary("Done")).clicked()
-                })
-                .inner
-            });
+            ui.label(
+                RichText::new("Film & roll")
+                    .font(theme::medium(16.0))
+                    .color(theme::TEXT),
+            );
+            ui.add_space(12.0);
+            self.film_details(ui, i);
+            self.roll_controls(ui, i, s);
+            ui.add_space(12.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(widgets::primary("Done")).clicked()
+            })
+            .inner
+        });
         if r.inner || r.should_close() {
             self.editor.film_open = false;
         }
@@ -458,30 +456,22 @@ impl NlpApp {
                 .unwrap_or(false)
     }
 
-    /// A dropdown row with an eyedropper button at its end.
-    #[allow(clippy::too_many_arguments)]
-    fn combo_with_picker<T: Copy + PartialEq>(
-        &mut self,
-        ui: &mut egui::Ui,
-        v: &mut T,
-        all: &[T],
-        name: impl Fn(T) -> &'static str,
-        pick: Pick,
-        tip: &str,
-        enabled: bool,
-    ) {
+    /// White balance dropdown row with its neutral eyedropper button.
+    fn wb_row(&mut self, ui: &mut egui::Ui, wb_mode: &mut WbMode) {
         const PICKER_W: f32 = 32.0;
-        let caption = match pick {
-            Pick::WhiteBalance => "WB",
-            Pick::FilmBase => "Base",
-        };
+        let wb_key = widgets::shortcut(ui.ctx(), egui::Modifiers::NONE, egui::Key::W);
+        let tip = format!("Pick a neutral grey in the image ({wb_key})");
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            widgets::combo_row(ui, caption, v, all, name, PICKER_W);
-            let picking = self.editor.pick() == Some(pick);
-            let enabled = enabled && self.editor.crop().is_none();
-            if icon_button(ui, Icon::Eyedropper, tip, picking, enabled).clicked() {
-                self.set_pick(if picking { None } else { Some(pick) });
+            widgets::combo_row(ui, "WB", wb_mode, WbMode::ALL, WbMode::label, PICKER_W);
+            let picking = self.editor.pick() == Some(Pick::WhiteBalance);
+            let enabled = self.editor.crop().is_none();
+            if icon_button(ui, Icon::Eyedropper, &tip, picking, enabled).clicked() {
+                self.set_pick(if picking {
+                    None
+                } else {
+                    Some(Pick::WhiteBalance)
+                });
             }
         });
     }
@@ -519,16 +509,7 @@ impl NlpApp {
             0.0,
         );
         widgets::group_divider(ui);
-        let wb_key = widgets::shortcut(ui.ctx(), egui::Modifiers::NONE, egui::Key::W);
-        self.combo_with_picker(
-            ui,
-            &mut s.wb_mode,
-            WbMode::ALL,
-            WbMode::label,
-            Pick::WhiteBalance,
-            &format!("Pick a neutral grey in the image ({wb_key})"),
-            true,
-        );
+        self.wb_row(ui, &mut s.wb_mode);
         let auto = matches!(
             s.wb_mode,
             WbMode::AutoNeutral | WbMode::AutoWarm | WbMode::AutoCool | WbMode::AutoMix
@@ -544,7 +525,9 @@ impl NlpApp {
         if Slider::new("Temp", &mut t, -50.0..=50.0)
             .default(if auto { s.wb_temp } else { 0.0 })
             .decimals(1)
-            .tip(&format!("Yellow printing filtration in CC: blue ↔ yellow{note}"))
+            .tip(&format!(
+                "Yellow printing filtration in CC: blue ↔ yellow{note}"
+            ))
             .gradient(grad::TEMP)
             .auto(auto)
             .show(ui)

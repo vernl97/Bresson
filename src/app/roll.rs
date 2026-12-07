@@ -151,6 +151,20 @@ fn folder_name(dir: &Path) -> String {
 }
 
 impl NlpApp {
+    /// Display name for the open roll: `roll.json`'s name, or its folder's basename.
+    pub(super) fn roll_display_name(&self) -> Option<String> {
+        self.folder
+            .as_deref()
+            .map(|dir| roll_name(dir, self.roll.info.as_ref()))
+            .or_else(|| {
+                self.roll
+                    .info
+                    .as_ref()
+                    .map(|r| r.name.clone())
+                    .filter(|n| !n.trim().is_empty())
+            })
+    }
+
     /// Open the roll info dialog for `dir`, pre-filled from its `roll.json`.
     pub fn open_roll_dialog(&mut self, dir: &Path, new: bool) {
         let info = self.roll.info.clone().unwrap_or_else(|| RollInfo {
@@ -317,57 +331,57 @@ impl NlpApp {
         let mut save = false;
         let mut close = false;
         let r = widgets::modal(ctx, "roll_modal", 420.0, |ui| {
-                ui.label(
-                    RichText::new(if d.new { "New roll" } else { "Roll info" })
-                        .font(theme::medium(16.0))
-                        .color(theme::TEXT),
-                );
-                ui.label(
-                    RichText::new("Applies to every frame in this folder")
-                        .small()
-                        .color(theme::MUTED),
-                );
-                ui.add_space(14.0);
-                widgets::form_with(ui, FILM_LABEL_W, |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    widgets::form_text(ui, "Name", &mut d.info.name, "");
-                    widgets::form_text(ui, "Date", &mut d.info.date, "e.g. 2026-10-01");
-                });
-                ui.add_space(4.0);
-                film_fields(ui, "roll_film", &mut d.info.metadata, false);
-                if let Some(source) = d.source.as_mut() {
-                    ui.add_space(4.0);
-                    widgets::form_with(ui, FILM_LABEL_W, |ui| {
-                        widgets::fl_combo(
-                            ui,
-                            "Scan source",
-                            source,
-                            Source::ALL,
-                            Source::label,
-                            "Detected from the files. Changing it converts the whole roll again.",
-                        );
-                    });
-                }
-                ui.add_space(4.0);
-                ui.label(RichText::new("Notes").small().color(theme::MUTED));
-                ui.add(
-                    egui::TextEdit::multiline(&mut d.info.notes)
-                        .desired_rows(3)
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(16.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(widgets::primary("Save")).clicked() {
-                        save = true;
-                    }
-                    if ui
-                        .add(widgets::ghost(if d.new { "Skip" } else { "Cancel" }))
-                        .clicked()
-                    {
-                        close = true;
-                    }
-                });
+            ui.label(
+                RichText::new(if d.new { "New roll" } else { "Roll info" })
+                    .font(theme::medium(16.0))
+                    .color(theme::TEXT),
+            );
+            ui.label(
+                RichText::new("Applies to every frame in this folder")
+                    .small()
+                    .color(theme::MUTED),
+            );
+            ui.add_space(14.0);
+            widgets::form_with(ui, FILM_LABEL_W, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                widgets::form_text(ui, "Name", &mut d.info.name, "");
+                widgets::form_text(ui, "Date", &mut d.info.date, "e.g. 2026-10-01");
             });
+            ui.add_space(4.0);
+            film_fields(ui, "roll_film", &mut d.info.metadata, false);
+            if let Some(source) = d.source.as_mut() {
+                ui.add_space(4.0);
+                widgets::form_with(ui, FILM_LABEL_W, |ui| {
+                    widgets::fl_combo(
+                        ui,
+                        "Scan source",
+                        source,
+                        Source::ALL,
+                        Source::label,
+                        "Detected from the files. Changing it converts the whole roll again.",
+                    );
+                });
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new("Notes").small().color(theme::MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut d.info.notes)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(widgets::primary("Save")).clicked() {
+                    save = true;
+                }
+                if ui
+                    .add(widgets::ghost(if d.new { "Skip" } else { "Cancel" }))
+                    .clicked()
+                {
+                    close = true;
+                }
+            });
+        });
         if r.should_close() {
             close = true;
         }
@@ -681,9 +695,9 @@ fn cover_uv([w, h]: [usize; 2], target: egui::Vec2) -> egui::Rect {
     egui::Rect::from_center_size(egui::pos2(0.5, 0.5), size)
 }
 
-fn roll_name(dir: &Path, info: Option<&RollInfo>) -> String {
+pub(super) fn roll_name(dir: &Path, info: Option<&RollInfo>) -> String {
     info.map(|i| i.name.clone())
-        .filter(|n| !n.is_empty())
+        .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| folder_name(dir))
 }
 
@@ -781,7 +795,6 @@ fn roll_card(
     let resp = ui.interact(rect, ui.id().with(("roll_card", dir)), Sense::click());
     let mut action = None;
     let exists = cover.is_none_or(|c| c.exists);
-    let info = cover.and_then(|c| c.info.as_ref());
     let path = dir.display().to_string();
     let hovered = ui.rect_contains_pointer(rect);
     ui.painter().rect(
@@ -800,43 +813,84 @@ fn roll_card(
         inner.min,
         egui::pos2(inner.right(), inner.bottom() - TEXT_GAP - NAME_H - META_H),
     );
-    let small = egui::FontId::proportional(12.0);
     paint_picture(ui, picture, cover);
 
     // In the picture's place: why there are no frames.
     let empty = cover.is_some_and(|c| c.loaded && c.exists && c.count == 0);
     if !exists || empty {
-        let (text, color) = if exists {
-            ("No frames yet", theme::MUTED)
-        } else {
-            ("Folder not found", theme::WARN)
-        };
-        let centre = picture.center() - vec2(0.0, if exists { 0.0 } else { 16.0 });
-        ui.painter().text(
-            centre,
-            egui::Align2::CENTER_CENTER,
-            text,
-            small.clone(),
-            color,
-        );
-        if !exists {
-            let r =
-                egui::Rect::from_center_size(picture.center() + vec2(0.0, 14.0), vec2(90.0, 30.0));
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(
-                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-            ));
-            if child
-                .add(widgets::ghost("Locate…"))
-                .on_hover_text("Find the folder this roll moved to")
-                .clicked()
-            {
-                action = Some(RowAction::Locate);
-            }
-        }
+        action = action.or(paint_card_empty_state(ui, picture, exists));
     }
 
+    action = action.or(paint_card_footer(
+        ui,
+        inner,
+        picture.bottom(),
+        dir,
+        cover,
+        hovered,
+    ));
+
+    if resp.hovered() && exists {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() && exists {
+        action = Some(RowAction::Open);
+    }
+    resp.clone().on_hover_text(widgets::short_path(&path));
+    if let Some(menu_act) = card_context_menu(resp, exists) {
+        action = Some(menu_act);
+    }
+    (action, true)
+}
+
+fn paint_card_empty_state(
+    ui: &mut egui::Ui,
+    picture: egui::Rect,
+    exists: bool,
+) -> Option<RowAction> {
+    let (text, color) = if exists {
+        ("No frames yet", theme::MUTED)
+    } else {
+        ("Folder not found", theme::WARN)
+    };
+    let centre = picture.center() - vec2(0.0, if exists { 0.0 } else { 16.0 });
+    ui.painter().text(
+        centre,
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(12.0),
+        color,
+    );
+    if !exists {
+        let r = egui::Rect::from_center_size(picture.center() + vec2(0.0, 14.0), vec2(90.0, 30.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(
+            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+        ));
+        if child
+            .add(widgets::ghost("Locate…"))
+            .on_hover_text("Find the folder this roll moved to")
+            .clicked()
+        {
+            return Some(RowAction::Locate);
+        }
+    }
+    None
+}
+
+fn paint_card_footer(
+    ui: &mut egui::Ui,
+    inner: egui::Rect,
+    picture_bottom: f32,
+    dir: &Path,
+    cover: Option<&RollCover>,
+    hovered: bool,
+) -> Option<RowAction> {
+    let mut action = None;
+    let exists = cover.is_none_or(|c| c.exists);
+    let info = cover.and_then(|c| c.info.as_ref());
+    let small = egui::FontId::proportional(12.0);
     // Under the picture: the name and details, with the remove icon on hover.
-    let name_y = picture.bottom() + TEXT_GAP;
+    let name_y = picture_bottom + TEXT_GAP;
     let meta_y = name_y + NAME_H;
     let close = egui::Rect::from_center_size(
         egui::pos2(inner.right() - 13.0, (name_y + inner.bottom()) / 2.0),
@@ -856,7 +910,13 @@ fn roll_card(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     if !exists {
-        let g = truncated(ui, widgets::short_path(&path), small, theme::FAINT, text_w);
+        let g = truncated(
+            ui,
+            widgets::short_path(&dir.display().to_string()),
+            small,
+            theme::FAINT,
+            text_w,
+        );
         ui.painter()
             .galley(egui::pos2(inner.left(), meta_y), g, theme::FAINT);
     } else if let Some(c) = cover.filter(|c| c.loaded) {
@@ -890,7 +950,6 @@ fn roll_card(
             }
         }
     }
-
     if hovered {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(close));
         if widgets::icon_button(
@@ -905,13 +964,11 @@ fn roll_card(
             action = Some(RowAction::Remove);
         }
     }
-    if resp.hovered() && exists {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if resp.clicked() && exists {
-        action = Some(RowAction::Open);
-    }
-    resp.clone().on_hover_text(widgets::short_path(&path));
+    action
+}
+
+fn card_context_menu(resp: egui::Response, exists: bool) -> Option<RowAction> {
+    let mut action = None;
     resp.context_menu(|ui| {
         if exists {
             if ui.button("Open").clicked() {
@@ -928,7 +985,7 @@ fn roll_card(
             action = Some(RowAction::Remove);
         }
     });
-    (action, true)
+    action
 }
 
 #[cfg(test)]

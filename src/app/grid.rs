@@ -325,6 +325,11 @@ impl NlpApp {
         let mut hover_action: Option<(usize, CellAction)> = None;
         let mut bg_click = false;
         let roll_frames = self.frames.iter().filter(|f| f.is_roll()).count();
+        let paint_ctx = CellPaintCtx {
+            negatives,
+            roll_frames,
+            now,
+        };
         let scroll_to = self.grid.scroll_to.take();
         let mut cells: Vec<Cell> = Vec::new();
         let mut visible: Vec<usize> = Vec::new();
@@ -383,7 +388,7 @@ impl NlpApp {
                         }
                         visible.push(i);
                         let resp = ui.interact(cell, ui.id().with(("cell", i)), Sense::click());
-                        self.paint_cell(ui, i, img, cell, &resp, negatives, roll_frames, now);
+                        self.paint_cell(ui, i, img, cell, &resp, &paint_ctx);
                         // Pick and reject in the header while hovered.
                         if (resp.hovered() || ui.rect_contains_pointer(cell))
                             && let Some(a) = hover_buttons(ui, i, cell, self.frames[i].sc.flag)
@@ -616,7 +621,6 @@ impl NlpApp {
     }
 
     /// One tile: its ground, the picture and the header row.
-    #[allow(clippy::too_many_arguments)]
     fn paint_cell(
         &self,
         ui: &egui::Ui,
@@ -624,10 +628,13 @@ impl NlpApp {
         img: Rect,
         cell: Rect,
         resp: &egui::Response,
-        negatives: bool,
-        roll_frames: usize,
-        now: f64,
+        cx: &CellPaintCtx,
     ) {
+        let &CellPaintCtx {
+            negatives,
+            roll_frames,
+            now,
+        } = cx;
         let f = &self.frames[i];
         let sel = self.selected.contains(&i);
         let p = ui.painter();
@@ -1037,6 +1044,13 @@ fn paint_flag_icon(p: &egui::Painter, slot: Rect, flag: Flag, color: Color32, fi
     } else {
         widgets::paint_icon(p, r.shrink(FLAG_SIZE * 0.14), Icon::Reject, color);
     }
+}
+
+/// Per-pass state shared across every tile painted in `grid`.
+struct CellPaintCtx {
+    negatives: bool,
+    roll_frames: usize,
+    now: f64,
 }
 
 /// A small pennant flag.

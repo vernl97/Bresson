@@ -2,6 +2,7 @@
 //! and an Editor View for fine-tuning a single frame.
 
 mod auto;
+mod convert_dialog;
 mod editor;
 mod export_dialog;
 mod folder;
@@ -14,9 +15,9 @@ mod roll;
 mod scan_panel;
 mod scanner;
 mod shortcuts;
-mod widgets;
 #[cfg(test)]
 mod tests;
+mod widgets;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -217,7 +218,7 @@ pub struct NlpApp {
     pub single_mode: bool,
     pub export_targets: Option<Vec<usize>>,
     /// Open "Convert" dialog: the conversion options before analysis runs.
-    pub convert_dialog: Option<folder::ConvertDialog>,
+    pub convert_dialog: Option<convert_dialog::ConvertDialog>,
     /// A roll conversion paused because its frames' exposures differ by
     /// more than 1 EV: the frames and the spread.
     pub exposure_prompt: Option<(Vec<jobs::ConvertItem>, f64)>,
@@ -597,7 +598,6 @@ impl NlpApp {
     /// Set the scan source of a frame without saved settings from its file
     /// (raw → digital camera, bitmap → TIF scan).
     fn auto_source(&mut self, i: usize, src: &SourceImage) {
-        use crate::engine::settings::{FilmBase, Source};
         let f = &mut self.frames[i];
         if !f.source_auto {
             return;
@@ -606,10 +606,7 @@ impl NlpApp {
         let detected = pipeline::detect_source(src);
         if f.sc.settings.source != detected {
             f.sc.settings.source = detected;
-            f.sc.settings.film_base = match detected {
-                Source::TifScan | Source::LinearScan => FilmBase::Off,
-                _ => FilmBase::Auto,
-            };
+            f.sc.settings.film_base = detected.default_film_base();
             f.thumb_dirty = true;
             if self.editor.path.as_ref() == Some(&f.path) {
                 self.editor.invalidate();
@@ -812,7 +809,6 @@ impl NlpApp {
             JobResult::Exported { path, result }
         });
     }
-
 
     // ---- job results ------------------------------------------------------------
 
@@ -1266,4 +1262,3 @@ pub fn run(open: Option<PathBuf>) -> eframe::Result {
         Box::new(move |cc| Ok(Box::new(NlpApp::new(cc, open)))),
     )
 }
-

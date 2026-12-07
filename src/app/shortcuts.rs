@@ -87,41 +87,35 @@ impl NlpApp {
             ),
         ];
         let r = widgets::modal(ctx, "shortcuts_modal", 720.0, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Keyboard shortcuts")
-                            .font(theme::medium(16.0))
-                            .color(theme::TEXT),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::icon_button(
-                            ui,
-                            widgets::Icon::Close,
-                            "Close (Esc)",
-                            false,
-                            true,
-                        )
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Keyboard shortcuts")
+                        .font(theme::medium(16.0))
+                        .color(theme::TEXT),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::icon_button(ui, widgets::Icon::Close, "Close (Esc)", false, true)
                         .clicked()
-                        {
-                            self.shortcuts_open = false;
-                        }
-                    });
-                });
-                ui.add_space(12.0);
-                let col_w = (ui.available_width() - 24.0) / 2.0;
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 24.0;
-                    for pair in groups.chunks(2) {
-                        ui.vertical(|ui| {
-                            ui.set_width(col_w);
-                            for (title, rows) in pair {
-                                group(ui, title, rows);
-                                ui.add_space(14.0);
-                            }
-                        });
+                    {
+                        self.shortcuts_open = false;
                     }
                 });
             });
+            ui.add_space(12.0);
+            let col_w = (ui.available_width() - 24.0) / 2.0;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 24.0;
+                for pair in groups.chunks(2) {
+                    ui.vertical(|ui| {
+                        ui.set_width(col_w);
+                        for (title, rows) in pair {
+                            group(ui, title, rows);
+                            ui.add_space(14.0);
+                        }
+                    });
+                }
+            });
+        });
         let esc = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         if esc || r.should_close() {
             self.shortcuts_open = false;

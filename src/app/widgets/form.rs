@@ -312,20 +312,12 @@ pub fn fold_section(ui: &mut Ui, title: &str, default_open: bool, modified: bool
     let p = ui.painter();
     let band = bleed(rect);
     p.with_clip_rect(band.expand2(egui::vec2(0.0, 2.0)))
-        .rect_filled(
-            band,
-            0.0,
-            if hot {
-                Color32::from_rgb(33, 33, 36)
-            } else {
-                theme::BG
-            },
-        );
+        .rect_filled(band, 0.0, if hot { theme::PANEL } else { theme::BG });
     // A fine rule along the bottom edge keeps stacked headers apart.
     p.with_clip_rect(band.expand2(egui::vec2(0.0, 2.0))).hline(
         band.x_range(),
         band.bottom() - 0.5,
-        egui::Stroke::new(1.0, Color32::from_rgb(46, 46, 50)),
+        egui::Stroke::new(1.0, theme::SURFACE),
     );
     let title_rect = p.text(
         rect.right_center() - egui::vec2(18.0, 0.0),

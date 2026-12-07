@@ -9,7 +9,6 @@ use crate::engine::presets;
 use crate::engine::settings::{ImageType, OutputSpace, RollMode, Settings, WbMode};
 use crate::engine::sidecar::RollData;
 
-
 #[test]
 fn crosstalk_strength_blends_towards_identity() {
     let mut s = Settings::default();
@@ -34,8 +33,7 @@ fn crosstalk_strength_blends_towards_identity() {
     let half = crosstalk_correction(&s);
     let gold = presets::crosstalk_profile("kodak_gold_200").unwrap().matrix;
     assert!(
-        (half[0][1] - gold[0][1] * 0.5 / (1.0 + 0.5 * (gold[0].iter().sum::<f32>() - 1.0)))
-            .abs()
+        (half[0][1] - gold[0][1] * 0.5 / (1.0 + 0.5 * (gold[0].iter().sum::<f32>() - 1.0))).abs()
             < 1e-5
     );
     assert!(
@@ -556,8 +554,7 @@ fn nearly_unexposed_frames_print_dark() {
         let data = (0..w * h)
             .map(|i| {
                 let (x, y) = ((i % w) as f32, (i / w) as f32);
-                let t =
-                    x / w as f32 * 0.8 + 0.2 * ((x / 3.0).sin() * (y / 5.0).cos() * 0.5 + 0.5);
+                let t = x / w as f32 * 0.8 + 0.2 * ((x / 3.0).sin() * (y / 5.0).cos() * 0.5 + 0.5);
                 [range * t * 0.9, range * t, range * t * 1.1]
             })
             .collect();

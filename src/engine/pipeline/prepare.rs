@@ -1,8 +1,6 @@
 use rayon::prelude::*;
 
-use super::{
-    BASE_LEVEL, C41_CROSSTALK, DENSITY_SATURATION, DENSITY_WEIGHTS, Negative,
-};
+use super::{BASE_LEVEL, C41_CROSSTALK, DENSITY_SATURATION, DENSITY_WEIGHTS, Negative};
 use crate::engine::color;
 use crate::engine::decode::{self, SourceImage};
 use crate::engine::presets;
@@ -244,8 +242,8 @@ pub fn prepare_density(src: &SourceImage, s: &Settings, base: [f32; 3]) -> Negat
         .and_then(crate::engine::flat::get)
         .map(|f| f.apply(&src.data, src.width, src.height));
     let flat = flat.as_deref().unwrap_or(&src.data);
-    let healed =
-        (!s.heal.is_empty()).then(|| crate::engine::heal::apply(flat, src.width, src.height, &s.heal));
+    let healed = (!s.heal.is_empty())
+        .then(|| crate::engine::heal::apply(flat, src.width, src.height, &s.heal));
     let (d, w, h) = decode::geometry(
         healed.as_deref().unwrap_or(flat),
         src.width,

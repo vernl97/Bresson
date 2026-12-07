@@ -63,7 +63,6 @@ impl<'a> Slider<'a> {
         self
     }
 
-    #[allow(dead_code)]
     pub fn origin(mut self, origin: f32) -> Self {
         self.origin = Some(origin);
         self
@@ -247,7 +246,8 @@ impl<'a> Slider<'a> {
             egui::pos2(label_rect.right() + TRACK_GAP, row.center().y - 1.0),
             egui::pos2(value_rect.left() - 5.0, row.center().y + 1.0),
         );
-        let to_x = |val: f32| track.left() + track.width() * ((val - lo) / (hi - lo)).clamp(0.0, 1.0);
+        let to_x =
+            |val: f32| track.left() + track.width() * ((val - lo) / (hi - lo)).clamp(0.0, 1.0);
         if resp.double_clicked() {
             *v = default;
             changed = true;
@@ -426,9 +426,7 @@ mod tests {
                 ui.horizontal(|ui| {
                     ui.add_space(40.0);
                     ui.vertical(|ui| {
-                        Slider::new("Exposure", v, -5.0..=5.0)
-                            .decimals(1)
-                            .show(ui);
+                        Slider::new("Exposure", v, -5.0..=5.0).decimals(1).show(ui);
                     });
                 });
             },

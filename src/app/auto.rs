@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crate::engine::settings::{ExportSettings, FilmBase, Source};
+use crate::engine::settings::{ExportSettings, Source};
 
 use super::jobs::{self, ConvertItem};
 use super::{NlpApp, ProxyState};
@@ -212,10 +212,7 @@ impl NlpApp {
             let f = &mut self.frames[i];
             f.source_auto = false;
             f.sc.settings.source = source;
-            f.sc.settings.film_base = match source {
-                Source::TifScan | Source::LinearScan => FilmBase::Off,
-                _ => FilmBase::Auto,
-            };
+            f.sc.settings.film_base = source.default_film_base();
             f.sc.analysis = None;
             f.sc.roll = None;
             f.sc.settings.use_roll = false;

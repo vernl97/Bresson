@@ -6,7 +6,7 @@
 use eframe::egui::{self, Color32, Rect, pos2};
 
 use super::Tool;
-use super::heal::{CanvasMap, ring};
+use super::heal::{CanvasMap, brush_radius_of, brush_size_of, ring};
 use crate::app::NlpApp;
 use crate::app::widgets::{self, pill, theme};
 use crate::engine::settings::{BurnStroke, Settings};
@@ -21,11 +21,11 @@ const POINT_STEP: f32 = 2.0;
 
 /// Size as the panel shows it: 1..=100, even steps being even ratios of the radius.
 fn size_of(radius: f32) -> f32 {
-    1.0 + 99.0 * (radius / MIN_RADIUS).ln() / (MAX_RADIUS / MIN_RADIUS).ln()
+    brush_size_of(radius, MIN_RADIUS, MAX_RADIUS)
 }
 
 fn radius_of(size: f32) -> f32 {
-    MIN_RADIUS * ((size - 1.0) / 99.0 * (MAX_RADIUS / MIN_RADIUS).ln()).exp()
+    brush_radius_of(size, MIN_RADIUS, MAX_RADIUS)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

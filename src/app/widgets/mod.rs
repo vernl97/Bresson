@@ -259,3 +259,60 @@ pub fn group_divider(ui: &mut Ui) {
         .rect_filled(band, 0.0, theme::BG);
     ui.add_space(5.0);
 }
+
+/// Compact pill-shaped chip with a downward chevron for opening a dialog or menu.
+pub fn dropdown_chip(
+    ui: &mut Ui,
+    label: &str,
+    placeholder: bool,
+    enabled: bool,
+    tip: &str,
+) -> egui::Response {
+    const CHEVRON_W: f32 = 12.0;
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let size = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), theme::MUTED)
+        .size();
+    let (rect, mut resp) = ui.allocate_exact_size(
+        size + egui::vec2(14.0 + CHEVRON_W, 6.0),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let hot = resp.hovered() && enabled;
+    let (fill, ink) = if hot {
+        (theme::HOVER, theme::TEXT)
+    } else if placeholder {
+        (theme::SURFACE, theme::FAINT)
+    } else {
+        (theme::SURFACE, theme::MUTED)
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 5.0, fill);
+    if hot {
+        p.rect_stroke(
+            rect,
+            5.0,
+            egui::Stroke::new(1.0, theme::PRESSED),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let g = p.layout_no_wrap(label.to_string(), font, ink);
+    let text_at = egui::pos2(rect.left() + 7.0, rect.center().y - g.size().y / 2.0);
+    p.galley(text_at, g, ink);
+    let cc = egui::pos2(rect.right() - CHEVRON_W / 2.0 - 2.0, rect.center().y);
+    let (w, h) = (2.8, 1.6);
+    for seg in [
+        [cc + egui::vec2(-w, -h), cc + egui::vec2(0.0, h)],
+        [cc + egui::vec2(0.0, h), cc + egui::vec2(w, -h)],
+    ] {
+        p.line_segment(seg, egui::Stroke::new(1.2, ink));
+    }
+    if enabled {
+        resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(tip)
+}

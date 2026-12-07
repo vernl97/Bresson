@@ -4,30 +4,11 @@
 use eframe::egui::{self, Color32, RichText, Sense, pos2, vec2};
 
 use super::NlpApp;
+use super::convert_dialog::source_instructions;
 use super::grid::GridFilter;
 pub use super::grid::{GRID_VISIBLE, GridState};
 use super::widgets::{self, Icon, icon_button, theme};
 use crate::engine::settings::*;
-
-/// State of the Convert dialog shown before a folder-view conversion.
-pub struct ConvertDialog {
-    pub targets: Vec<usize>,
-    pub as_roll: bool,
-    /// Conversion options, seeded from the first selected frame.
-    pub settings: Settings,
-}
-
-/// One-line hint shown under the scan source.
-pub fn source_instructions(s: Source) -> &'static str {
-    match s {
-        Source::DigitalCamera => {
-            "The film base is neutralised automatically, or sample the unexposed border."
-        }
-        Source::VueScanRaw => "Sample the film border, or leave the film base on Auto.",
-        Source::TifScan => "TIF scans are not white balanced: the film base stays off.",
-        Source::LinearScan => "Linear (gamma 1.0) scans are read as stored; no preparation needed.",
-    }
-}
 
 /// Short name for the scan source chip.
 fn source_short(s: Source) -> &'static str {
@@ -37,159 +18,6 @@ fn source_short(s: Source) -> &'static str {
         Source::TifScan => "TIF scan",
         Source::LinearScan => "Linear scan",
     }
-}
-
-/// The dye crosstalk matrix (generic C-41 or a bundled film) and its
-/// strength. Colour negatives only.
-pub fn crosstalk_ui(ui: &mut egui::Ui, s: &mut Settings) {
-    if s.image_type != ImageType::Negative || s.is_monochrome() {
-        return;
-    }
-    let films = crate::engine::presets::crosstalk_profiles();
-    let mut pick = films
-        .iter()
-        .position(|p| p.id == s.crosstalk)
-        .map_or(0, |i| i + 1);
-    let all: Vec<usize> = (0..=films.len()).collect();
-    if widgets::fl_combo(
-        ui,
-        "Crosstalk",
-        &mut pick,
-        &all,
-        |i| {
-            if i == 0 {
-                "Generic C-41"
-            } else {
-                films[i - 1].name
-            }
-        },
-        "Unmixes the dyes' leakage into each other's channels. Film matrices are read off \
-         spec sheets for a narrowband scanner (approx); Generic is the engine's own.",
-    ) {
-        s.crosstalk = if pick == 0 {
-            String::new()
-        } else {
-            films[pick - 1].id.to_string()
-        };
-    }
-    widgets::Slider::new("Crosstalk strength", &mut s.crosstalk_strength, 0.0..=150.0)
-        .default(100.0)
-        .tip("Percent of the crosstalk correction: 0 is off, more separates colours further")
-        .show(ui);
-}
-
-/// The flat-field input: a frame of the bare light source or clear film
-/// leader, shot like the negatives. Shows the file name with Choose / Clear.
-pub fn flat_field_ui(
-    ui: &mut egui::Ui,
-    flat: &mut Option<std::path::PathBuf>,
-    start: Option<&std::path::Path>,
-) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let (col, _) =
-            ui.allocate_exact_size(vec2(widgets::FORM_LABEL_W + 11.0, 28.0), Sense::hover());
-        let mut label_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(col)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        label_ui
-            .label(RichText::new("Flat field").color(theme::MUTED))
-            .on_hover_text(
-                "A frame of the bare light source (or clear film leader) shot with the same camera, \
-                 lens and light. Divides out uneven light and lens falloff.",
-            );
-        let name = flat
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "None".into());
-        ui.label(RichText::new(name).color(theme::TEXT));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if flat.is_some() && ui.add(widgets::ghost("Clear")).clicked() {
-                *flat = None;
-            }
-            if ui.add(widgets::ghost("Choose…")).clicked()
-                && let Some(p) = super::picker::pick_files(start).into_iter().next()
-            {
-                *flat = Some(p);
-            }
-        });
-    });
-}
-
-/// The conversion options of the folder Convert dialog.
-pub fn conversion_fields(ui: &mut egui::Ui, s: &mut Settings, start: Option<&std::path::Path>) {
-    widgets::form(ui, |ui| {
-        widgets::form_heading(ui, "Scan");
-        widgets::fl_combo(
-            ui,
-            "Image type",
-            &mut s.image_type,
-            ImageType::ALL,
-            ImageType::label,
-            "",
-        );
-        if widgets::fl_combo(
-            ui,
-            "Scan source",
-            &mut s.source,
-            Source::ALL,
-            Source::label,
-            "",
-        ) {
-            s.film_base = match s.source {
-                Source::TifScan | Source::LinearScan => FilmBase::Off,
-                _ => FilmBase::Auto,
-            };
-        }
-        ui.horizontal(|ui| {
-            ui.add_space(widgets::FORM_LABEL_W + 11.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(source_instructions(s.source))
-                        .small()
-                        .color(theme::FAINT),
-                )
-                .wrap(),
-            );
-        });
-        widgets::form_heading(ui, "Print");
-        widgets::fl_combo(
-            ui,
-            "White balance",
-            &mut s.wb_mode,
-            WbMode::ALL,
-            WbMode::label,
-            "",
-        );
-        widgets::fl_combo(
-            ui,
-            "Colour model",
-            &mut s.color_model,
-            ColorModel::ALL,
-            ColorModel::label,
-            "Basic: neutral · Frontier: teal-blues, golden yellows, warm skin · Noritsu: cleaner and cooler · B+W: monochrome · None: no calibration",
-        );
-        ui.add_space(6.0);
-        widgets::checkbox(ui, &mut s.auto_crop, "Auto-crop frames").on_hover_text(
-            "Find each uncropped frame inside the film rebate and holder, and straighten it",
-        );
-        if widgets::form_disclosure(ui, "Film base and dye correction", false) {
-            ui.add_space(4.0);
-            crosstalk_ui(ui, s);
-            widgets::fl_combo(
-                ui,
-                "Film base",
-                &mut s.film_base,
-                FilmBase::ALL,
-                FilmBase::label,
-                "Neutralises the orange mask before analysis. Sampled uses each frame's own border sample.",
-            );
-            flat_field_ui(ui, &mut s.flat_field, start);
-        }
-    });
 }
 
 /// A filter tab in the top bar: text that sits on a soft pill when active.
@@ -481,8 +309,108 @@ impl NlpApp {
     }
 
     fn folder_top_bar_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let cmd = egui::Modifiers::COMMAND;
+        egui::Panel::top("folder_top")
+            .exact_size(44.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::PANEL)
+                    .inner_margin(egui::Margin::symmetric(10, 0)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    self.folder_breadcrumb_ui(ui);
+                    self.folder_filter_tabs_ui(ui);
+                    self.folder_top_bar_actions_ui(ui, ctx);
+                });
+            });
+    }
+
+    fn folder_breadcrumb_ui(&mut self, ui: &mut egui::Ui) {
+        let back = ui
+            .add(egui::Button::new(RichText::new("‹  Rolls").color(theme::MUTED)).frame(false))
+            .on_hover_text("Back to all rolls")
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if back.clicked() {
+            self.close_to_projects();
+        }
+        if let Some(f) = self.folder.clone() {
+            ui.label(RichText::new("/").color(theme::FAINT));
+            let name = self
+                .roll_display_name()
+                .unwrap_or_else(|| f.display().to_string());
+            ui.scope(|ui| {
+                ui.set_max_width(280.0);
+                let label =
+                    egui::Label::new(RichText::new(name).font(theme::medium(13.5))).truncate();
+                if self.single_mode {
+                    ui.add(label).on_hover_text(f.display().to_string());
+                } else if ui
+                    .add(label.sense(Sense::click()))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(format!(
+                        "{}\nClick for roll info: film, camera, notes",
+                        f.display()
+                    ))
+                    .clicked()
+                {
+                    self.open_roll_dialog(&f, false);
+                }
+            });
+            self.film_stock_chip(ui, &f);
+        }
+        self.source_chip(ui);
+    }
+
+    fn folder_filter_tabs_ui(&mut self, ui: &mut egui::Ui) {
+        if self.frames.is_empty() {
+            return;
+        }
         let (picks, unflagged, rejected) = self.filter_counts();
+        ui.add_space(14.0);
+        let n = self.frames.len();
+        let tabs = [
+            (
+                GridFilter::All,
+                format!("All {n}"),
+                "Every frame of the roll",
+                true,
+            ),
+            (
+                GridFilter::Picks,
+                format!("Picks {picks}"),
+                "Frames picked with P",
+                true,
+            ),
+            // Only once culling has begun: until then it is All.
+            (
+                GridFilter::Unflagged,
+                format!("Unflagged {unflagged}"),
+                "Frames still to decide on",
+                unflagged < n,
+            ),
+            (
+                GridFilter::Rejected,
+                format!("Rejected {rejected}"),
+                "Frames rejected with X, left out of exports",
+                rejected > 0,
+            ),
+        ];
+        for (f, label, tip, show) in tabs {
+            if !show && self.grid.filter != f {
+                continue;
+            }
+            if filter_tab(ui, self.grid.filter == f, &label)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                self.grid.filter = f;
+            }
+        }
+    }
+
+    fn folder_top_bar_actions_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let cmd = egui::Modifiers::COMMAND;
         // Export, Convert and the contact sheet act on the selection, or else
         // on the frames on show. Selection changes their scope, never their place.
         let shown = self.shown_frames();
@@ -498,162 +426,54 @@ impl NlpApp {
             .iter()
             .all(|&i| self.frames[i].sc.is_converted());
 
-        egui::Panel::top("folder_top")
-            .exact_size(44.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::PANEL)
-                    .inner_margin(egui::Margin::symmetric(10, 0)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    // Left: where you are. Breadcrumb, then the roll's film and scan source.
-                    let back = ui
-                        .add(
-                            egui::Button::new(RichText::new("‹  Rolls").color(theme::MUTED))
-                                .frame(false),
-                        )
-                        .on_hover_text("Back to all rolls")
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if back.clicked() {
-                        self.close_to_projects();
-                    }
-                    if let Some(f) = self.folder.clone() {
-                        ui.label(RichText::new("/").color(theme::FAINT));
-                        let name = self
-                            .roll
-                            .info
-                            .as_ref()
-                            .map(|r| r.name.clone())
-                            .filter(|n| !n.trim().is_empty())
-                            .or_else(|| f.file_name().map(|n| n.to_string_lossy().to_string()))
-                            .unwrap_or_else(|| f.display().to_string());
-                        ui.scope(|ui| {
-                            ui.set_max_width(280.0);
-                            let label = egui::Label::new(
-                                RichText::new(name).font(theme::medium(13.5)),
-                            )
-                            .truncate();
-                            if self.single_mode {
-                                ui.add(label).on_hover_text(f.display().to_string());
-                            } else if ui
-                                .add(label.sense(Sense::click()))
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .on_hover_text(format!(
-                                    "{}\nClick for roll info: film, camera, notes",
-                                    f.display()
-                                ))
-                                .clicked()
-                            {
-                                self.open_roll_dialog(&f, false);
-                            }
-                        });
-                        self.film_stock_chip(ui, &f);
-                    }
-                    self.source_chip(ui);
-
-                    // Middle: which frames are on show.
-                    if !self.frames.is_empty() {
-                        ui.add_space(14.0);
-                        let n = self.frames.len();
-                        let tabs = [
-                            (
-                                GridFilter::All,
-                                format!("All {n}"),
-                                "Every frame of the roll",
-                                true,
-                            ),
-                            (
-                                GridFilter::Picks,
-                                format!("Picks {picks}"),
-                                "Frames picked with P",
-                                true,
-                            ),
-                            // Only once culling has begun: until then it is All.
-                            (
-                                GridFilter::Unflagged,
-                                format!("Unflagged {unflagged}"),
-                                "Frames still to decide on",
-                                unflagged < n,
-                            ),
-                            (
-                                GridFilter::Rejected,
-                                format!("Rejected {rejected}"),
-                                "Frames rejected with X, left out of exports",
-                                rejected > 0,
-                            ),
-                        ];
-                        for (f, label, tip, show) in tabs {
-                            if !show && self.grid.filter != f {
-                                continue;
-                            }
-                            if filter_tab(ui, self.grid.filter == f, &label)
-                                .on_hover_text(tip)
-                                .clicked()
-                            {
-                                self.grid.filter = f;
-                            }
-                        }
-                    }
-
-                    // Right: what goes into and out of the roll. Export holds the
-                    // far corner in every state; only its label changes.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        if !self.frames.is_empty() {
-                            let mut tip = format!(
-                                "Export positive copies ({})",
-                                widgets::shortcut(ctx, cmd, egui::Key::E)
-                            );
-                            if skipped > 0 {
-                                tip.push_str(&format!(
-                                    "\nLeaves out {skipped} rejected frame{}",
-                                    if skipped == 1 { "" } else { "s" }
-                                ));
-                            }
-                            if ui
-                                .add_enabled(
-                                    !scope.is_empty(),
-                                    widgets::primary(&export_label).min_size(vec2(88.0, 0.0)),
-                                )
-                                .on_hover_text(tip)
-                                .clicked()
-                            {
-                                self.open_export_dialog(scope.clone());
-                            }
-                        }
-                        if !self.single_mode
-                            && ui
-                                .add(if self.scan.open {
-                                    widgets::primary("Scan")
-                                } else {
-                                    widgets::ghost("Scan")
-                                })
-                                .on_hover_text("Scan film from a Plustek OpticFilm scanner or a SANE flatbed into this roll")
-                                .clicked()
-                        {
-                            self.toggle_scan_panel();
-                        }
-                        let r = icon_button(ui, Icon::More, "More", false, true);
-                        egui::Popup::menu(&r).show(|ui| {
-                            self.folder_more_menu(
-                                ui,
-                                ctx,
-                                &shown,
-                                &scope,
-                                &convert_targets,
-                                converted,
-                            );
-                        });
-                        // Fixed slot so the buttons don't shift when jobs start/finish.
-                        let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                        if self.jobs.busy() > 0 {
-                            ui.put(slot, egui::Spinner::new().size(14.0).color(theme::MUTED));
-                        }
-                    });
-                });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if !self.frames.is_empty() {
+                let mut tip = format!(
+                    "Export positive copies ({})",
+                    widgets::shortcut(ctx, cmd, egui::Key::E)
+                );
+                if skipped > 0 {
+                    tip.push_str(&format!(
+                        "\nLeaves out {skipped} rejected frame{}",
+                        if skipped == 1 { "" } else { "s" }
+                    ));
+                }
+                if ui
+                    .add_enabled(
+                        !scope.is_empty(),
+                        widgets::primary(&export_label).min_size(vec2(88.0, 0.0)),
+                    )
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    self.open_export_dialog(scope.clone());
+                }
+            }
+            if !self.single_mode
+                && ui
+                    .add(if self.scan.open {
+                        widgets::primary("Scan")
+                    } else {
+                        widgets::ghost("Scan")
+                    })
+                    .on_hover_text(
+                        "Scan film from a Plustek OpticFilm scanner or a SANE flatbed into this roll",
+                    )
+                    .clicked()
+            {
+                self.toggle_scan_panel();
+            }
+            let r = icon_button(ui, Icon::More, "More", false, true);
+            egui::Popup::menu(&r).show(|ui| {
+                self.folder_more_menu(ui, ctx, &shown, &scope, &convert_targets, converted);
             });
+            // Fixed slot so the buttons don't shift when jobs start/finish.
+            let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+            if self.jobs.busy() > 0 {
+                ui.put(slot, egui::Spinner::new().size(14.0).color(theme::MUTED));
+            }
+        });
     }
 
     fn film_stock_chip(&mut self, ui: &mut egui::Ui, folder: &std::path::Path) {
@@ -666,53 +486,13 @@ impl NlpApp {
             .filter(|s| !s.trim().is_empty());
         // The chip is always there: with no stock yet it invites one.
         let empty = stock.is_none();
-        let stock = stock.unwrap_or_else(|| "Add film stock".to_string());
-        const CHEVRON_W: f32 = 12.0;
-        let font = egui::TextStyle::Small.resolve(ui.style());
-        let size = ui
-            .painter()
-            .layout_no_wrap(stock.clone(), font.clone(), theme::MUTED)
-            .size();
-        let (rect, resp) =
-            ui.allocate_exact_size(size + vec2(14.0 + CHEVRON_W, 6.0), Sense::click());
-        let hot = resp.hovered();
-        let (fill, ink) = if hot {
-            (theme::HOVER, theme::TEXT)
-        } else if empty {
-            (theme::SURFACE, theme::FAINT)
+        let label = stock.as_deref().unwrap_or("Add film stock");
+        let tip = if empty {
+            "Add a film stock · click for roll info"
         } else {
-            (theme::SURFACE, theme::MUTED)
+            "Film stock · click for roll info"
         };
-        ui.painter().rect_filled(rect, 5.0, fill);
-        if hot {
-            ui.painter().rect_stroke(
-                rect,
-                5.0,
-                egui::Stroke::new(1.0, theme::PRESSED),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let g = ui.painter().layout_no_wrap(stock, font, ink);
-        let text_at = pos2(rect.left() + 7.0, rect.center().y - g.size().y / 2.0);
-        ui.painter().galley(text_at, g, ink);
-        let cc = pos2(rect.right() - CHEVRON_W / 2.0 - 2.0, rect.center().y);
-        let (w, h) = (2.8, 1.6);
-        for seg in [
-            [cc + vec2(-w, -h), cc + vec2(0.0, h)],
-            [cc + vec2(0.0, h), cc + vec2(w, -h)],
-        ] {
-            ui.painter()
-                .line_segment(seg, egui::Stroke::new(1.2, ink));
-        }
-        if resp
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(if empty {
-                "Add a film stock · click for roll info"
-            } else {
-                "Film stock · click for roll info"
-            })
-            .clicked()
-        {
+        if widgets::dropdown_chip(ui, label, empty, true, tip).clicked() {
             self.open_roll_dialog(folder, false);
         }
     }
@@ -766,7 +546,11 @@ impl NlpApp {
         if ui
             .add_enabled(
                 !convert_targets.is_empty(),
-                egui::Button::new(if converted { "Re-convert…" } else { "Convert…" }),
+                egui::Button::new(if converted {
+                    "Re-convert…"
+                } else {
+                    "Convert…"
+                }),
             )
             .on_hover_text(
                 "Analyse the selection, or else the frames on show, with new conversion options",
@@ -831,7 +615,8 @@ impl NlpApp {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        let tiny = |t: &str| RichText::new(t.to_owned()).small().color(theme::MUTED);
+                        let tiny =
+                            |t: &str| RichText::new(t.to_owned()).small().color(theme::MUTED);
                         widgets::mini_slider(ui, &mut self.thumb_size, 110.0..=340.0, 90.0)
                             .on_hover_text("Thumbnail size");
                         ui.label(tiny("Size"));
@@ -1102,170 +887,5 @@ impl NlpApp {
             }
         }
         self.editor.invalidate();
-    }
-
-    pub fn open_convert_dialog(&mut self, targets: Vec<usize>, as_roll: bool) {
-        let Some(&first) = targets.first() else {
-            return;
-        };
-        let settings = self
-            .frames
-            .get(first)
-            .map_or_else(|| self.defaults.settings.clone(), |f| f.sc.settings.clone());
-        self.convert_dialog = Some(ConvertDialog {
-            as_roll: as_roll && targets.len() > 1,
-            targets,
-            settings,
-        });
-    }
-
-    /// The Convert dialog for `targets`, balancing them as a roll by default
-    /// only when they are the whole roll: a few frames make a poor roll.
-    pub fn open_convert_for(&mut self, targets: Vec<usize>) {
-        let whole = targets.len() == self.frames.len();
-        self.open_convert_dialog(targets, whole);
-    }
-
-    pub fn convert_dialog_ui(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.convert_dialog.take() else {
-            return;
-        };
-        let (mut go, mut cancel) = (false, false);
-        let count = d.targets.len();
-        let r = widgets::modal(ctx, "convert_modal", 420.0, |ui| {
-            let title = match (d.as_roll, count) {
-                (true, n) => format!("Convert {n} frames as a roll"),
-                (false, 1) => "Convert 1 frame".to_string(),
-                (false, n) => format!("Convert {n} frames"),
-            };
-            ui.label(
-                RichText::new(title)
-                    .font(theme::medium(16.0))
-                    .color(theme::TEXT),
-            );
-            ui.add_space(16.0);
-            let start = d
-                .targets
-                .first()
-                .and_then(|&i| self.frames[i].path.parent().map(|p| p.to_path_buf()));
-            conversion_fields(ui, &mut d.settings, start.as_deref());
-            if count > 1 {
-                ui.add_space(4.0);
-                widgets::checkbox(ui, &mut d.as_roll, "Balance as a roll").on_hover_text(
-                    "Analyse the frames together for one consistent roll balance",
-                );
-            }
-            if d.as_roll {
-                widgets::form(ui, |ui| {
-                    widgets::fl_combo(
-                        ui,
-                        "Roll process",
-                        &mut d.settings.roll_mode,
-                        RollMode::ALL,
-                        RollMode::label,
-                        "Both use the film's channel slopes from the roll. Lab: each frame's own colour and density, like a lab scanner · Darkroom: the whole roll at one colour balance and one exposure",
-                    );
-                });
-            }
-            ui.add_space(22.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(widgets::primary("Convert").min_size(vec2(96.0, 30.0)))
-                    .clicked()
-                    || (!ui.ctx().egui_wants_keyboard_input()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                {
-                    go = true;
-                }
-                if ui
-                    .add(widgets::ghost("Cancel").min_size(vec2(80.0, 30.0)))
-                    .clicked()
-                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
-                {
-                    cancel = true;
-                }
-            });
-        });
-        if go {
-            for &i in &d.targets {
-                self.apply_conversion_options(i, &d.settings);
-            }
-            self.convert(d.targets, d.as_roll);
-        } else if !(cancel || r.should_close()) {
-            self.convert_dialog = Some(d);
-        }
-    }
-
-    /// Copies the Convert-dialog options into frame `i`'s settings.
-    pub fn apply_conversion_options(&mut self, i: usize, o: &Settings) {
-        let s = &mut self.frames[i].sc.settings;
-        let (was_type, was_model) = (s.image_type, s.color_model);
-        (s.image_type, s.source, s.color_model, s.film_base) =
-            (o.image_type, o.source, o.color_model, o.film_base);
-        s.flat_field = o.flat_field.clone();
-        (s.crosstalk, s.crosstalk_strength) = (o.crosstalk.clone(), o.crosstalk_strength);
-        (s.wb_mode, s.roll_mode, s.auto_crop) = (o.wb_mode, o.roll_mode, o.auto_crop);
-        if s.image_type != was_type && s.image_type != ImageType::Negative {
-            s.apply_positive_defaults();
-            s.wb_mode = o.wb_mode;
-        }
-        if s.color_model != was_model && s.is_monochrome() {
-            s.apply_mono_defaults();
-            s.wb_mode = o.wb_mode;
-        }
-        self.mark_changed(i);
-    }
-
-    /// The plugin's "Large Exposure Variance Detected" prompt (`L22_1`).
-    pub fn exposure_prompt_ui(&mut self, ctx: &egui::Context) {
-        let Some((items, spread)) = self.exposure_prompt.take() else {
-            return;
-        };
-        let (mut go, mut cancel) = (false, false);
-        let r = widgets::modal(ctx, "exposure_variance_modal", 420.0, |ui| {
-            ui.label(
-                RichText::new("Large exposure variance detected")
-                    .font(theme::medium(16.0))
-                    .color(theme::TEXT),
-            );
-            ui.add_space(12.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!(
-                        "The exposure metadata of these frames differs by up to {spread:.1} EV. \
-                         This happens when exposure wasn't fixed during digital capture, or when \
-                         other tools overwrote the scans' EXIF exposure data.\n\n\
-                         You can continue without adjusting for exposure, but the results may \
-                         not be as accurate."
-                    ))
-                    .color(theme::MUTED),
-                )
-                .wrap(),
-            );
-            ui.add_space(22.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(widgets::primary("Continue without exposure data"))
-                    .clicked()
-                {
-                    go = true;
-                }
-                if ui
-                    .add(widgets::ghost("Cancel").min_size(vec2(80.0, 30.0)))
-                    .clicked()
-                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
-                {
-                    cancel = true;
-                }
-            });
-        });
-        if go {
-            // The paused pass was counted done when it stopped: count this one in.
-            self.convert_started(items.len());
-            self.jobs
-                .spawn(move || super::jobs::convert(items, true, false));
-        } else if !(cancel || r.should_close()) {
-            self.exposure_prompt = Some((items, spread));
-        }
     }
 }

@@ -14,6 +14,8 @@ pub const CANVAS: Color32 = Color32::from_rgb(43, 43, 43);
 pub const SURFACE: Color32 = Color32::from_rgb(47, 47, 51);
 pub const HOVER: Color32 = Color32::from_rgb(56, 56, 61);
 pub const PRESSED: Color32 = Color32::from_rgb(66, 66, 72);
+/// Active frame cell background in the editor filmstrip.
+pub const FILMSTRIP_ACTIVE: Color32 = Color32::from_rgb(78, 78, 84);
 /// Hairlines (white at ~7 %).
 pub const LINE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
 pub const TEXT: Color32 = Color32::from_rgb(232, 232, 234);

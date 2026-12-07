@@ -125,8 +125,7 @@ impl NlpApp {
             .input(|inp| inp.pointer.hover_pos())
             .filter(|h| avail.contains(*h))
         {
-            let (zoom_delta, scroll) =
-                ui.input(|inp| (inp.zoom_delta(), inp.smooth_scroll_delta));
+            let (zoom_delta, scroll) = ui.input(|inp| (inp.zoom_delta(), inp.smooth_scroll_delta));
             if zoom_delta != 1.0 {
                 self.zoom_by(zoom_delta, fit, hover - center);
             } else if self.editor.zoom.is_some() && scroll != egui::Vec2::ZERO {
@@ -265,7 +264,13 @@ impl NlpApp {
         }
     }
 
-    fn paint_preview(&mut self, ui: &mut egui::Ui, avail: Rect, rect: Rect, cropping: bool) -> bool {
+    fn paint_preview(
+        &mut self,
+        ui: &mut egui::Ui,
+        avail: Rect,
+        rect: Rect,
+        cropping: bool,
+    ) -> bool {
         let p = ui.painter_at(avail);
         p.add(
             egui::Shadow {
@@ -356,7 +361,7 @@ impl NlpApp {
         let f = &self.frames[i];
         let s = &f.sc.settings;
         let mut lines: Vec<String> = vec![f.name.clone()];
-        lines.extend(self.roll_name());
+        lines.extend(self.roll_display_name());
         if let Some(src) = self.editor.src() {
             let info = &src.info;
             lines.push(format!("{} × {} px", info.full_width, info.full_height));

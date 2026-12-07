@@ -40,6 +40,16 @@ choice_enum!(
     } default DigitalCamera
 );
 
+impl Source {
+    /// Default film base handling for frames from this scan source.
+    pub fn default_film_base(self) -> FilmBase {
+        match self {
+            Source::TifScan | Source::LinearScan => FilmBase::Off,
+            Source::DigitalCamera | Source::VueScanRaw => FilmBase::Auto,
+        }
+    }
+}
+
 choice_enum!(
     /// What the frame is.
     ImageType {

@@ -105,7 +105,6 @@ pub struct Analysis {
     pub skin: Option<SkinTone>,
 }
 
-
 mod analyze;
 mod prepare;
 mod render;
@@ -116,15 +115,15 @@ mod tests;
 pub use analyze::{NeutralAxis, analyze, wb_for_mode};
 #[cfg(test)]
 pub use analyze::{analysis_buffer, edit_only_levels, levels_from_buffer};
+#[cfg(test)]
+pub use prepare::auto_base;
 pub use prepare::{
     attach_local, base_at_exposure, denoise_chroma, detect_source, prepare_density,
     prepare_negative, resolve_base, roll_base,
 };
-#[cfg(test)]
-pub use prepare::auto_base;
 pub use render::Renderer;
+#[cfg(test)]
+pub use roll::{LOW_CONFIDENCE, RollAggregate, exposure_value};
 pub use roll::{
     RollBalance, aggregate_roll, auto_wb_for, common_ev, ev_spread, frame_ev, levels_for,
 };
-#[cfg(test)]
-pub use roll::{LOW_CONFIDENCE, RollAggregate, exposure_value};

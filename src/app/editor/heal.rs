@@ -48,13 +48,22 @@ impl ToolOverlay {
     }
 }
 
+/// Logarithmic 1..=100 slider value for a normalized brush radius in `min..=max`.
+pub(super) fn brush_size_of(radius: f32, min: f32, max: f32) -> f32 {
+    1.0 + 99.0 * (radius / min).ln() / (max / min).ln()
+}
+
+pub(super) fn brush_radius_of(size: f32, min: f32, max: f32) -> f32 {
+    min * ((size - 1.0) / 99.0 * (max / min).ln()).exp()
+}
+
 /// Size as the panel shows it: 1..=100, even steps being even ratios of the radius.
 fn size_of(radius: f32) -> f32 {
-    1.0 + 99.0 * (radius / MIN_RADIUS).ln() / (MAX_RADIUS / MIN_RADIUS).ln()
+    brush_size_of(radius, MIN_RADIUS, MAX_RADIUS)
 }
 
 fn radius_of(size: f32) -> f32 {
-    MIN_RADIUS * ((size - 1.0) / 99.0 * (MAX_RADIUS / MIN_RADIUS).ln()).exp()
+    brush_radius_of(size, MIN_RADIUS, MAX_RADIUS)
 }
 
 /// The negative's [`heal::spot_map`] and its picture at the current sensitivity.
@@ -515,41 +524,6 @@ impl NlpApp {
         // Which shapes are on show, and so can be picked up.
         let overlay_on = resp.hovered() || resp.dragged();
         let overlay = h.overlay;
-        let shown = |n: usize, selected: Option<usize>| match overlay {
-            ToolOverlay::Always => true,
-            ToolOverlay::Auto => overlay_on,
-            ToolOverlay::Selected => selected == Some(n),
-            ToolOverlay::Never => false,
-        };
-        let hit = |spots: &[HealSpot], selected: Option<usize>, pos: egui::Pos2| {
-            if let Some(n) = selected.filter(|n| shown(*n, selected)) {
-                let spot = &spots[n];
-                let r = canvas.screen_radius(spot.radius);
-                if shape_dist(&source_on_screen(&canvas, spot), pos) <= r.max(6.0) {
-                    return Some((n, Grab::Source, canvas.to_screen(spot.from)));
-                }
-            }
-            // The latest spot lies on top.
-            spots.iter().enumerate().rev().find_map(|(n, spot)| {
-                if !shown(n, selected) {
-                    return None;
-                }
-                let r = canvas.screen_radius(spot.radius);
-                let c = canvas.to_screen(spot.at);
-                if spot.path.len() > 1 {
-                    let d = shape_dist(&spot_on_screen(&canvas, spot), pos);
-                    return (d < r.max(4.0)).then_some((n, Grab::Spot, c));
-                }
-                let d = (pos - c).length();
-                if (d - r).abs() <= RIM_GRAB {
-                    Some((n, Grab::Rim, c))
-                } else if d < r {
-                    Some((n, Grab::Spot, c))
-                } else {
-                    None
-                }
-            })
-        };
 
         // Space-drag pans a zoomed picture, as in the dodge & burn brush.
         let space = ui.input(|inp| inp.key_down(egui::Key::Space));
@@ -559,7 +533,9 @@ impl NlpApp {
             && !panning
             && let Some(origin) = ui.input(|inp| inp.pointer.press_origin())
         {
-            if let Some((n, grab, c)) = hit(&spots, h.selected, origin) {
+            if let Some((n, grab, c)) =
+                hit_spot(&canvas, &spots, h.selected, overlay, overlay_on, origin)
+            {
                 h.select(n, &spots[n]);
                 h.drag = Some(HealDrag {
                     index: n,
@@ -624,18 +600,83 @@ impl NlpApp {
         let busy = h.drag.is_some() || h.paint.is_some();
         let hovered = hover
             .filter(|_| !busy && !panning)
-            .and_then(|pos| hit(&spots, h.selected, pos));
+            .and_then(|pos| hit_spot(&canvas, &spots, h.selected, overlay, overlay_on, pos));
 
+        self.paint_heal_overlay(
+            ui,
+            &h,
+            &spots,
+            &canvas,
+            &HealPaintState {
+                rect,
+                avail,
+                resp,
+                hover,
+                hovered,
+                panning,
+                overlay_on,
+                brush,
+            },
+        );
+
+        let clicked = resp
+            .clicked()
+            .then(|| resp.interact_pointer_pos())
+            .flatten()
+            .filter(|pos| rect.contains(*pos));
+        let click_hit =
+            clicked.and_then(|pos| hit_spot(&canvas, &spots, h.selected, overlay, overlay_on, pos));
+        if let Some((n, ..)) = click_hit {
+            h.select(n, &spots[n]);
+        }
+        self.editor.put_back(Tool::Heal(h.clone()), true);
+        if let Some(d) = released {
+            self.edit_spots(i, |list| {
+                if let Some(slot) = list.get_mut(d.index) {
+                    *slot = d.spot;
+                }
+            });
+        }
+        if let (Some(pos), None) = (clicked, click_hit) {
+            self.place_spot(i, &[canvas.to_uv(pos)], &h, &canvas);
+        }
+        if let Some(paint) = painted {
+            if paint.moved && paint.points.len() > 1 {
+                self.place_spot(i, &paint.points, &h, &canvas);
+            } else {
+                self.place_spot(i, &[canvas.to_uv(paint.start)], &h, &canvas);
+            }
+        }
+    }
+
+    fn paint_heal_overlay(
+        &mut self,
+        ui: &mut egui::Ui,
+        h: &HealEdit,
+        spots: &[HealSpot],
+        canvas: &CanvasMap,
+        st: &HealPaintState<'_>,
+    ) {
+        let &HealPaintState {
+            rect,
+            avail,
+            resp,
+            hover,
+            hovered,
+            panning,
+            overlay_on,
+            brush,
+        } = st;
         let p = ui.painter_at(rect.intersect(avail));
         if h.visualize {
             let ctx = ui.ctx().clone();
             self.paint_spot_map(&ctx, &p, rect, h.level);
         }
         for (n, spot) in spots.iter().enumerate() {
-            if !shown(n, h.selected) {
+            if !spot_shown(h.overlay, overlay_on, n, h.selected) {
                 continue;
             }
-            let pts = spot_on_screen(&canvas, spot);
+            let pts = spot_on_screen(canvas, spot);
             let r = canvas.screen_radius(spot.radius);
             if h.selected == Some(n) {
                 let (c, from) = (canvas.to_screen(spot.at), canvas.to_screen(spot.from));
@@ -644,7 +685,7 @@ impl NlpApp {
                 } else {
                     arrow(&p, c, from, r, r);
                 }
-                outline(&p, &source_on_screen(&canvas, spot), r, Color32::WHITE, 1.0);
+                outline(&p, &source_on_screen(canvas, spot), r, Color32::WHITE, 1.0);
                 outline(&p, &pts, r, Color32::WHITE, 2.0);
             } else {
                 let on = hovered.is_some_and(|(k, ..)| k == n);
@@ -687,35 +728,64 @@ impl NlpApp {
                 hint,
             );
         }
+    }
+}
 
-        let clicked = resp
-            .clicked()
-            .then(|| resp.interact_pointer_pos())
-            .flatten()
-            .filter(|pos| rect.contains(*pos));
-        let click_hit = clicked.and_then(|pos| hit(&spots, h.selected, pos));
-        if let Some((n, ..)) = click_hit {
-            h.select(n, &spots[n]);
-        }
-        self.editor.put_back(Tool::Heal(h.clone()), true);
-        if let Some(d) = released {
-            self.edit_spots(i, |list| {
-                if let Some(slot) = list.get_mut(d.index) {
-                    *slot = d.spot;
-                }
-            });
-        }
-        if let (Some(pos), None) = (clicked, click_hit) {
-            self.place_spot(i, &[canvas.to_uv(pos)], &h, &canvas);
-        }
-        if let Some(paint) = painted {
-            if paint.moved && paint.points.len() > 1 {
-                self.place_spot(i, &paint.points, &h, &canvas);
-            } else {
-                self.place_spot(i, &[canvas.to_uv(paint.start)], &h, &canvas);
-            }
+struct HealPaintState<'a> {
+    rect: Rect,
+    avail: Rect,
+    resp: &'a egui::Response,
+    hover: Option<egui::Pos2>,
+    hovered: Option<(usize, Grab, egui::Pos2)>,
+    panning: bool,
+    overlay_on: bool,
+    brush: f32,
+}
+
+fn spot_shown(overlay: ToolOverlay, overlay_on: bool, n: usize, selected: Option<usize>) -> bool {
+    match overlay {
+        ToolOverlay::Always => true,
+        ToolOverlay::Auto => overlay_on,
+        ToolOverlay::Selected => selected == Some(n),
+        ToolOverlay::Never => false,
+    }
+}
+
+fn hit_spot(
+    canvas: &CanvasMap,
+    spots: &[HealSpot],
+    selected: Option<usize>,
+    overlay: ToolOverlay,
+    overlay_on: bool,
+    pos: egui::Pos2,
+) -> Option<(usize, Grab, egui::Pos2)> {
+    if let Some(n) = selected.filter(|n| spot_shown(overlay, overlay_on, *n, selected)) {
+        let spot = &spots[n];
+        let r = canvas.screen_radius(spot.radius);
+        if shape_dist(&source_on_screen(canvas, spot), pos) <= r.max(6.0) {
+            return Some((n, Grab::Source, canvas.to_screen(spot.from)));
         }
     }
+    // The latest spot lies on top.
+    spots.iter().enumerate().rev().find_map(|(n, spot)| {
+        if !spot_shown(overlay, overlay_on, n, selected) {
+            return None;
+        }
+        let r = canvas.screen_radius(spot.radius);
+        let c = canvas.to_screen(spot.at);
+        if spot.path.len() > 1 {
+            let d = shape_dist(&spot_on_screen(canvas, spot), pos);
+            return (d < r.max(4.0)).then_some((n, Grab::Spot, c));
+        }
+        let d = (pos - c).length();
+        if (d - r).abs() <= RIM_GRAB {
+            Some((n, Grab::Rim, c))
+        } else if d < r {
+            Some((n, Grab::Spot, c))
+        } else {
+            None
+        }
+    })
 }
 
 /// A spot's brush centres on screen.
