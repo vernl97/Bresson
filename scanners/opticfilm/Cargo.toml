@@ -26,6 +26,3 @@ sha2 = "0.10"
 [[bin]]
 name = "opticfilm"
 path = "src/bin/opticfilm.rs"
-
-[lints]
-workspace = true
