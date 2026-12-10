@@ -1,10 +1,22 @@
 [workspace]
 members = [".", "scanners/opticfilm", "scanners/sane"]
 
+[workspace.lints.rust]
+dead_code = "deny"
+unused_imports = "deny"
+unused_variables = "deny"
+unused_mut = "deny"
+
+[workspace.lints.clippy]
+all = "deny"
+
 [package]
 name = "nlp_studio"
 version = "0.1.0"
 edition = "2024"
+
+[lints]
+workspace = true
 
 [dependencies]
 anyhow = "1.0.104"
