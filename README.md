@@ -1,8 +1,8 @@
 # Bresson
 
-**Scan, convert and manage film negatives in one fast native app.**
+**Convert and manage film negatives in one fast native app.**
 
-Bresson turns camera scans and film-scanner output into finished positives. It reads RAW negatives (a camera pointed at a light table), TIFF/JPEG/PNG scans and scanner DNGs, or scans film itself from Plustek OpticFilm scanners and SANE flatbeds. A density-based print engine converts each frame, and you edit, cull and export from a Lightroom-style interface. There is also a headless CLI for batch work.
+Bresson turns camera scans and film-scanner output into finished positives. It reads RAW negatives (a camera pointed at a light table), TIFF/JPEG/PNG scans and scanner DNGs produced by film scanners. A density-based print engine converts each frame, and you edit, cull and export from a Lightroom-style interface. There is also a headless CLI for batch work.
 
 It is a single cross-platform Rust binary: no Lightroom, no catalog database, no subscription. Edits live in small human-readable JSON sidecars next to your scans, so a roll folder stays portable.
 
@@ -15,7 +15,7 @@ Film photographers digitise rolls, not single images. Generic photo editors trea
 - **Density-based conversion.** A scan becomes per-channel density above the film base, and that density is printed onto a paper curve, the way a lab print is made. Neutrals stay neutral from shadows to highlights; the film's crossover and dye crosstalk are modelled rather than fought with sliders.
 - **Roll-aware.** Frames are analysed together. *Lab* mode gives each frame its own colour and density, like a lab scanner. *Darkroom* mode prints the whole roll at one setting. Roll info (film stock, ISO, push/pull, lab, developer) is shared across frames and ends up in EXIF and file names.
 - **Automatic frame prep.** Film rebate and holder are detected and trimmed; frames are cropped and straightened for you. Unconverted frames convert automatically when a folder opens.
-- **Scan straight into a roll.** Native Rust driver for Plustek OpticFilm scanners (no vendor software) and SANE support for flatbeds with a transparency unit.
+- **Scanning, parked for now.** In-app scanning from Plustek OpticFilm scanners and SANE flatbeds is parked in `attic/` while the driver crates in `scanners/` are developed separately. Converting existing scanner output works as usual.
 - **Non-destructive and open.** Settings go to `NLP/<file>.nlp.json`, roll metadata to `NLP/roll.json`.
 
 ## Tour
@@ -36,11 +36,9 @@ Tools: **Crop & Straighten** (aspect lock, level line, auto frame detection), **
 
 ![The editor](docs/images/editor.png)
 
-### Scanning
+### Scanning (parked)
 
-**Scan** in a roll's top bar opens the scan panel beside the grid. Prescan the holder or bed, frame the shot (one box for a film scanner, one per frame on a flatbed), and scan. Each frame is saved as a linear DNG in the roll folder, joins the grid, and converts with the roll. OpticFilm infrared dust planes are kept alongside. A simulated scanner is built into debug builds, so you can try the panel without hardware.
-
-![The scan panel on a simulated OpticFilm](docs/images/scan-panel.png)
+In-app scanning is parked: the scan panel and its worker thread are preserved in `attic/` (not built), and the OpticFilm and SANE driver crates are excluded from the workspace so they can be developed and tested standalone (see Tests below, and `attic/README.md` for re-integration). Scanner-produced files — VueScan/SilverFast DNGs, linear TIFFs — still open, convert and join rolls exactly as before.
 
 ### Export
 
@@ -54,12 +52,6 @@ You need a recent stable [Rust toolchain](https://rustup.rs).
 cargo run --release                      # GUI, starting on the Rolls list
 cargo run --release -- /path/to/scans    # GUI on a folder or single file
 cargo run --release -- help
-```
-
-SANE scanners need `libsane` (`brew install sane-backends` on macOS, or your distribution's `sane-backends`); the app runs fine without it. Try the Scan panel with simulated scanners:
-
-```bash
-NLP_FAKE_SCANNERS=1 cargo run --release -- /path/to/roll
 ```
 
 ## Command line
@@ -92,10 +84,11 @@ Conversion quality is measured on a physically modelled ColorChecker negative (`
 | Path | Contents |
 |---|---|
 | `src/engine/` | Pure image processing: decode, density, analysis, print engine, looks, export |
-| `src/app/` | The eframe / egui GUI: rolls, grid, editor, scan panel, GPU preview |
+| `src/app/` | The eframe / egui GUI: rolls, grid, editor, GPU preview |
 | `src/cli.rs` | The `convert`, `scan-prep` and `synth` commands |
-| `scanners/opticfilm` | Plustek OpticFilm driver: a parity-tested Rust port of pyopticfilm (GPL-3) |
-| `scanners/sane` | SANE bindings (libsane loaded at runtime) and a simulated flatbed |
+| `scanners/opticfilm` | Plustek OpticFilm driver: a parity-tested Rust port of pyopticfilm (GPL-3); standalone, excluded from the workspace |
+| `scanners/sane` | SANE bindings (libsane loaded at runtime) and a simulated flatbed; standalone, excluded from the workspace |
+| `attic/` | Parked app-side scanner integration (scan panel and worker), not built |
 | `crosstalk/` | Film dye crosstalk matrices (see its README) |
 | `docs/` | Engine documentation |
 
@@ -104,8 +97,8 @@ Conversion quality is measured on a physically modelled ColorChecker negative (`
 ```bash
 cargo test --release                        # engine + app, including conversion quality metrics
 cargo test --release chart_quality -- --nocapture
-cargo test -p opticfilm --release           # driver parity with pyopticfilm
-cargo test -p sane --release                # SANE layer against its simulated flatbed
+cargo test --manifest-path scanners/opticfilm/Cargo.toml --release  # driver parity with pyopticfilm (standalone)
+cargo test --manifest-path scanners/sane/Cargo.toml --release       # SANE layer against its simulated flatbed (standalone)
 ```
 
 Headless UI screenshots (what this README's pictures come from):
@@ -113,9 +106,8 @@ Headless UI screenshots (what this README's pictures come from):
 ```bash
 NLP_UI_TEST_DIR=<scans> NLP_UI_OUT=<dir> cargo test --release ux_tour -- --ignored
 NLP_UI_TEST_DIR=<scans> NLP_UI_OUT=<dir> cargo test --release grid_tour -- --ignored
-NLP_UI_OUT=<dir> cargo test --release scan_panel
 ```
 
 ## Status and licence
 
-Scanning has been validated against mock and simulated scanners (and real libsane's `test` backend) but has not yet run on real hardware. Linking the GPL-3 OpticFilm driver makes distributed builds GPL-3. Film crosstalk data comes from NegPy (GPL-3, personal use).
+The driver crates are developed standalone, excluded from the workspace; their in-app scanning integration is parked in `attic/`. Scanning was validated against mock and simulated scanners (and real libsane's `test` backend) but has not yet run on real hardware. The OpticFilm driver crate is GPL-3 (the app does not currently link it). Film crosstalk data comes from NegPy (GPL-3, personal use).
