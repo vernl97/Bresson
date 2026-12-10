@@ -49,6 +49,10 @@ impl HealSpot {
 
     /// A stroke through `points` (normalised): `at` the middle of their bounds.
     pub fn stroke(points: &[[f32; 2]]) -> ([f32; 2], Vec<[f32; 2]>) {
+        assert!(
+            !points.is_empty(),
+            "HealSpot::stroke needs at least one point"
+        );
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
         for p in points {
             for k in 0..2 {
@@ -107,5 +111,23 @@ impl Default for BurnStroke {
             ev: 0.5,
             erase: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stroke_centres_on_the_bounds_middle() {
+        let (at, path) = HealSpot::stroke(&[[0.0, 0.0], [1.0, 0.5], [0.5, 1.0]]);
+        assert_eq!(at, [0.5, 0.5]);
+        assert_eq!(path, vec![[-0.5, -0.5], [0.5, 0.0], [0.0, 0.5]]);
+    }
+
+    #[test]
+    #[should_panic(expected = "at least one point")]
+    fn stroke_rejects_empty_points() {
+        let _ = HealSpot::stroke(&[]);
     }
 }
