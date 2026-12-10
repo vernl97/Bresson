@@ -1051,205 +1051,6 @@ mod ui_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Step until `done` holds and the Scan panel's worker is idle.
-    fn wait_scan(h: &mut Harness<'_, NlpApp>, done: impl Fn(&NlpApp) -> bool) {
-        let t0 = std::time::Instant::now();
-        while (h.state().scan.busy() || !done(h.state())) && t0.elapsed().as_secs() < 60 {
-            h.step();
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(
-            h.state().scan.error.is_none(),
-            "scan failed: {:?}",
-            h.state().scan.error
-        );
-        assert!(
-            !h.state().scan.busy() && done(h.state()),
-            "scanner still busy: {}",
-            h.state().scan.status
-        );
-        h.run_steps(2);
-    }
-
-    fn scan_roll(tag: &str) -> (PathBuf, Option<PathBuf>, Harness<'static, NlpApp>) {
-        let dir = std::env::temp_dir().join(format!("nlp_scan_ui_{tag}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let out = std::env::var("NLP_UI_OUT").ok().map(PathBuf::from);
-        let builder = Harness::builder().with_size(egui::vec2(1480.0, 940.0));
-        let builder = if out.is_some() {
-            builder.wgpu()
-        } else {
-            builder
-        };
-        let d = dir.clone();
-        let mut h = builder.build_eframe(move |cc| NlpApp::new(cc, Some(d.clone())));
-        h.run_steps(3);
-        h.state_mut().roll.dialog = None;
-        h.state_mut().toggle_scan_panel();
-        wait_scan(&mut h, |a| a.scan.info.is_none());
-        (dir, out, h)
-    }
-
-    /// The Scan panel scans two frames from a simulated 8200i SE into an empty
-    /// roll; they join the grid and convert like any scan. With `NLP_UI_OUT`
-    /// set it also saves a screenshot of the panel.
-    #[test]
-    fn scan_panel_scans_into_the_roll() {
-        let (dir, out, mut h) = scan_roll("film");
-        h.state_mut()
-            .open_scanner(scanner::ScannerChoice::Simulated(
-                "plustek-opticfilm-8200i-se".into(),
-            ));
-        wait_scan(&mut h, |a| a.scan.info.is_some());
-        assert!(h.state().scan.info.as_ref().is_some_and(|i| i.scan_ready));
-        h.state_mut().prescan();
-        wait_scan(&mut h, |_| true);
-        h.state_mut().scan_frames();
-        wait_scan(&mut h, |a| a.scan.saved == 1);
-        h.state_mut().scan_frames(); // Scan next
-        wait_scan(&mut h, |a| a.scan.saved == 2);
-        settle(&mut h, 60.0);
-        let app = h.state();
-        let names: Vec<&str> = app.frames.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["scan_001.dng", "scan_002.dng"]);
-        for f in &app.frames {
-            assert!(f.sc.is_converted(), "{} converted", f.name);
-            assert_eq!(
-                f.sc.settings.source,
-                crate::engine::settings::Source::VueScanRaw,
-                "{}",
-                f.name
-            );
-        }
-        assert!(dir.join("NLP").join("scan_001.ir.tif").exists());
-        if let Some(out) = out {
-            shot(&mut h, &out, "scan_panel");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The simulated SANE flatbed: three boxed frames on the transparency
-    /// unit's strip scan into three frames that convert.
-    #[test]
-    fn scan_panel_scans_flatbed_boxes() {
-        let (dir, out, mut h) = scan_roll("flatbed");
-        h.state_mut()
-            .open_scanner(scanner::ScannerChoice::SimulatedFlatbed);
-        wait_scan(&mut h, |a| a.scan.info.is_some());
-        assert_eq!(
-            h.state().scan.info.as_ref().map(|i| i.kind),
-            Some(scanner::ScannerKind::Flatbed)
-        );
-        assert!(
-            h.state().scan.crops.is_empty(),
-            "flatbeds start without boxes"
-        );
-        h.state_mut().prescan();
-        wait_scan(&mut h, |_| true);
-        // The strip's first three frames (24 × 36 mm at 38 mm pitch from 10 mm, on a 63.5 × 228.6 mm unit).
-        let frame = |k: f32| {
-            [
-                19.75 / 63.5,
-                (10.0 + 38.0 * k) / 228.6,
-                43.75 / 63.5,
-                (46.0 + 38.0 * k) / 228.6,
-            ]
-        };
-        {
-            let app = h.state_mut();
-            app.defaults.scan.dpi = 300;
-            app.scan.crops = (0..3).map(|k| frame(k as f32)).collect();
-        }
-        h.run_steps(2);
-        if let Some(out) = &out {
-            shot(&mut h, out, "scan_panel_flatbed");
-        }
-        h.state_mut().scan_frames();
-        wait_scan(&mut h, |a| a.scan.saved == 3);
-        settle(&mut h, 60.0);
-        let app = h.state();
-        let names: Vec<&str> = app.frames.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["scan_001.dng", "scan_002.dng", "scan_003.dng"]);
-        for f in &app.frames {
-            assert!(f.sc.is_converted(), "{} converted", f.name);
-            assert_eq!(
-                f.sc.settings.source,
-                crate::engine::settings::Source::VueScanRaw,
-                "{}",
-                f.name
-            );
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Picking another scanner or source while a scan runs does nothing: the
-    /// scan keeps its panel (and its Cancel) and finishes on the same scanner.
-    #[test]
-    fn scan_panel_ignores_scanner_switch_mid_scan() {
-        let (dir, _, mut h) = scan_roll("switch");
-        h.state_mut()
-            .open_scanner(scanner::ScannerChoice::SimulatedFlatbed);
-        wait_scan(&mut h, |a| a.scan.info.is_some());
-        h.state_mut().prescan();
-        wait_scan(&mut h, |_| true);
-        let boxes = vec![[0.3, 0.05, 0.7, 0.2], [0.3, 0.22, 0.7, 0.37]];
-        {
-            let app = h.state_mut();
-            app.defaults.scan.dpi = 300;
-            app.scan.crops = boxes.clone();
-        }
-        let before = h.state().scan.info.clone().unwrap();
-        h.state_mut().scan_frames();
-        assert!(h.state().scan.busy());
-        h.state_mut()
-            .open_scanner(scanner::ScannerChoice::Simulated(
-                "plustek-opticfilm-8200i-se".into(),
-            ));
-        h.state_mut().set_scan_source("Flatbed".into());
-        let info = h.state().scan.info.clone();
-        assert!(info.is_some(), "the running scan keeps its panel");
-        assert_eq!(h.state().scan.crops, boxes);
-        wait_scan(&mut h, |a| a.scan.saved == 2);
-        let info = h.state().scan.info.clone().unwrap();
-        assert_eq!((info.choice, info.source), (before.choice, before.source));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A flatbed source is remembered once the scanner has switched to it, and
-    /// one that fails to switch is not.
-    #[test]
-    fn scan_source_is_remembered_only_when_it_works() {
-        let (dir, _, mut h) = scan_roll("source");
-        h.state_mut()
-            .open_scanner(scanner::ScannerChoice::SimulatedFlatbed);
-        wait_scan(&mut h, |a| a.scan.info.is_some());
-        let key = h.state().scan.info.as_ref().unwrap().choice.key();
-
-        h.state_mut().set_scan_source("Flatbed".into());
-        wait_scan(&mut h, |a| {
-            a.scan.info.as_ref().and_then(|i| i.source.as_deref()) == Some("Flatbed")
-        });
-        assert_eq!(
-            h.state().defaults.scan.source.get(&key).map(String::as_str),
-            Some("Flatbed")
-        );
-
-        h.state_mut().set_scan_source("Bogus".into());
-        let t0 = std::time::Instant::now();
-        while h.state().scan.busy() && t0.elapsed().as_secs() < 30 {
-            h.step();
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(h.state().scan.error.is_some(), "the bogus source fails");
-        assert_eq!(
-            h.state().defaults.scan.source.get(&key).map(String::as_str),
-            Some("Flatbed"),
-            "the failed source isn't remembered"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// A new folder converts itself: each frame as it loads, then the roll.
     #[test]
     #[ignore]
@@ -1380,7 +1181,6 @@ mod ui_tests {
             convert_dialog: None,
             auto: Default::default(),
             history: Default::default(),
-            scan: Default::default(),
             exposure_prompt: None,
             preset_draft: None,
             roll: Default::default(),
@@ -1429,7 +1229,6 @@ mod ui_tests {
             convert_dialog: None,
             auto: Default::default(),
             history: Default::default(),
-            scan: Default::default(),
             exposure_prompt: None,
             preset_draft: None,
             roll: Default::default(),
@@ -1469,7 +1268,6 @@ mod ui_tests {
             convert_dialog: None,
             auto: Default::default(),
             history: Default::default(),
-            scan: Default::default(),
             exposure_prompt: None,
             preset_draft: None,
             roll: Default::default(),
@@ -1551,7 +1349,6 @@ mod ui_tests {
             convert_dialog: None,
             auto: Default::default(),
             history: Default::default(),
-            scan: Default::default(),
             exposure_prompt: None,
             preset_draft: None,
             roll: Default::default(),
@@ -1616,7 +1413,6 @@ mod ui_tests {
             convert_dialog: None,
             auto: Default::default(),
             history: Default::default(),
-            scan: Default::default(),
             exposure_prompt: None,
             preset_draft: None,
             roll: Default::default(),

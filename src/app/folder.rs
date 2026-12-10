@@ -184,9 +184,6 @@ impl NlpApp {
 
     /// Save and close the open folder, then show the Projects (rolls) list.
     fn close_to_projects(&mut self) {
-        // The scanner writes into the open roll: release it with the roll, or a
-        // running scan keeps adding frames behind the Rolls screen.
-        self.close_scan_panel();
         self.save_all();
         self.frames.clear();
         self.selected.clear();
@@ -290,7 +287,6 @@ impl NlpApp {
         self.roll_banner_ui(ui);
         self.banners_ui(ui);
         self.folder_bottom_bar_ui(ui);
-        self.scan_panel_ui(ui);
 
         egui::CentralPanel::default()
             .frame(
@@ -449,20 +445,6 @@ impl NlpApp {
                 {
                     self.open_export_dialog(scope.clone());
                 }
-            }
-            if !self.single_mode
-                && ui
-                    .add(if self.scan.open {
-                        widgets::primary("Scan")
-                    } else {
-                        widgets::ghost("Scan")
-                    })
-                    .on_hover_text(
-                        "Scan film from a Plustek OpticFilm scanner or a SANE flatbed into this roll",
-                    )
-                    .clicked()
-            {
-                self.toggle_scan_panel();
             }
             let r = icon_button(ui, Icon::More, "More", false, true);
             egui::Popup::menu(&r).show(|ui| {
@@ -681,7 +663,7 @@ impl NlpApp {
 
     /// Cmd+O, on the start screens as well as in a roll.
     pub(super) fn open_shortcut(&mut self, ctx: &egui::Context) {
-        let busy = ctx.egui_wants_keyboard_input() || self.modal_open() || self.scan.open;
+        let busy = ctx.egui_wants_keyboard_input() || self.modal_open();
         if !busy && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
             self.choose_anything();
         }

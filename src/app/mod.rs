@@ -13,8 +13,6 @@ mod history;
 mod jobs;
 mod picker;
 mod roll;
-mod scan_panel;
-mod scanner;
 mod shortcuts;
 #[cfg(test)]
 mod tests;
@@ -72,8 +70,6 @@ pub struct NlpApp {
     pub auto: auto::AutoState,
     /// Undo / redo of settings edits, editor and grid alike.
     pub history: history::History,
-    /// The Scan panel and its scanner worker.
-    pub scan: scan_panel::ScanState,
 }
 
 impl NlpApp {
@@ -112,7 +108,6 @@ impl NlpApp {
             convert_dialog: None,
             auto: Default::default(),
             history: Default::default(),
-            scan: Default::default(),
             exposure_prompt: None,
             preset_draft: None,
             roll: Default::default(),
@@ -317,28 +312,8 @@ impl NlpApp {
         }
     }
 
-    /// A frame the scanner just wrote into the open roll: it joins the grid,
-    /// converts as its proxy loads, and the roll is balanced again.
-    pub fn add_scanned_frame(&mut self, path: PathBuf) {
-        if self.index_of(&path).is_some() || self.folder.as_deref() != path.parent() {
-            return;
-        }
-        let frame = self.new_frame(path);
-        self.frames.push(frame);
-        let i = self.frames.len() - 1;
-        self.request_thumb(i);
-        self.pump_proxies();
-        if self.auto.roll_pass == auto::RollPass::Done {
-            self.auto.roll_pass = auto::RollPass::Waiting;
-        }
-    }
-
     pub(super) fn load_frames(&mut self, files: Vec<PathBuf>, dir: &Path) {
         self.save_all();
-        // The scanner writes into the open roll: release it when another opens.
-        if self.folder.as_deref() != Some(dir) {
-            self.close_scan_panel();
-        }
         // Exports still waiting for their conversion go with the old frames;
         // count them out so the progress bar ends.
         let dropped = self.auto.export_waiting.len();
@@ -860,13 +835,6 @@ impl NlpApp {
                     Err(e) => self.toast(format!("Contact sheet failed: {e}"), true),
                 },
                 JobResult::Message(m) => self.toast(m, true),
-                JobResult::Scan(id, ev) => {
-                    // A worker the panel let go of may still have events queued.
-                    if self.scan.worker_id() == Some(id) {
-                        let ctx = self.jobs.ctx().clone();
-                        self.on_scan_event(&ctx, ev);
-                    }
-                }
             }
         }
     }
