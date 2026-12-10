@@ -61,5 +61,8 @@ lcov.info
 /book
 /docs/book
 
+# Local Python reference checkout (fixture generation only; see AGENTS.md)
+/scanners/pyopticfilm/
+
 # Lock file for libraries (uncomment for library crates, keep committed for binaries)
 # Cargo.lock
