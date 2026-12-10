@@ -1,8 +1,9 @@
 # AGENTS.md — NLP Studio (`nlp_studio`)
 
 Rust egui GUI + headless CLI for converting/editing film negatives and
-scanning from Plustek OpticFilm / SANE flatbeds. Single binary crate plus
-two scanner crates. Read `docs/conversion-engine.md` before engine changes
+scanning from Plustek OpticFilm / SANE flatbeds (currently parked, see
+`attic/`). Single binary crate; driver crates live outside the workspace.
+Read `docs/conversion-engine.md` before engine changes
 and keep it in step with them.
 
 ## Directory map
@@ -12,19 +13,21 @@ and keep it in step with them.
 - `src/app/` — egui GUI (`editor/`, `widgets/`). Heavy work runs on the
   rayon pool in `jobs.rs`, returning `JobResult`s over a channel.
 - `src/cli.rs` — headless `convert` / `scan-prep` / `synth` subcommands.
-- `scanners/opticfilm/` — Plustek driver, 1:1 Rust port of pyopticfilm (GPL-3).
-- `scanners/sane/` — libsane loaded at runtime (`libloading`) + simulated flatbed.
+- `scanners/opticfilm/` — Plustek driver, 1:1 Rust port of pyopticfilm (GPL-3);
+  `scanners/sane/` — runtime-loaded libsane + simulated flatbed. Both are
+  **excluded from the workspace** and developed standalone (see below).
+- `attic/` — parked app-side scanner integration, not built (`attic/README.md`).
 - `assets/`, `crosstalk/` — embedded data; `docs/` — engine doc + images.
 
 ## Commands
 
 ```bash
-scripts/check-fast.sh            # fmt+clippy+check+boundaries+sane+golden, ~6s warm, 7 lines
-scripts/check-fast.sh --full     # same + opticfilm parity tests
-cargo test --quiet chart_quality # single test (filter = test name, any crate)
-cargo test -p sane --quiet       # one crate's tests
+scripts/check-fast.sh            # fmt+clippy+check+boundaries+golden, ~5s warm, 6 lines
+cargo test --quiet chart_quality # single test (filter = test name)
 cargo build --release            # full build -> target/release/nlp_studio [folder]
 cargo fmt --all                  # deterministic formatting (check-fast verifies)
+cargo test --manifest-path scanners/opticfilm/Cargo.toml --quiet  # driver, standalone
+cargo test --manifest-path scanners/sane/Cargo.toml --quiet       # driver, standalone
 ```
 
 GUI: run the release binary with an optional folder/file path argument.
@@ -54,8 +57,8 @@ or hardware — see `src/app/tests.rs` / `scanners/sane/tests/` headers.
 - App: no disk/heavy work on the UI thread (use `jobs.rs`); batch edits
   outside the editor call `history::record(&idx)` first; a new modal must
   be added to `modal_open` or screen shortcuts will fire underneath it.
-- Scanner worker: one `ScanCmd` at a time; every command ends in exactly
-  one `ScanEvent`, which returns the panel phase to Idle.
+- Scanning is parked in `attic/` (not built); re-integration steps are in
+  `attic/README.md`. The app must not depend on the driver crates meanwhile.
 - UI: use `widgets::theme` tokens and `widgets::primary`/`ghost`, never
   ad-hoc colours; keep `src/app/shortcuts.rs` in step with new shortcuts.
 - File-size ratchet: new files aim <400 lines. Exempt: `generated.rs`,

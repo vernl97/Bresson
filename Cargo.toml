@@ -1,5 +1,8 @@
 [workspace]
-members = [".", "scanners/opticfilm", "scanners/sane"]
+members = ["."]
+# Driver crates are developed standalone for now (see attic/README.md);
+# build/test them via --manifest-path scanners/<crate>/Cargo.toml.
+exclude = ["scanners/opticfilm", "scanners/sane"]
 
 [workspace.lints.rust]
 dead_code = "deny"
@@ -25,8 +28,6 @@ bytemuck = { version = "1.25", features = ["derive"] }
 dirs = "7.0.0"
 eframe = "0.35.0"
 image = { version = "0.25.10", default-features = false, features = ["tiff", "jpeg", "png", "rayon"] }
-opticfilm = { path = "scanners/opticfilm" }
-sane = { path = "scanners/sane" }
 rawler = "0.8.0"
 rayon = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }

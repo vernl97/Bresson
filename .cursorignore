@@ -22,3 +22,4 @@ mutants.out*
 tarpaulin-report.html
 lcov.info
 cobertura.xml
+attic/

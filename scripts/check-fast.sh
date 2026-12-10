@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Fast inner-loop check: fmt + boundary greps + clippy(-D warnings) + check
-# + sane tests + one engine golden test. Passing: <=7 lines. Failing: first
+# Fast inner-loop check: fmt + clippy(-D warnings) + check + boundary
+# greps + one engine golden test. Passing: <=6 lines. Failing: first
 # failing step only, filtered to file locations / assertion diffs.
-# Usage: scripts/check-fast.sh [--full]   (--full adds opticfilm parity tests)
+# Driver crates are excluded from the workspace (see attic/README.md);
+# test them standalone via --manifest-path scanners/<crate>/Cargo.toml.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -36,11 +37,6 @@ boundaries() {
 }
 step boundaries boundaries
 
-step sane      cargo test -p sane --quiet
 step golden    cargo test --quiet chart_quality
-
-if [ "${1:-}" = "--full" ]; then
-  step opticfilm cargo test -p opticfilm --quiet
-fi
 
 echo "FAST CHECK PASS ($((SECONDS - START))s)"
