@@ -22,7 +22,7 @@ and keep it in step with them.
 ## Commands
 
 ```bash
-scripts/check-fast.sh            # fmt+clippy+check+boundaries+golden, ~5s warm, 6 lines
+scripts/check-fast.sh            # fmt+clippy+check+boundaries+golden, ~15s warm, 6 lines (cold ~12min)
 cargo test --quiet chart_quality # single test (filter = test name)
 cargo build --release            # full build -> target/release/nlp_studio [folder]
 cargo fmt --all                  # deterministic formatting (check-fast verifies)
