@@ -11,9 +11,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor, wgpu};
 
-use crate::engine::curve::{LUT_DMAX, LUT_DMIN, LUT_SIZE, PRINT_TONE_PER_STOP};
+use crate::engine::curve::{LUT_DMAX, LUT_DMIN, LUT_SIZE};
 use crate::engine::look::LOOK_GRID;
-use crate::engine::pipeline::{Negative, Renderer};
+
+mod data;
+#[cfg(test)]
+mod tests;
+
+pub use data::{LocalData, NegData, ViewData};
+use data::{Params, Slot};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -24,143 +30,6 @@ fn next_id() -> u64 {
 /// Grey-curve entries after the look map in the tables buffer.
 const GREY_KNOTS: usize = 11;
 const TABLE_LEN: usize = LUT_SIZE + LOOK_GRID[0] * LOOK_GRID[1] * LOOK_GRID[2] + GREY_KNOTS;
-
-/// A negative uploaded as an RGBA32F density texture (alpha unused).
-pub struct NegData {
-    id: u64,
-    width: u32,
-    height: u32,
-    texels: Vec<[f32; 4]>,
-}
-
-impl NegData {
-    pub fn new(neg: &Negative) -> Arc<Self> {
-        Arc::new(Self {
-            id: next_id(),
-            width: neg.width as u32,
-            height: neg.height as u32,
-            texels: neg.data.iter().map(|d| [d[0], d[1], d[2], 0.0]).collect(),
-        })
-    }
-}
-
-/// A negative's dodge & burn map (stops per pixel), uploaded as an R32F texture
-/// of the negative's size. Its own upload, so painting a stroke resends only it.
-pub struct LocalData {
-    id: u64,
-    width: u32,
-    height: u32,
-    texels: Vec<f32>,
-}
-
-impl LocalData {
-    /// `None` when the negative has no map.
-    pub fn new(neg: &Negative) -> Option<Arc<Self>> {
-        let m = neg.local.as_ref()?;
-        Some(Arc::new(Self {
-            id: next_id(),
-            width: neg.width as u32,
-            height: neg.height as u32,
-            texels: m.clone(),
-        }))
-    }
-
-    /// The empty map: a single texel, drawn with no effect.
-    fn none() -> Self {
-        Self {
-            id: 0,
-            width: 1,
-            height: 1,
-            texels: vec![0.0],
-        }
-    }
-}
-
-/// Everything a renderer contributes: curve tables, look and output matrix.
-pub struct ViewData {
-    id: u64,
-    tables: Vec<[f32; 4]>,
-    /// Look strength, saturation, has tables, identity.
-    look: [f32; 4],
-    /// Output matrix rows, luminance weights in w.
-    out: [[f32; 4]; 3],
-    /// Print tone per stop of dodge & burn (0 draws without it).
-    local_k: f32,
-    local: Option<Arc<LocalData>>,
-}
-
-impl ViewData {
-    /// `local`: the negative's dodge & burn map, drawn when `r` converts.
-    pub fn new(r: &Renderer, local: Option<Arc<LocalData>>) -> Arc<Self> {
-        let (lut, look, out) = r.gpu_parts();
-        let mut tables: Vec<[f32; 4]> = (0..LUT_SIZE)
-            .map(|i| {
-                [
-                    lut.tone[0][i],
-                    lut.tone[1][i],
-                    lut.tone[2][i],
-                    lut.profile[i],
-                ]
-            })
-            .collect();
-        let (look_params, look_tables) = match look {
-            Some(l) => {
-                let (k, sat, identity) = l.params();
-                let t = l.tables();
-                let flag = |b: bool| if b { 1.0 } else { 0.0 };
-                ([k, sat, flag(t.is_some()), flag(identity)], t)
-            }
-            None => ([0.0, 1.0, 0.0, 1.0], None),
-        };
-        match look_tables {
-            Some(t) => {
-                tables.extend(t.grid);
-                tables.extend(
-                    (0..GREY_KNOTS).map(|i| [t.grey[0][i], t.grey[1][i], t.grey[2][i], 0.0]),
-                );
-            }
-            None => tables.resize(TABLE_LEN, [0.0; 4]),
-        }
-        debug_assert_eq!(tables.len(), TABLE_LEN);
-        let local = local.filter(|_| r.curve_lut().is_some());
-        let local_k = if local.is_some() {
-            PRINT_TONE_PER_STOP
-        } else {
-            0.0
-        };
-        Arc::new(Self {
-            id: next_id(),
-            tables,
-            look: look_params,
-            out,
-            local_k,
-            local,
-        })
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Params {
-    uv: [f32; 4],
-    out0: [f32; 4],
-    out1: [f32; 4],
-    out2: [f32; 4],
-    look: [f32; 4],
-    lut: [f32; 4],
-    /// Negative width, height; print tone per stop of dodge & burn.
-    size: [f32; 4],
-}
-
-/// One drawable image (main view, or the "before" side of the split).
-struct Slot {
-    view: u64,
-    neg: u64,
-    local: u64,
-    tables: wgpu::Buffer,
-    params: wgpu::Buffer,
-    bind_group: Option<wgpu::BindGroup>,
-}
 
 /// GPU state kept in egui's callback resources.
 pub struct GpuPreview {
@@ -179,7 +48,7 @@ impl GpuPreview {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, linear_output: bool) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("preview"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("preview.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../preview.wgsl").into()),
         });
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -483,167 +352,6 @@ impl CallbackTrait for PreviewCallback {
     ) {
         if let Some(p) = resources.get::<GpuPreview>() {
             p.draw(pass, self.slot);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::settings::{BurnStroke, Lut, OutputSpace, Settings};
-
-    /// Draw `neg` with `r` offscreen at its own size; RGBA16F target, so the
-    /// shader returns linear values, encoded here like the CPU does.
-    fn render_gpu(neg: &Negative, r: &Renderer) -> Option<Vec<[f32; 3]>> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .ok()?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
-        let format = wgpu::TextureFormat::Rgba32Float;
-        let mut gp = GpuPreview::new(&device, format, true);
-        let (neg_d, view) = (NegData::new(neg), ViewData::new(r, LocalData::new(neg)));
-        gp.prepare(&device, &queue, 0, &neg_d, &view, [0.0, 0.0, 1.0, 1.0]);
-        let (w, h) = (neg.width as u32, neg.height as u32);
-        let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let tv = target.create_view(&Default::default());
-        let row = (w * 16).div_ceil(256) * 256;
-        let out = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: (row * h) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut enc = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &tv,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            gp.draw(&mut pass, 0);
-        }
-        enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &target,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &out,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: Some(h),
-                },
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
-        queue.submit([enc.finish()]);
-        out.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
-            .ok()?;
-        let data = out.slice(..).get_mapped_range();
-        let mut px = Vec::with_capacity((w * h) as usize);
-        for y in 0..h as usize {
-            let line: &[[f32; 4]] =
-                bytemuck::cast_slice(&data[y * row as usize..][..w as usize * 16]);
-            px.extend(
-                line.iter()
-                    .map(|p| [p[0], p[1], p[2]].map(crate::engine::color::srgb_encode)),
-            );
-        }
-        Some(px)
-    }
-
-    /// The shader draws what the CPU renderer draws.
-    #[test]
-    fn gpu_preview_matches_the_cpu_renderer() {
-        let chart = crate::engine::testchart::negative(0.0);
-        let strokes = vec![
-            BurnStroke {
-                points: vec![[0.2, 0.3], [0.7, 0.4]],
-                radius: 0.1,
-                ev: 0.8,
-                ..BurnStroke::default()
-            },
-            BurnStroke {
-                points: vec![[0.6, 0.7]],
-                radius: 0.15,
-                ev: -1.2,
-                ..BurnStroke::default()
-            },
-        ];
-        for (lut, burn) in [
-            (Lut::None, vec![]),
-            (Lut::Frontier, vec![]),
-            (Lut::Pakon, vec![]),
-            (Lut::Frontier, strokes),
-        ] {
-            let s = Settings {
-                lut,
-                post_saturation: 7,
-                burn,
-                ..Settings::default()
-            };
-            let base = crate::engine::pipeline::resolve_base(&chart.src, &s, None);
-            let neg = crate::engine::pipeline::prepare_negative(&chart.src, &s, base);
-            let a = crate::engine::pipeline::analyze(&neg, &s, base, None);
-            for levels in [Some(&a.levels), None] {
-                let r = Renderer::new(&s, levels, OutputSpace::Srgb);
-                let Some(gpu) = render_gpu(&neg, &r) else {
-                    eprintln!("no GPU adapter; skipping");
-                    return;
-                };
-                let cpu = r.render(&neg, 0.0);
-                let worst = cpu
-                    .iter()
-                    .zip(&gpu)
-                    .map(|(a, b)| (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0f32, f32::max))
-                    .fold(0.0f32, f32::max);
-                eprintln!(
-                    "{lut:?} converted={}: GPU vs CPU worst {:.2}/255",
-                    levels.is_some(),
-                    worst * 255.0
-                );
-                assert!(
-                    worst < 0.5 / 255.0,
-                    "{lut:?} converted={}: differs by {:.2}/255",
-                    levels.is_some(),
-                    worst * 255.0
-                );
-            }
         }
     }
 }
