@@ -5,13 +5,13 @@ use std::io::BufWriter;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use image::ImageEncoder;
 use rayon::prelude::*;
 use tiff::encoder::{TiffEncoder, colortype};
 use tiff::tags::Tag;
 
 use super::*;
 
+pub(super) mod jpeg;
 mod tiff_strips;
 
 #[allow(clippy::too_many_arguments)]
@@ -123,10 +123,5 @@ pub(super) fn encode_jpeg(
         .for_each(|(d, p)| {
             d.copy_from_slice(&p.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
         });
-    let mut v = Vec::new();
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut v, quality.clamp(1, 100));
-    let _ = enc.set_icc_profile(icc.to_vec());
-    let _ = enc.set_exif_metadata(build_exif(meta));
-    enc.write_image(&data, w as u32, h as u32, image::ExtendedColorType::Rgb8)?;
-    Ok(v)
+    jpeg::encode_rgb(w, h, &data, quality.clamp(1, 100), icc, meta)
 }

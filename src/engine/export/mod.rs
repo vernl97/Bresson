@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use image::ImageEncoder;
 
 use super::color;
 use super::decode;
@@ -199,16 +198,13 @@ pub fn export_frame(
             let jpeg = encode_jpeg(neg.width, neg.height, &px, ex.jpeg_quality, &icc, meta)?;
             let gain = ex.hdr.then(|| r.hdr_gain(&neg)).flatten();
             let map = gain.and_then(|g| gainmap::encode_gain_map(&g, neg.width, neg.height));
-            let bytes =
-                match map {
-                    Some((q, w, h, m)) => {
-                        let mut g = Vec::new();
-                        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut g, 90)
-                            .write_image(&q, w as u32, h as u32, image::ExtendedColorType::L8)?;
-                        gainmap::assemble(&jpeg, &g, m)
-                    }
-                    None => jpeg,
-                };
+            let bytes = match map {
+                Some((q, w, h, m)) => {
+                    let g = write::jpeg::encode_gray(w, h, &q, 90)?;
+                    gainmap::assemble(&jpeg, &g, m)
+                }
+                None => jpeg,
+            };
             std::fs::write(&out, bytes).with_context(|| format!("write {}", out.display()))?;
         }
     }
