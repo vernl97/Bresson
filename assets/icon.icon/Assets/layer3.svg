@@ -1,0 +1,11 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="rightGrad" x1="692" y1="248" x2="692" y2="776" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6CE5F7"/>
+      <stop offset="52%" stop-color="#D966C6"/>
+      <stop offset="100%" stop-color="#F6CE7E"/>
+    </linearGradient>
+  </defs>
+  <!-- Right vertical translucent ribbon -->
+  <path d="M630 272 C630 259 641 248 654 248 H730 C743 248 754 259 754 272 V726 C754 754 732 776 704 776 H680 C652 776 630 754 630 726 V272 Z" fill="url(#rightGrad)"/>
+</svg>

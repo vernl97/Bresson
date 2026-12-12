@@ -25,6 +25,7 @@ and keep it in step with them.
 scripts/check-fast.sh            # fmt+clippy+check+boundaries+golden, ~15s warm, 6 lines (cold ~12min)
 cargo test --quiet chart_quality # single test (filter = test name)
 cargo build --release            # full build -> target/release/nlp_studio [folder]
+packaging/make_dmg.sh            # .app + drag-to-Applications DMG in dist/
 cargo fmt --all                  # deterministic formatting (check-fast verifies)
 cargo test --manifest-path scanners/opticfilm/Cargo.toml --quiet  # driver, standalone
 cargo test --manifest-path scanners/sane/Cargo.toml --quiet       # driver, standalone
