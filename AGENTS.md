@@ -9,9 +9,9 @@ and keep it in step with them.
 ## Directory map
 
 - `src/engine/` — pure image processing, no UI. Pipeline: `pipeline/`
-  prepare → analyze → roll → render; `curve.rs` is the print engine.
+  prepare → analyze → roll → render; `curve/` is the print engine.
 - `src/app/` — egui GUI (`editor/`, `widgets/`). Heavy work runs on the
-  rayon pool in `jobs.rs`, returning `JobResult`s over a channel.
+  rayon pool in `jobs/`, returning `JobResult`s over a channel.
 - `src/cli.rs` — headless `convert` / `scan-prep` / `synth` subcommands.
 - `scanners/opticfilm/` — Plustek driver, 1:1 Rust port of pyopticfilm (GPL-3);
   `scanners/sane/` — runtime-loaded libsane + simulated flatbed. Both are
@@ -43,18 +43,18 @@ or hardware — see `src/app/tests.rs` / `scanners/sane/tests/` headers.
 - Bump `settings::ENGINE_VERSION` when analysis meaning changes;
   `sidecar::VERSION` when stored sidecar/roll shape changes.
 - Sidecars: `NLP/<image>.nlp.json`, shared `NLP/roll.json`. Never break
-  loading of existing sidecars; legacy migrations in `sidecar.rs` are tested.
+  loading of existing sidecars; legacy migrations in `sidecar/` are tested.
 - `chart_quality` bounds only tighten. The testchart is a 3-channel model:
   verify colour changes on real scans too (`scan_check.rs`, ignored test).
-- GPU preview (`src/app/gpu.rs` + `preview.wgsl`) must stay in step with
-  `curve.rs`/`look.rs`; `gpu_preview_matches_the_cpu_renderer` guards it.
+- GPU preview (`src/app/gpu/` + `preview.wgsl`) must stay in step with
+  `curve/`/`look/`; `gpu_preview_matches_the_cpu_renderer` guards it.
 - OpticFilm is a byte-parity port: keep Rust and pyopticfilm behaviour in
   step, regenerate fixtures (`scanners/opticfilm/tools/gen_fixtures.py`,
   run in the untracked `scanners/pyopticfilm/` checkout), never edit
   fixtures or `src/device/generated.rs` (`@generated … do not edit`).
 - SANE: libsane is initialised once per process under one lock and is
   never unloaded; never call `sane_exit` (dll backend thread-exit crash).
-- App: no disk/heavy work on the UI thread (use `jobs.rs`); batch edits
+- App: no disk/heavy work on the UI thread (use `jobs/`); batch edits
   outside the editor call `history::record(&idx)` first; a new modal must
   be added to `modal_open` or screen shortcuts will fire underneath it.
 - Scanning is parked in `attic/` (not built); re-integration steps are in

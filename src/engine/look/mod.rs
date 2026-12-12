@@ -19,9 +19,7 @@ mod filters;
 #[cfg(test)]
 mod tests;
 
-// The re-exports below keep the module's public surface (`engine::look::…`):
-// not every one is used again inside the crate.
-#[allow(unused_imports)]
-pub use data::{LOOK_GRID, Look, LookTables, skin_kept};
-#[allow(unused_imports)]
-pub use filters::{gaussian_blur_1, gaussian_blur_3, sharpen};
+pub use data::{LOOK_GRID, Look};
+#[cfg(test)]
+pub use filters::gaussian_blur_1;
+pub use filters::{gaussian_blur_3, sharpen};

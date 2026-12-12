@@ -73,7 +73,7 @@ used. The proxy cache is keyed on `decode::DECODE_VERSION`, so a change in
 decoding decodes cached proxies again.
 
 The working space throughout is **MelissaRGB**: ProPhoto primaries, D50
-white, sRGB tone response (`color.rs`).
+white, sRGB tone response (`color/`).
 
 `pipeline::detect_source` classifies the file: a RAW that is LinearRaw or
 whose Software tag mentions VueScan/SilverFast is a *VueScan / SilverFast
@@ -123,7 +123,7 @@ same thing as clicking Lightroom's WB eyedropper on the rebate.
 
 ---
 
-## 3. Optional frame detection — `frame.rs`
+## 3. Optional frame detection — `frame/`
 
 When auto‑crop is on, `frame::detect(src, settings, base)` proposes a crop
 and a straighten angle on a 600‑px copy (after quarter turns / flip):
@@ -424,7 +424,7 @@ Setup:
 
 ---
 
-## 6. The print engine — `curve.rs`
+## 6. The print engine — `curve/`
 
 ### 6.1 Normalised density
 
@@ -569,7 +569,7 @@ map), so it is not in `AnalysisKey` and never needs a Convert.
 
 ## 8. Looks, output space and sharpening
 
-### 8.1 Looks — `look.rs`, `assets/looks.json`
+### 8.1 Looks — `look/`, `assets/looks.json`
 
 Applied to the encoded MelissaRGB positive (`Renderer::positive`) of
 converted frames. Each look (Natural, Frontier, Crystal, Pakon) has
