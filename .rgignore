@@ -22,4 +22,6 @@ mutants.out*
 tarpaulin-report.html
 lcov.info
 cobertura.xml
+*.log
 attic/
+scanners/pyopticfilm/
