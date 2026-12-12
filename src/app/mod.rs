@@ -371,7 +371,32 @@ impl eframe::App for NlpApp {
     }
 }
 
+/// The Dock tile of a bare binary (`cargo run`, `target/release/nlp_studio`)
+/// would be the generic executable icon; a packaged `.app` uses its bundle
+/// icon. Setting the application image makes both show the app icon.
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let data = NSData::with_bytes(include_bytes!("../../assets/app-icon.png"));
+    let Some(icon) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    // AppKit may only be touched from the main thread, which `mtm` proves.
+    unsafe { app.setApplicationIconImage(Some(&icon)) };
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_dock_icon() {}
+
 pub fn run(open: Option<PathBuf>) -> eframe::Result {
+    set_dock_icon();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1480.0, 940.0])
