@@ -12,6 +12,7 @@ mod grid;
 mod history;
 mod jobs;
 mod picker;
+mod quicklook;
 mod roll;
 mod shortcuts;
 #[cfg(test)]
