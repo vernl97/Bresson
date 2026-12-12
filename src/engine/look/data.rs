@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use super::super::color::{hsv_to_rgb, rgb_to_hsv};
+use super::super::color::{hsv_to_rgb, rgb_to_hsv, wrap_deg};
 use super::super::settings::{Lut, Settings};
 
 const HUES: usize = 24;
@@ -160,7 +160,7 @@ impl Look {
         };
         let k = self.k;
         // Hue / saturation / value map.
-        let hp = h.rem_euclid(360.0) / 360.0 * HUES as f32;
+        let hp = wrap_deg(h) / 360.0 * HUES as f32;
         let hi = (hp as usize) % HUES;
         let ht = hp - hp.floor();
         let (mut dh, mut ds, mut dv) = (0.0f32, 0.0f32, 0.0f32);
@@ -194,7 +194,7 @@ impl Look {
 /// Skin: orange hues (about 5–45°) of low to middle saturation.
 #[inline]
 pub fn skin_kept(h: f32, s: f32, sat: f32) -> f32 {
-    let dh = ((h - 25.0 + 180.0).rem_euclid(360.0) - 180.0).abs();
+    let dh = (wrap_deg(h - 25.0 + 180.0) - 180.0).abs();
     let hue = (1.0 - dh / 20.0).clamp(0.0, 1.0);
     let chroma = ((0.75 - s) / 0.25).clamp(0.0, 1.0);
     let skin = hue * hue * (3.0 - 2.0 * hue) * chroma;

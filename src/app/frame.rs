@@ -83,6 +83,8 @@ pub struct Frame {
     pub thumb_src: Option<SourceImage>,
     pub thumb: Option<egui::TextureHandle>,
     pub thumb_dirty: bool,
+    /// A print thumbnail is being rendered on the pool.
+    pub thumb_rendering: bool,
     /// Time of the last unsaved change.
     pub dirty_since: Option<f64>,
     pub exporting: bool,
@@ -92,6 +94,8 @@ pub struct Frame {
     pub auto: AutoConvert,
     /// The thumbnail as the scanned negative (unconverted), made on demand.
     pub thumb_neg: Option<egui::TextureHandle>,
+    /// The negative thumbnail is being rendered on the pool.
+    pub thumb_neg_rendering: bool,
     /// The conversion this frame waits for, if any (see [`ConvertTicket`]).
     pub convert_ticket: Option<ConvertTicket>,
 }

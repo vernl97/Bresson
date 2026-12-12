@@ -15,6 +15,8 @@ use crate::engine::pipeline::Analysis;
 use crate::engine::settings::Settings;
 use crate::engine::sidecar::{self, RollData};
 
+use super::frame::THUMB_SIZE;
+
 /// Long edge of the per-frame proxy used for thumbnails and analysis.
 pub const PROXY_SIZE: usize = 1024;
 /// Long edge of the editor preview.
@@ -39,6 +41,13 @@ pub enum JobResult {
     Thumb {
         path: PathBuf,
         thumb: Option<SourceImage>,
+    },
+    /// A grid thumbnail rendered on the pool: the print (`negative: false`)
+    /// or the scanned negative (`negative: true`).
+    ThumbRendered {
+        path: PathBuf,
+        negative: bool,
+        image: egui::ColorImage,
     },
     Editor {
         path: PathBuf,
@@ -124,6 +133,20 @@ impl Jobs {
             ctx.request_repaint();
         });
     }
+
+    /// Run `f` on the pool for work that reports through its own channel:
+    /// counted in [`Self::busy`], a panic is swallowed (the work's sender is
+    /// dropped, so its receiver sees it as disconnected), then a repaint.
+    pub fn spawn_detached(&self, f: impl FnOnce() + Send + 'static) {
+        let ctx = self.ctx.clone();
+        let active = self.active.clone();
+        active.fetch_add(1, Ordering::Relaxed);
+        rayon::spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            active.fetch_sub(1, Ordering::Relaxed);
+            ctx.request_repaint();
+        });
+    }
 }
 
 /// The scans a roll folder holds, in frame order.
@@ -168,6 +191,8 @@ pub struct ConvertedFrame {
     pub path: PathBuf,
     pub ticket: u64,
     pub src: Arc<SourceImage>,
+    /// `src` downscaled to the grid thumbnail size.
+    pub thumb: SourceImage,
     pub analysis: Analysis,
     /// The frame geometry, for frames converted with auto-crop.
     pub detected: Option<Detected>,
@@ -247,12 +272,22 @@ pub fn convert(items: Vec<ConvertItem>, as_roll: bool, use_exposure: bool) -> Jo
         BatchOutcome::Done { frames, roll } => {
             let frames = frames
                 .into_iter()
-                .map(|f| ConvertedFrame {
-                    ticket: ticket(&f.path),
-                    path: f.path,
-                    src: f.src,
-                    analysis: f.analysis,
-                    detected: f.detected,
+                .map(|f| {
+                    let (data, width, height) =
+                        decode::downscale(&f.src.data, f.src.width, f.src.height, THUMB_SIZE);
+                    ConvertedFrame {
+                        ticket: ticket(&f.path),
+                        path: f.path,
+                        thumb: SourceImage {
+                            data,
+                            width,
+                            height,
+                            ..(*f.src).clone()
+                        },
+                        src: f.src,
+                        analysis: f.analysis,
+                        detected: f.detected,
+                    }
                 })
                 .collect();
             JobResult::Converted {

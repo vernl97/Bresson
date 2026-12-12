@@ -19,8 +19,8 @@ const BASE_CLIP: f32 = 0.98;
 /// available for mask neutralisation even when a crop has been set.
 pub fn auto_base(src: &SourceImage, _s: &Settings) -> [f32; 3] {
     let d = &src.data;
-    let sums_where = |keep: &dyn Fn(&[f32; 3]) -> bool| -> Vec<(f32, usize)> {
-        d.iter()
+    let sums_where = |keep: &(dyn Fn(&[f32; 3]) -> bool + Sync)| -> Vec<(f32, usize)> {
+        d.par_iter()
             .enumerate()
             .filter(|(_, p)| keep(p))
             .map(|(i, p)| (p[0] + p[1] + p[2], i))
@@ -33,10 +33,22 @@ pub fn auto_base(src: &SourceImage, _s: &Settings) -> [f32; 3] {
     if sums.is_empty() {
         return [1.0; 3];
     }
-    sums.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    // The stable sort this replaces ordered by sum and, on a tie, by original
+    // index; NaN sums compared equal. The same key lets us select the
+    // percentile band in O(n) and only sort the band itself.
+    let key = |a: &(f32, usize), b: &(f32, usize)| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.1.cmp(&b.1))
+    };
     let n = sums.len();
     let lo = ((n as f32 * 0.985) as usize).min(n - 1);
     let hi = ((n as f32 * 0.995) as usize).clamp(lo + 1, n);
+    sums.select_nth_unstable_by(lo, key);
+    if hi < n {
+        sums[lo..].select_nth_unstable_by(hi - lo - 1, key);
+    }
+    sums[lo..hi].sort_by(key);
     let mut acc = [0.0f64; 3];
     for &(_, i) in &sums[lo..hi] {
         for c in 0..3 {
@@ -50,13 +62,25 @@ pub fn auto_base(src: &SourceImage, _s: &Settings) -> [f32; 3] {
 /// Resolve the base colour for a frame (for Auto, the roll base at the
 /// frame's scan exposure takes precedence).
 pub fn resolve_base(src: &SourceImage, s: &Settings, roll_base: Option<[f32; 3]>) -> [f32; 3] {
+    resolve_base_with(s, roll_base, || auto_base(src, s))
+}
+
+/// [`resolve_base`] with the frame's own auto base supplied by `own`, which is
+/// called only when that base is actually needed (never for
+/// [`FilmBase::Sampled`]). Lets callers cache the expensive
+/// [`auto_base`] estimate across preview updates.
+pub fn resolve_base_with(
+    s: &Settings,
+    roll_base: Option<[f32; 3]>,
+    own: impl FnOnce() -> [f32; 3],
+) -> [f32; 3] {
     match s.film_base {
         FilmBase::Sampled => s.film_base_sample.map(|v| v.max(1e-4)),
         FilmBase::Auto => {
-            let own = auto_base(src, s);
+            let own = own();
             roll_base.map_or(own, |r| base_at_exposure(r, own))
         }
-        FilmBase::AsShot | FilmBase::Off => auto_base(src, s),
+        FilmBase::AsShot | FilmBase::Off => own(),
     }
 }
 
@@ -298,4 +322,116 @@ pub fn prepare_density(src: &SourceImage, s: &Settings, base: [f32; 3]) -> Negat
         })
         .collect();
     Negative::new(w, h, data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BASE_CLIP, auto_base};
+    use crate::engine::decode::SourceImage;
+    use crate::engine::settings::Settings;
+
+    /// The sort-based implementation `auto_base` used before selection; the
+    /// select version must reproduce it bit for bit.
+    fn auto_base_reference(src: &SourceImage) -> [f32; 3] {
+        let d = &src.data;
+        let sums_where = |keep: &dyn Fn(&[f32; 3]) -> bool| -> Vec<(f32, usize)> {
+            d.iter()
+                .enumerate()
+                .filter(|(_, p)| keep(p))
+                .map(|(i, p)| (p[0] + p[1] + p[2], i))
+                .collect()
+        };
+        let mut sums = sums_where(&|p| p.iter().all(|v| *v < BASE_CLIP));
+        if sums.len() < d.len() / 100 {
+            sums = sums_where(&|_| true);
+        }
+        if sums.is_empty() {
+            return [1.0; 3];
+        }
+        sums.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let n = sums.len();
+        let lo = ((n as f32 * 0.985) as usize).min(n - 1);
+        let hi = ((n as f32 * 0.995) as usize).clamp(lo + 1, n);
+        let mut acc = [0.0f64; 3];
+        for &(_, i) in &sums[lo..hi] {
+            for c in 0..3 {
+                acc[c] += d[i][c] as f64;
+            }
+        }
+        let k = (hi - lo) as f64;
+        acc.map(|v| ((v / k) as f32).max(1e-4))
+    }
+
+    fn image(data: Vec<[f32; 3]>, width: usize) -> SourceImage {
+        let height = data.len() / width;
+        SourceImage {
+            width,
+            height,
+            data,
+            to_melissa: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            as_shot_wb: [1.0; 3],
+            is_raw: false,
+            info: Default::default(),
+        }
+    }
+
+    fn assert_same_as_reference(src: &SourceImage, what: &str) {
+        let new = auto_base(src, &Settings::default());
+        let old = auto_base_reference(src);
+        assert_eq!(
+            new.map(f32::to_bits),
+            old.map(f32::to_bits),
+            "{what}: {new:?} != {old:?}"
+        );
+    }
+
+    #[test]
+    fn auto_base_matches_reference_on_random_images() {
+        // Small deterministic LCG, so the test needs no dependency and is
+        // reproducible.
+        let mut state = 0x1234_5678u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as f32 / (1u32 << 24) as f32
+        };
+        for seed in 0..4 {
+            let data: Vec<[f32; 3]> = (0..120 * 80)
+                .map(|_| [next() * 0.97, next() * 0.97, next() * 0.97])
+                .collect();
+            assert_same_as_reference(&image(data, 120), &format!("random {seed}"));
+        }
+    }
+
+    #[test]
+    fn auto_base_matches_reference_with_tied_sums() {
+        // Every pattern sums to exactly 1.0 in f32, so all indices tie and the
+        // index tiebreak has to reproduce the stable sort's order.
+        let patterns = [
+            [0.25f32, 0.25, 0.5],
+            [0.5, 0.25, 0.25],
+            [0.25, 0.5, 0.25],
+            [0.125, 0.375, 0.5],
+        ];
+        let data: Vec<[f32; 3]> = (0..90 * 70).map(|i| patterns[i % patterns.len()]).collect();
+        assert_same_as_reference(&image(data, 90), "tied sums");
+    }
+
+    #[test]
+    fn auto_base_matches_reference_when_clipped() {
+        // Everything clipped: the clip filter empties the list, the fallback
+        // takes every pixel, and the band is the whole image.
+        let src = image(vec![[1.0; 3]; 64 * 64], 64);
+        assert_same_as_reference(&src, "fully clipped");
+        // Mostly clipped, so the fallback path runs but pixels still vary.
+        let data: Vec<[f32; 3]> = (0..64 * 64)
+            .map(|i| {
+                if i % 200 == 0 {
+                    [0.9, 0.8, 0.7]
+                } else {
+                    [1.0, 1.0, 1.0]
+                }
+            })
+            .collect();
+        assert_same_as_reference(&image(data, 64), "mostly clipped");
+    }
 }

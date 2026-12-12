@@ -175,6 +175,7 @@ pub fn prophoto_encode(v: f32) -> f32 {
 /// Fast encoder via lookup table (input is linear 0..=1, clamped). The
 /// first interval is computed exactly: pure power encodings are vertical
 /// at 0, where interpolating would lift the deepest shadows.
+#[derive(Clone)]
 pub struct EncodeLut {
     table: Vec<f32>,
     f: fn(f32) -> f32,
@@ -211,6 +212,30 @@ pub fn srgb_decode_lut() -> &'static EncodeLut {
 
 // ---- HSV / HSL -----------------------------------------------------------------
 
+/// `h.rem_euclid(360.0)` without libm's `fmod` (a few percent of export CPU).
+///
+/// One or two conditional add/subtracts cover ±720°, which is all the HSV
+/// paths produce; anything else (including NaN and infinities) falls back to
+/// `rem_euclid`. Bit-exact with it: for `-360 <= h < 0` the remainder is `h`
+/// itself and `rem_euclid` adds 360 once, rounding exactly like `h + 360.0`
+/// (so a tiny negative like `-1e-8` wraps to `360.0`, as before), and
+/// likewise `h + 720.0` for `-720 <= h < -360`. An exact negative multiple of
+/// 360 keeps `rem_euclid`'s negative zero.
+#[inline]
+pub fn wrap_deg(h: f32) -> f32 {
+    if (0.0..360.0).contains(&h) {
+        h
+    } else if (-360.0..0.0).contains(&h) {
+        if h == -360.0 { -0.0 } else { h + 360.0 }
+    } else if (360.0..720.0).contains(&h) {
+        h - 360.0
+    } else if (-720.0..-360.0).contains(&h) {
+        if h == -720.0 { -0.0 } else { h + 720.0 }
+    } else {
+        h.rem_euclid(360.0)
+    }
+}
+
 /// Returns (hue degrees 0..360, saturation 0..1, value 0..1). Gray → hue 0.
 #[inline]
 pub fn rgb_to_hsv(c: [f32; 3]) -> (f32, f32, f32) {
@@ -221,7 +246,10 @@ pub fn rgb_to_hsv(c: [f32; 3]) -> (f32, f32, f32) {
     let h = if d <= 1e-9 {
         0.0
     } else if mx == c[0] {
-        60.0 * (((c[1] - c[2]) / d).rem_euclid(6.0))
+        // The difference / range is in [-1, 1], so `rem_euclid(6.0)` is just
+        // one conditional add (identical, `fmod` is exact here).
+        let x = (c[1] - c[2]) / d;
+        60.0 * (if x < 0.0 { x + 6.0 } else { x })
     } else if mx == c[1] {
         60.0 * ((c[2] - c[0]) / d + 2.0)
     } else {
@@ -235,7 +263,7 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
     if s <= 0.0 {
         return [v, v, v];
     }
-    let h = h.rem_euclid(360.0) / 60.0;
+    let h = wrap_deg(h) / 60.0;
     let i = h.floor();
     let f = h - i;
     let p = v * (1.0 - s);
@@ -357,3 +385,88 @@ pub fn delta_e2000(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 /// A linear-to-linear matrix and the space's transfer encoder.
 pub type OutputTransform = ([[f32; 3]; 3], fn(f32) -> f32);
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::*;
+
+    /// Bit equality (`-0.0` is not `0.0`), NaN considered equal to NaN.
+    fn same(a: f32, b: f32) -> bool {
+        a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+    }
+
+    fn check(h: f32) {
+        let (got, want) = (wrap_deg(h), h.rem_euclid(360.0));
+        assert!(same(got, want), "wrap_deg({h:e}) = {got:e}, want {want:e}");
+    }
+
+    #[test]
+    fn wrap_deg_matches_rem_euclid() {
+        // Dense sweep of the fast-path range.
+        for i in -72000..=72000 {
+            check(-720.0 + i as f32 * 0.01);
+        }
+        // Values around zero, where a tiny negative must round up to 360.0.
+        for v in [0.0, -0.0, 1e-8, -1e-8, 1e-6, -1e-6, 5e-7, -5e-7, 0.4999] {
+            check(v);
+        }
+        // f32::EPSILON multiples and the wrap boundaries ±360, ±720.
+        for n in 1..=64 {
+            let e = n as f32 * f32::EPSILON;
+            for b in [0.0f32, 360.0, -360.0, 720.0, -720.0] {
+                check(b + e);
+                check(b - e);
+            }
+        }
+        for b in [360.0f32, -360.0, 720.0, -720.0] {
+            for v in [b.next_down(), b, b.next_up(), b - 1e-6, b + 1e-6] {
+                check(v);
+            }
+        }
+    }
+
+    #[test]
+    fn wrap_deg_falls_back_outside_the_fast_path() {
+        for v in [
+            3599.0f32,
+            -3599.0,
+            1e10,
+            -1e10,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ] {
+            let (got, want) = (wrap_deg(v), v.rem_euclid(360.0));
+            assert!(
+                got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan()),
+                "wrap_deg({v:e}) = {got:e}, want {want:e}"
+            );
+        }
+    }
+
+    #[test]
+    fn rgb_to_hsv_red_sector_matches_rem_euclid() {
+        let mut pairs = Vec::new();
+        for i in 0..=100 {
+            for j in 0..=100 {
+                pairs.push((i as f32 / 100.0, j as f32 / 100.0));
+            }
+        }
+        // Channel differences just below zero (0.0 vs -1e-9 in f32 sums).
+        for g in [0.0f32, 0.25, 0.5, 0.999] {
+            for d in [1e-9f32, 1e-7, 1e-6, 1e-4] {
+                pairs.push((g, g + d));
+            }
+        }
+        for (g, b) in pairs {
+            let d = 1.0 - g.min(b);
+            if d <= 1e-9 {
+                continue; // grey: rgb_to_hsv guards d and returns hue 0.
+            }
+            let x = (g - b) / d;
+            let want = 60.0 * x.rem_euclid(6.0);
+            let got = rgb_to_hsv([1.0, g, b]).0;
+            assert!(same(got, want), "[1, {g}, {b}]: {got:e} vs {want:e}");
+        }
+    }
+}

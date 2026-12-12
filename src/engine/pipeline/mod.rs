@@ -115,11 +115,9 @@ mod tests;
 pub use analyze::{NeutralAxis, analyze, wb_for_mode};
 #[cfg(test)]
 pub use analyze::{analysis_buffer, edit_only_levels, levels_from_buffer};
-#[cfg(test)]
-pub use prepare::auto_base;
 pub use prepare::{
-    attach_local, base_at_exposure, denoise_chroma, detect_source, prepare_density,
-    prepare_negative, resolve_base, roll_base,
+    attach_local, auto_base, base_at_exposure, denoise_chroma, detect_source, prepare_density,
+    prepare_negative, resolve_base, resolve_base_with, roll_base,
 };
 pub use render::Renderer;
 #[cfg(test)]

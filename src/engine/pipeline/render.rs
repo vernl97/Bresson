@@ -10,6 +10,7 @@ use crate::engine::settings::{ImageType, OutputSpace, Settings};
 // ---- rendering --------------------------------------------------------------------
 
 /// Everything needed to turn negative densities into output pixels.
+#[derive(Clone)]
 pub struct Renderer {
     lut: CurveLut,
     converted: bool,
@@ -17,6 +18,8 @@ pub struct Renderer {
     out_m: [[f32; 3]; 3],
     out_luma: [f32; 3],
     out_enc: color::EncodeLut,
+    /// [`color::srgb_decode_lut`], resolved once instead of per pixel.
+    dec: &'static color::EncodeLut,
     sharpen: Option<presets::SharpenDef>,
     /// Draws the negative's dodge & burn map.
     local: bool,
@@ -38,6 +41,7 @@ impl Renderer {
             out_m,
             out_luma: color::output_luma(space),
             out_enc: color::EncodeLut::new(f),
+            dec: color::srgb_decode_lut(),
             sharpen: presets::sharpening(s.sharpening),
             local: true,
             hdr: levels.is_some() && s.image_type != ImageType::EditOnly,
@@ -95,7 +99,7 @@ impl Renderer {
 
     #[inline]
     pub fn output(&self, mel_enc: [f32; 3]) -> [f32; 3] {
-        let dec = color::srgb_decode_lut();
+        let dec = self.dec;
         let lin = [
             dec.get(mel_enc[0]),
             dec.get(mel_enc[1]),

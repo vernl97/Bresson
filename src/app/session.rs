@@ -102,11 +102,13 @@ impl NlpApp {
             thumb_src: None,
             thumb: None,
             thumb_dirty: true,
+            thumb_rendering: false,
             dirty_since: None,
             exporting: false,
             source_auto,
             auto,
             thumb_neg: None,
+            thumb_neg_rendering: false,
             convert_ticket: None,
         }
     }

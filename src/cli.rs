@@ -1,9 +1,11 @@
 //! Headless batch mode: `nlp_studio convert [options] <files…>`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
+use rayon::prelude::*;
 
 use crate::engine::batch::{self, BatchOptions, BatchOutcome, ExposurePolicy, FrameInput};
 use crate::engine::settings::{
@@ -142,7 +144,7 @@ fn convert(args: Vec<String>) -> Result<()> {
     }
     // Analyse every frame on its proxy.
     let inputs: Vec<FrameInput> = files
-        .iter()
+        .par_iter()
         .map(|f| {
             let src =
                 decode::load(f, Some(1024)).with_context(|| format!("load {}", f.display()))?;
@@ -194,28 +196,70 @@ fn convert(args: Vec<String>) -> Result<()> {
         .collect();
     let items: Vec<_> = files.iter().map(PathBuf::as_path).zip(&metas).collect();
     let targets = export::batch_paths(&items, &ex);
-    for ((af, meta), target) in analyzed.into_iter().zip(&metas).zip(&targets) {
-        let mut fs = af.settings;
-        fs.use_roll = s.use_roll;
-        batch::apply_auto_wb(&mut fs, &af.analysis, roll_data.as_ref());
-        let target = export::export_frame(
-            &af.path,
-            &fs,
-            Some(&af.analysis),
-            roll_data.as_ref(),
-            meta,
-            &ex,
-            target,
-        )?;
-        println!("{} -> {}", af.path.display(), target.display());
-        let sc = Sidecar {
-            settings: fs,
-            analysis: Some(af.analysis),
-            roll: roll_data.clone(),
-            metadata: meta.clone(),
-            ..Default::default()
-        };
-        sidecar::save(&af.path, &sc)?;
+    // Each full-resolution frame needs ~2-3 GB at peak, so export only a few
+    // at a time: more in flight risks swapping, and each frame's own work
+    // already uses the rayon pool.
+    const EXPORT_JOBS: usize = 3;
+    let n = analyzed.len();
+    let slots: Vec<Mutex<Option<batch::AnalyzedFrame>>> = analyzed
+        .into_iter()
+        .map(|af| Mutex::new(Some(af)))
+        .collect();
+    // Per frame: its scan and where it was written (or why not).
+    type Exported = Mutex<Option<(PathBuf, Result<PathBuf>)>>;
+    let results: Vec<Exported> = (0..n).map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..EXPORT_JOBS.min(n) {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    let af = slots[i]
+                        .lock()
+                        .expect("frame slot poisoned")
+                        .take()
+                        .expect("frame exported once");
+                    let mut fs = af.settings;
+                    fs.use_roll = s.use_roll;
+                    batch::apply_auto_wb(&mut fs, &af.analysis, roll_data.as_ref());
+                    let src = af.path.clone();
+                    let result = export::export_frame(
+                        &af.path,
+                        &fs,
+                        Some(&af.analysis),
+                        roll_data.as_ref(),
+                        &metas[i],
+                        &ex,
+                        &targets[i],
+                    )
+                    .and_then(|target| {
+                        let sc = Sidecar {
+                            settings: fs,
+                            analysis: Some(af.analysis),
+                            roll: roll_data.clone(),
+                            metadata: metas[i].clone(),
+                            ..Default::default()
+                        };
+                        sidecar::save(&af.path, &sc)?;
+                        Ok(target)
+                    });
+                    *results[i].lock().expect("result slot poisoned") = Some((src, result));
+                }
+            });
+        }
+    });
+    // Report in input order, stopping at the first error as the serial loop
+    // would have. Frames after it may already have been written.
+    for slot in results {
+        let (path, result) = slot
+            .into_inner()
+            .expect("result slot poisoned")
+            .expect("frame exported once");
+        let target = result?;
+        println!("{} -> {}", path.display(), target.display());
     }
     Ok(())
 }

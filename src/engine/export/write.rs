@@ -6,6 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use image::ImageEncoder;
+use rayon::prelude::*;
 use tiff::encoder::{Compression, DeflateLevel, TiffEncoder, colortype};
 use tiff::tags::Tag;
 
@@ -59,16 +60,20 @@ pub fn write_tiff(
         }};
     }
     if sixteen {
-        let data: Vec<u16> = px
-            .iter()
-            .flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16))
-            .collect();
+        let mut data = vec![0u16; px.len() * 3];
+        data.par_chunks_mut(3)
+            .zip(px.par_iter())
+            .for_each(|(d, p)| {
+                d.copy_from_slice(&p.map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16));
+            });
         write_img!(colortype::RGB16, data);
     } else {
-        let data: Vec<u8> = px
-            .iter()
-            .flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
-            .collect();
+        let mut data = vec![0u8; px.len() * 3];
+        data.par_chunks_mut(3)
+            .zip(px.par_iter())
+            .for_each(|(d, p)| {
+                d.copy_from_slice(&p.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
+            });
         write_img!(colortype::RGB8, data);
     }
     Ok(())
@@ -83,10 +88,12 @@ pub(super) fn encode_jpeg(
     icc: &[u8],
     meta: &FilmMetadata,
 ) -> Result<Vec<u8>> {
-    let data: Vec<u8> = px
-        .iter()
-        .flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
-        .collect();
+    let mut data = vec![0u8; px.len() * 3];
+    data.par_chunks_mut(3)
+        .zip(px.par_iter())
+        .for_each(|(d, p)| {
+            d.copy_from_slice(&p.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
+        });
     let mut v = Vec::new();
     let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut v, quality.clamp(1, 100));
     let _ = enc.set_icc_profile(icc.to_vec());

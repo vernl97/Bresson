@@ -1,9 +1,10 @@
 //! Results coming back from the job pool.
 
-use super::frame::{ProxyState, THUMB_SIZE};
+use eframe::egui;
+
+use super::frame::ProxyState;
 use super::jobs::{self, JobResult};
 use super::{NlpApp, auto};
-use crate::engine::decode::{self, SourceImage};
 use crate::engine::settings::{CropAspect, WbMode};
 use crate::engine::sidecar::{self};
 
@@ -51,15 +52,8 @@ impl NlpApp {
             };
             let f = &mut self.frames[i];
             if !matches!(f.proxy, ProxyState::Ready(_)) {
-                let src = cf.src;
-                let (d, w, h) = decode::downscale(&src.data, src.width, src.height, THUMB_SIZE);
-                f.thumb_src = Some(SourceImage {
-                    data: d,
-                    width: w,
-                    height: h,
-                    ..(*src).clone()
-                });
-                f.proxy = ProxyState::Ready(src);
+                f.thumb_src = Some(cf.thumb);
+                f.proxy = ProxyState::Ready(cf.src);
             }
             let ticket = match f.convert_ticket {
                 Some(t) if t.id == cf.ticket => t,
@@ -141,6 +135,37 @@ impl NlpApp {
                         self.frames[i].thumb_dirty = true;
                     }
                 }
+                JobResult::ThumbRendered {
+                    path,
+                    negative,
+                    image,
+                } => {
+                    let Some(i) = self.index_of(&path) else {
+                        continue;
+                    };
+                    let ctx = self.jobs.ctx().clone();
+                    let f = &mut self.frames[i];
+                    if negative {
+                        f.thumb_neg_rendering = false;
+                        f.thumb_neg = Some(ctx.load_texture(
+                            format!("thumb-neg-{}", path.display()),
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                    } else {
+                        f.thumb_rendering = false;
+                        match &mut f.thumb {
+                            Some(t) => t.set(image, egui::TextureOptions::LINEAR),
+                            None => {
+                                f.thumb = Some(ctx.load_texture(
+                                    format!("thumb-{}", path.display()),
+                                    image,
+                                    egui::TextureOptions::LINEAR,
+                                ))
+                            }
+                        }
+                    }
+                }
                 JobResult::Proxy { path, result } => {
                     let Some(i) = self.index_of(&path) else {
                         continue;
@@ -188,6 +213,7 @@ impl NlpApp {
                     self.on_converted(frames, roll, errors, auto);
                 }
                 JobResult::Exported { path, result } => {
+                    self.exports_running = self.exports_running.saturating_sub(1);
                     self.export_progress.finish(1);
                     if let Some(i) = self.index_of(&path) {
                         self.frames[i].exporting = false;

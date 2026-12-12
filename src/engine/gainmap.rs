@@ -8,6 +8,8 @@
 //! pointing at the gain map; the gain map carries the `hdrgm` XMP values and
 //! the ISO 21496-1 metadata in binary.
 
+use rayon::prelude::*;
+
 /// Gain-map resolution: one sample per `SCALE` × `SCALE` pixels.
 pub const SCALE: usize = 4;
 /// Offsets added to SDR and HDR linear values before the ratio (both).
@@ -35,19 +37,23 @@ pub fn encode_gain_map(
 ) -> Option<(Vec<u8>, usize, usize, GainMeta)> {
     let (gw, gh) = (w.div_ceil(SCALE), h.div_ceil(SCALE));
     let mut log = vec![0f32; gw * gh];
-    for gy in 0..gh {
-        for gx in 0..gw {
-            let (mut sum, mut n) = (0f32, 0f32);
-            for y in gy * SCALE..((gy + 1) * SCALE).min(h) {
-                for x in gx * SCALE..((gx + 1) * SCALE).min(w) {
-                    sum += gain[y * w + x].max(1.0).log2();
-                    n += 1.0;
+    // Guarded because `par_chunks_mut` rejects a zero chunk size.
+    if gw != 0 {
+        log.par_chunks_mut(gw).enumerate().for_each(|(gy, row)| {
+            for (gx, out) in row.iter_mut().enumerate() {
+                let (mut sum, mut n) = (0f32, 0f32);
+                for y in gy * SCALE..((gy + 1) * SCALE).min(h) {
+                    for x in gx * SCALE..((gx + 1) * SCALE).min(w) {
+                        sum += gain[y * w + x].max(1.0).log2();
+                        n += 1.0;
+                    }
                 }
+                *out = sum / n;
             }
-            log[gy * gw + gx] = sum / n;
-        }
+        });
     }
-    let max_log2 = log.iter().copied().fold(0.0, f32::max);
+    // `f32::max` ignores NaN, so the reduction order does not matter.
+    let max_log2 = log.par_iter().copied().reduce(|| 0.0, f32::max);
     if max_log2 < MIN_LOG2 {
         return None;
     }

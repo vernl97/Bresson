@@ -7,6 +7,7 @@ use super::flags::{flag_slot, paint_flag_icon};
 use super::widgets::{self, Icon, theme};
 use super::{GridFilter, HEADER_H, HEADER_TEXT, TILE_RADIUS};
 use super::{NlpApp, ProxyState, to_color_image};
+use crate::app::jobs::JobResult;
 use crate::engine::pipeline::{self, Renderer};
 use crate::engine::settings::*;
 use crate::engine::sidecar::Flag;
@@ -189,30 +190,38 @@ impl NlpApp {
         }
     }
 
-    /// Render the negative thumbnails the grid needs (a few per frame).
+    /// Start rendering the negative thumbnails the grid needs on the pool.
     pub fn render_negative_thumbs(&mut self, ctx: &egui::Context) {
         if !self.negatives_shown(ctx) {
             return;
         }
-        let mut budget = 6;
+        const MAX_IN_FLIGHT: usize = 8;
+        let mut in_flight = self.frames.iter().filter(|f| f.thumb_neg_rendering).count();
+        let mut jobs = Vec::new();
         for f in self.frames.iter_mut() {
-            if f.thumb_neg.is_some() {
+            if in_flight >= MAX_IN_FLIGHT {
+                break;
+            }
+            if f.thumb_neg.is_some() || f.thumb_neg_rendering {
                 continue;
             }
             let Some(src) = &f.thumb_src else { continue };
-            if budget == 0 {
-                ctx.request_repaint();
-                break;
-            }
-            budget -= 1;
-            let s = &f.sc.settings;
-            let neg = pipeline::prepare_negative(src, s, f.base_for(src));
-            let px = Renderer::new(s, None, OutputSpace::Srgb).render(&neg, 0.0);
-            f.thumb_neg = Some(ctx.load_texture(
-                format!("thumb-neg-{}", f.path.display()),
-                to_color_image(&px, neg.width, neg.height),
-                egui::TextureOptions::LINEAR,
-            ));
+            let base = f.base_for(src);
+            f.thumb_neg_rendering = true;
+            jobs.push((f.path.clone(), src.clone(), f.sc.settings.clone(), base));
+            in_flight += 1;
+        }
+        for (path, src, settings, base) in jobs {
+            self.jobs.spawn(move || {
+                let neg = pipeline::prepare_negative(&src, &settings, base);
+                let px = Renderer::new(&settings, None, OutputSpace::Srgb).render(&neg, 0.0);
+                let image = to_color_image(&px, neg.width, neg.height);
+                JobResult::ThumbRendered {
+                    path,
+                    negative: true,
+                    image,
+                }
+            });
         }
     }
 }

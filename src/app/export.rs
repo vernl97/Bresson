@@ -6,6 +6,12 @@ use super::NlpApp;
 use super::jobs::JobResult;
 use crate::engine::settings::ExportSettings;
 
+/// Full-resolution exports the app runs at once. Each export decodes the
+/// scan and holds the render (source, working buffer and output) at peak,
+/// some 2-3 GB; three keeps that well inside a 16 GB Mac, while more would
+/// swap and finish the whole roll slower than running fewer at a time.
+const EXPORT_JOBS: usize = 3;
+
 impl NlpApp {
     pub fn open_export_dialog(&mut self, targets: Vec<usize>) {
         if targets.is_empty() {
@@ -44,27 +50,47 @@ impl NlpApp {
         self.export_progress.start(n);
     }
 
+    /// Queue an export of frame `i`; the pool takes on up to [`EXPORT_JOBS`]
+    /// of them at a time so a whole roll doesn't peak the memory at once.
     pub fn spawn_export(&mut self, i: usize, target: PathBuf, ex: ExportSettings) {
-        let f = &self.frames[i];
-        let (path, s, a, roll, meta) = (
-            f.path.clone(),
-            f.sc.settings.clone(),
-            f.sc.analysis.clone(),
-            f.sc.roll.clone(),
-            f.sc.metadata.clone(),
-        );
-        self.jobs.spawn(move || {
-            let result = crate::engine::export::export_frame(
-                &path,
-                &s,
-                a.as_ref(),
-                roll.as_ref(),
-                &meta,
-                &ex,
-                &target,
-            )
-            .map_err(|e| format!("{e:#}"));
-            JobResult::Exported { path, result }
-        });
+        let path = self.frames[i].path.clone();
+        self.export_queue.push_back((path, target, ex));
+        self.pump_exports();
+    }
+
+    /// Start queued exports while the pool has room for them. Called when an
+    /// export is queued and every frame, so the queue keeps draining.
+    pub(super) fn pump_exports(&mut self) {
+        while self.exports_running < EXPORT_JOBS {
+            let Some((path, target, ex)) = self.export_queue.pop_front() else {
+                break;
+            };
+            let Some(i) = self.index_of(&path) else {
+                // The frame left with its roll: count the export out.
+                self.export_progress.finish(1);
+                continue;
+            };
+            let f = &self.frames[i];
+            let (s, a, roll, meta) = (
+                f.sc.settings.clone(),
+                f.sc.analysis.clone(),
+                f.sc.roll.clone(),
+                f.sc.metadata.clone(),
+            );
+            self.jobs.spawn(move || {
+                let result = crate::engine::export::export_frame(
+                    &path,
+                    &s,
+                    a.as_ref(),
+                    roll.as_ref(),
+                    &meta,
+                    &ex,
+                    &target,
+                )
+                .map_err(|e| format!("{e:#}"));
+                JobResult::Exported { path, result }
+            });
+            self.exports_running += 1;
+        }
     }
 }

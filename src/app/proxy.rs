@@ -111,38 +111,46 @@ impl NlpApp {
         }
     }
 
-    /// Render a few dirty thumbnails per frame.
-    pub(super) fn render_thumbs(&mut self, ctx: &egui::Context) {
-        let mut budget = 4;
+    /// Start rendering the dirty thumbnails on the pool, a few at a time.
+    pub(super) fn render_thumbs(&mut self) {
+        const MAX_IN_FLIGHT: usize = 8;
+        let mut in_flight = self.frames.iter().filter(|f| f.thumb_rendering).count();
+        let mut jobs = Vec::new();
         for f in self.frames.iter_mut() {
-            if budget == 0 {
-                ctx.request_repaint();
+            if in_flight >= MAX_IN_FLIGHT {
                 break;
             }
-            if !f.thumb_dirty {
+            if !f.thumb_dirty || f.thumb_rendering {
                 continue;
             }
             let Some(src) = &f.thumb_src else { continue };
-            f.thumb_dirty = false;
-            budget -= 1;
-            let s = &f.sc.settings;
             let base = f.base_for(src);
-            let neg = pipeline::prepare_negative(src, s, base);
-            let levels = pipeline::levels_for(s, f.sc.analysis.as_ref(), f.sc.roll.as_ref());
-            let r = Renderer::new(s, levels.as_ref(), OutputSpace::Srgb);
-            let px = r.render(&neg, 0.0);
+            f.thumb_dirty = false;
+            f.thumb_rendering = true;
             f.thumb_neg = None;
-            let img = to_color_image(&px, neg.width, neg.height);
-            match &mut f.thumb {
-                Some(t) => t.set(img, egui::TextureOptions::LINEAR),
-                None => {
-                    f.thumb = Some(ctx.load_texture(
-                        format!("thumb-{}", f.path.display()),
-                        img,
-                        egui::TextureOptions::LINEAR,
-                    ))
+            jobs.push((
+                f.path.clone(),
+                src.clone(),
+                f.sc.settings.clone(),
+                f.sc.analysis.clone(),
+                f.sc.roll.clone(),
+                base,
+            ));
+            in_flight += 1;
+        }
+        for (path, src, settings, analysis, roll, base) in jobs {
+            self.jobs.spawn(move || {
+                let neg = pipeline::prepare_negative(&src, &settings, base);
+                let levels = pipeline::levels_for(&settings, analysis.as_ref(), roll.as_ref());
+                let r = Renderer::new(&settings, levels.as_ref(), OutputSpace::Srgb);
+                let px = r.render(&neg, 0.0);
+                let image = to_color_image(&px, neg.width, neg.height);
+                JobResult::ThumbRendered {
+                    path,
+                    negative: false,
+                    image,
                 }
-            }
+            });
         }
     }
 }

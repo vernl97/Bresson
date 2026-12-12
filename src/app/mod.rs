@@ -25,13 +25,13 @@ mod proxy;
 mod results;
 mod session;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
 
-use crate::engine::settings::Settings;
+use crate::engine::settings::{ExportSettings, Settings};
 use crate::engine::sidecar::{self, Defaults};
 use jobs::{JobResult, Jobs};
 
@@ -53,6 +53,10 @@ pub struct NlpApp {
     pub shortcuts_open: bool,
     /// Exports sent and finished, for the progress bar.
     pub export_progress: Progress,
+    /// Exports waiting for a free slot on the pool: `(frame, target, settings)`.
+    pub export_queue: VecDeque<(PathBuf, PathBuf, ExportSettings)>,
+    /// Exports on the pool now, capped so their peak memory fits.
+    pub exports_running: usize,
     pub thumb_size: f32,
     /// Grid filter, quick look and the other grid view state.
     pub grid: folder::GridState,
@@ -105,6 +109,8 @@ impl NlpApp {
             toasts: Vec::new(),
             shortcuts_open: false,
             export_progress: Progress::default(),
+            export_queue: VecDeque::new(),
+            exports_running: 0,
             thumb_size: 180.0,
             grid: Default::default(),
             time: 0.0,
@@ -335,8 +341,9 @@ impl eframe::App for NlpApp {
         }
         self.poll_jobs();
         self.pump_proxies();
+        self.pump_exports();
         self.auto_tick();
-        self.render_thumbs(ctx);
+        self.render_thumbs();
         self.render_negative_thumbs(ctx);
         self.autosave();
         if self.jobs.busy() > 0 || self.auto.queued_since.is_some() {

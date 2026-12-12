@@ -2,34 +2,106 @@
 //! straightening, cropping, downscaling, and the source↔view coordinate map
 //! that mirrors the geometry chain.
 
+use std::borrow::Cow;
+
 use rawler::Orientation;
+
+/// Size of a `w`×`h` frame after orientation `o`.
+fn oriented_size(w: usize, h: usize, o: Orientation) -> (usize, usize) {
+    match o {
+        Orientation::Normal
+        | Orientation::Unknown
+        | Orientation::HorizontalFlip
+        | Orientation::Rotate180
+        | Orientation::VerticalFlip => (w, h),
+        Orientation::Transpose
+        | Orientation::Rotate90
+        | Orientation::Transverse
+        | Orientation::Rotate270 => (h, w),
+    }
+}
+
+/// Source pixel that orientation `o` puts at output pixel `(x, y)`.
+fn oriented_source(w: usize, h: usize, o: Orientation, x: usize, y: usize) -> (usize, usize) {
+    match o {
+        Orientation::Normal | Orientation::Unknown => (x, y),
+        Orientation::HorizontalFlip => (w - 1 - x, y),
+        Orientation::Rotate180 => (w - 1 - x, h - 1 - y),
+        Orientation::VerticalFlip => (x, h - 1 - y),
+        Orientation::Transpose => (y, x),
+        Orientation::Rotate90 => (y, h - 1 - x),
+        Orientation::Transverse => (w - 1 - y, h - 1 - x),
+        Orientation::Rotate270 => (w - 1 - y, x),
+    }
+}
+
+/// `data` remapped under `o`, or `None` when `o` leaves it untouched.
+fn remap(
+    data: &[[f32; 3]],
+    w: usize,
+    h: usize,
+    o: Orientation,
+) -> Option<(Vec<[f32; 3]>, usize, usize)> {
+    if matches!(o, Orientation::Normal | Orientation::Unknown) {
+        return None;
+    }
+    let (nw, nh) = oriented_size(w, h, o);
+    let mut out = vec![[0.0f32; 3]; nw * nh];
+    if nw > 0 && nh > 0 {
+        use rayon::prelude::*;
+        out.par_chunks_mut(nw).enumerate().for_each(|(y, row)| {
+            for (x, p) in row.iter_mut().enumerate() {
+                let (sx, sy) = oriented_source(w, h, o, x, y);
+                *p = data[sy * w + sx];
+            }
+        });
+    }
+    Some((out, nw, nh))
+}
 
 /// Apply an EXIF orientation.
 pub fn orient_in_place(data: &mut Vec<[f32; 3]>, w: &mut usize, h: &mut usize, o: Orientation) {
-    let (sw, sh) = (*w, *h);
-    type PixelMap = Box<dyn Fn(usize, usize) -> (usize, usize)>;
-    let map: Option<(usize, usize, PixelMap)> = match o {
-        Orientation::Normal | Orientation::Unknown => None,
-        Orientation::HorizontalFlip => Some((sw, sh, Box::new(move |x, y| (sw - 1 - x, y)))),
-        Orientation::Rotate180 => Some((sw, sh, Box::new(move |x, y| (sw - 1 - x, sh - 1 - y)))),
-        Orientation::VerticalFlip => Some((sw, sh, Box::new(move |x, y| (x, sh - 1 - y)))),
-        Orientation::Transpose => Some((sh, sw, Box::new(move |x, y| (y, x)))),
-        Orientation::Rotate90 => Some((sh, sw, Box::new(move |x, y| (y, sh - 1 - x)))),
-        Orientation::Transverse => Some((sh, sw, Box::new(move |x, y| (sw - 1 - y, sh - 1 - x)))),
-        Orientation::Rotate270 => Some((sh, sw, Box::new(move |x, y| (sw - 1 - y, x)))),
-    };
-    if let Some((nw, nh, f)) = map {
-        let mut out = vec![[0.0f32; 3]; nw * nh];
-        for y in 0..nh {
-            for x in 0..nw {
-                let (sx, sy) = f(x, y);
-                out[y * nw + x] = data[sy * sw + sx];
-            }
-        }
+    if let Some((out, nw, nh)) = remap(&data[..], *w, *h, o) {
         *data = out;
         *w = nw;
         *h = nh;
     }
+}
+
+fn rotate_flip_cow<'a>(
+    data: Cow<'a, [[f32; 3]]>,
+    w: usize,
+    h: usize,
+    quarter_turns: u8,
+    flip_h: bool,
+) -> (Cow<'a, [[f32; 3]]>, usize, usize) {
+    let o = match quarter_turns % 4 {
+        1 => Orientation::Rotate90,
+        2 => Orientation::Rotate180,
+        3 => Orientation::Rotate270,
+        _ => Orientation::Normal,
+    };
+    if !flip_h {
+        return match remap(&data, w, h, o) {
+            Some((d, nw, nh)) => (Cow::Owned(d), nw, nh),
+            None => (data, w, h),
+        };
+    }
+    // The flip happens in turned space, so compose it into the one remap pass.
+    let (nw, nh) = oriented_size(w, h, o);
+    let src = &data[..];
+    use rayon::prelude::*;
+    let out = (0..nh)
+        .into_par_iter()
+        .flat_map_iter(|y| {
+            (0..nw).map(move |x| {
+                let (fx, fy) = (nw - 1 - x, y);
+                let (sx, sy) = oriented_source(w, h, o, fx, fy);
+                src[sy * w + sx]
+            })
+        })
+        .collect();
+    (Cow::Owned(out), nw, nh)
 }
 
 /// Rotate by quarter turns clockwise and optionally flip horizontally.
@@ -40,19 +112,8 @@ pub fn rotate_flip(
     quarter_turns: u8,
     flip_h: bool,
 ) -> (Vec<[f32; 3]>, usize, usize) {
-    let mut d = data.to_vec();
-    let (mut nw, mut nh) = (w, h);
-    let o = match quarter_turns % 4 {
-        1 => Orientation::Rotate90,
-        2 => Orientation::Rotate180,
-        3 => Orientation::Rotate270,
-        _ => Orientation::Normal,
-    };
-    orient_in_place(&mut d, &mut nw, &mut nh, o);
-    if flip_h {
-        orient_in_place(&mut d, &mut nw, &mut nh, Orientation::HorizontalFlip);
-    }
-    (d, nw, nh)
+    let (d, nw, nh) = rotate_flip_cow(Cow::Borrowed(data), w, h, quarter_turns, flip_h);
+    (d.into_owned(), nw, nh)
 }
 
 /// Area-averaging downscale so the long edge is at most `max`.
@@ -94,15 +155,14 @@ pub fn downscale(
     (out, nw, nh)
 }
 
-/// Crop by insets in percent [left, top, right, bottom].
-pub fn crop(
-    data: &[[f32; 3]],
+fn crop_cow<'a>(
+    data: Cow<'a, [[f32; 3]]>,
     w: usize,
     h: usize,
     insets: [f32; 4],
-) -> (Vec<[f32; 3]>, usize, usize) {
+) -> (Cow<'a, [[f32; 3]]>, usize, usize) {
     if insets.iter().all(|v| *v <= 0.0) {
-        return (data.to_vec(), w, h);
+        return (data, w, h);
     }
     let l = ((insets[0].clamp(0.0, 45.0) / 100.0) * w as f32) as usize;
     let t = ((insets[1].clamp(0.0, 45.0) / 100.0) * h as f32) as usize;
@@ -110,11 +170,29 @@ pub fn crop(
     let b = ((insets[3].clamp(0.0, 45.0) / 100.0) * h as f32) as usize;
     let nw = w.saturating_sub(l + r).max(1);
     let nh = h.saturating_sub(t + b).max(1);
-    let mut out = Vec::with_capacity(nw * nh);
-    for y in t..t + nh {
-        out.extend_from_slice(&data[y * w + l..y * w + l + nw]);
+    // The rounded insets can vanish on a small frame; keep the input then.
+    if l == 0 && t == 0 && nw == w && nh == h {
+        return (data, w, h);
     }
-    (out, nw, nh)
+    let mut out = vec![[0.0f32; 3]; nw * nh];
+    let src = &data[..];
+    use rayon::prelude::*;
+    out.par_chunks_mut(nw).enumerate().for_each(|(y, row)| {
+        let start = (t + y) * w + l;
+        row.copy_from_slice(&src[start..start + nw]);
+    });
+    (Cow::Owned(out), nw, nh)
+}
+
+/// Crop by insets in percent [left, top, right, bottom].
+pub fn crop(
+    data: &[[f32; 3]],
+    w: usize,
+    h: usize,
+    insets: [f32; 4],
+) -> (Vec<[f32; 3]>, usize, usize) {
+    let (d, nw, nh) = crop_cow(Cow::Borrowed(data), w, h, insets);
+    (d.into_owned(), nw, nh)
 }
 
 /// Size of the rectangle [`straighten`] keeps, for the angle's cosine and sine.
@@ -123,17 +201,16 @@ fn straightened_size(wf: f32, hf: f32, c: f32, s: f32) -> (usize, usize) {
     (((wf * sc) as usize).max(1), ((hf * sc) as usize).max(1))
 }
 
-/// Fine rotation (degrees, clockwise) with bilinear sampling, cropped to the
-/// largest rectangle of the original aspect ratio that contains no border.
-pub fn straighten(
-    data: &[[f32; 3]],
+fn straighten_cow<'a>(
+    data: Cow<'a, [[f32; 3]]>,
     w: usize,
     h: usize,
     deg: f32,
-) -> (Vec<[f32; 3]>, usize, usize) {
+) -> (Cow<'a, [[f32; 3]]>, usize, usize) {
     if deg.abs() < 0.01 || w < 2 || h < 2 {
-        return (data.to_vec(), w, h);
+        return (data, w, h);
     }
+    let data = &data[..];
     let th = deg.to_radians();
     let (c, s) = (th.cos(), th.sin());
     let (wf, hf) = (w as f32, h as f32);
@@ -159,7 +236,19 @@ pub fn straighten(
             })
         })
         .collect();
-    (out, nw, nh)
+    (Cow::Owned(out), nw, nh)
+}
+
+/// Fine rotation (degrees, clockwise) with bilinear sampling, cropped to the
+/// largest rectangle of the original aspect ratio that contains no border.
+pub fn straighten(
+    data: &[[f32; 3]],
+    w: usize,
+    h: usize,
+    deg: f32,
+) -> (Vec<[f32; 3]>, usize, usize) {
+    let (d, nw, nh) = straighten_cow(Cow::Borrowed(data), w, h, deg);
+    (d.into_owned(), nw, nh)
 }
 
 /// Full geometry chain: quarter turns, flip, straighten, crop.
@@ -172,9 +261,10 @@ pub fn geometry(
     straighten_deg: f32,
     insets: [f32; 4],
 ) -> (Vec<[f32; 3]>, usize, usize) {
-    let (d, w, h) = rotate_flip(data, w, h, rotation, flip_h);
-    let (d, w, h) = straighten(&d, w, h, straighten_deg);
-    crop(&d, w, h, insets)
+    let (d, w, h) = rotate_flip_cow(Cow::Borrowed(data), w, h, rotation, flip_h);
+    let (d, w, h) = straighten_cow(d, w, h, straighten_deg);
+    let (d, w, h) = crop_cow(d, w, h, insets);
+    (d.into_owned(), w, h)
 }
 
 /// Where [`geometry`] puts a source pixel, and back. Coordinates are in pixels, a
