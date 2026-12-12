@@ -1,6 +1,11 @@
+use std::path::{Path, PathBuf};
+
 use super::*;
 use crate::engine::curve::ChannelLevels;
+use crate::engine::decode::{self, SourceImage};
 use crate::engine::pipeline::{Analysis, AutoWb};
+use crate::engine::settings::{CropAspect, ExportSettings};
+use crate::engine::sidecar::{self, Sidecar};
 
 #[test]
 fn converted_frame_base_is_fixed_on_crop() {
