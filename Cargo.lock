@@ -2598,6 +2598,7 @@ dependencies = [
  "dirs",
  "eframe",
  "egui_kittest",
+ "flate2",
  "image",
  "libc",
  "ndarray",
