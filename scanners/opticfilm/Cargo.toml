@@ -29,3 +29,15 @@ path = "src/bin/opticfilm.rs"
 
 # Standalone crate: excluded from the NLP Studio workspace (see ../../attic/README.md).
 [workspace]
+
+[workspace.lints.rust]
+dead_code = "deny"
+unused_imports = "deny"
+unused_variables = "deny"
+unused_mut = "deny"
+
+[workspace.lints.clippy]
+all = "deny"
+
+[lints]
+workspace = true
