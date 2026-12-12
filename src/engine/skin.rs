@@ -156,7 +156,7 @@ const SKIN_WHITE: f64 = 0.9;
 const SKIN_FIT: f64 = 0.75;
 
 /// Levels whose midtone key (the `mid` the auto midtone places, see
-/// [`super::curve::auto_gamma`]) moves from the frame's median towards
+/// `auto_gamma` in `curve::levels`) moves from the frame's median towards
 /// the tone that prints the skin at [`SKIN_TARGET`]: the two midtone
 /// gammas are blended in log, skin taking up to [`SKIN_SHARE`]. Skin
 /// beyond [`SKIN_WHITE`] first moves the white end out (every channel by
