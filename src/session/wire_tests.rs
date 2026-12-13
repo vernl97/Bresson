@@ -29,6 +29,7 @@ fn action_kind(action: &Action) -> &'static str {
         Action::SetFilter { .. } => "set_filter",
         Action::SelectAllShown => "select_all_shown",
         Action::ClearSelection => "clear_selection",
+        Action::SetSelection { .. } => "set_selection",
         Action::SetFlag { .. } => "set_flag",
         Action::FlagSelection { .. } => "flag_selection",
         Action::CopySettings => "copy_settings",
@@ -119,6 +120,7 @@ fn all_actions() -> Vec<Action> {
         Action::SetFilter { filter: GridFilter::Picks },
         Action::SelectAllShown,
         Action::ClearSelection,
+        Action::SetSelection { indices: vec![0, 2], active: Some(2), anchor: Some(0) },
         Action::SetFlag { indices: vec![0, 2], flag: Flag::Pick },
         Action::FlagSelection { flag: Flag::Reject },
         Action::CopySettings,
@@ -206,7 +208,7 @@ fn all_events() -> Vec<SessionEvent> {
 #[test]
 fn action_wire_round_trip_exhaustive() {
     let actions = all_actions();
-    assert_eq!(actions.len(), 62);
+    assert_eq!(actions.len(), 63);
     for action in &actions {
         let json = serde_json::to_string(action).unwrap();
         let back: Action = serde_json::from_str(&json).unwrap();
@@ -376,14 +378,20 @@ fn json_replay_open_convert_export() {
         let _ = session.take_events();
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(
-        export_dir.join("synth-positive.jpg").is_file(),
-        "exported file exists"
-    );
-    assert!(
-        config_dir.join("defaults.json").is_file(),
-        "defaults written"
-    );
+    assert!(export_dir.join("synth-positive.jpg").is_file());
+    assert!(config_dir.join("defaults.json").is_file());
     session.flush_on_close();
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+#[rustfmt::skip]
+fn set_selection_json_updates_session() {
+    let mut session = Session::headless();
+    for _ in 0..3 { session.frames.push(session.new_frame(PathBuf::from("/tmp/x.tif"))); }
+    dispatch_json(&mut session, r#"{"kind":"set_selection","indices":[0,2],"active":2,"anchor":0}"#);
+    assert_eq!(session.selected, [0, 2].into_iter().collect());
+    assert_eq!((session.active, session.anchor), (Some(2), Some(0)));
+    dispatch_json(&mut session, r#"{"kind":"set_selection","indices":[99],"active":99,"anchor":99}"#);
+    assert!(session.selected.is_empty() && session.active.is_none() && session.anchor.is_none());
 }

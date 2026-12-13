@@ -1,7 +1,26 @@
 import Foundation
 
+/// Rust `Progress` (src/session/types.rs): a count over a batch.
+struct WireProgress: Codable, Equatable, Sendable {
+    var total: Int = 0
+    var done: Int = 0
+
+    var running: Bool { done < total }
+    var fraction: Double { Double(min(done, total)) / Double(max(total, 1)) }
+}
+
+extension WireProgress {
+    /// Tolerant decode: absent keys fall back to zero.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Self()
+        total = try c.decodeIfPresent(Int.self, forKey: .total) ?? d.total
+        done = try c.decodeIfPresent(Int.self, forKey: .done) ?? d.done
+    }
+}
+
 /// Rust `RollSnapshot` (snapshot.rs), trimmed to what the editor renders.
-/// Extra Rust fields (filter, progress, projects, ...) are ignored.
+/// Extra Rust fields (projects, dialogs, ...) are ignored.
 struct WireRollSnapshot: Codable, Equatable, Sendable {
     var revision: UInt64 = 0
     var screen: String = "welcome"
@@ -13,10 +32,19 @@ struct WireRollSnapshot: Codable, Equatable, Sendable {
     var frames: [WireFrameSummary] = []
     var shown: [Int] = []
     var selected: [Int] = []
+    var anchor: Int? = nil
     var active: Int? = nil
+    var filter: String = "all"
+    var filter_counts: [Int] = [0, 0, 0]
+    var export_label: String = "Export"
     var has_clipboard: Bool = false
     var busy: Int = 0
     var auto_busy: Bool = false
+    var auto_pending: Bool = false
+    var auto_progress: WireProgress = WireProgress()
+    var roll_pass: String = "waiting"
+    var exposure_note: Double? = nil
+    var export_progress: WireProgress = WireProgress()
     var toasts: [WireToast] = []
     var convert_dialog: WireConvertDialog? = nil
     var export_targets: [Int]? = nil
@@ -41,10 +69,19 @@ extension WireRollSnapshot {
         frames = try c.decodeIfPresent([WireFrameSummary].self, forKey: .frames) ?? d.frames
         shown = try c.decodeIfPresent([Int].self, forKey: .shown) ?? d.shown
         selected = try c.decodeIfPresent([Int].self, forKey: .selected) ?? d.selected
+        anchor = try c.decodeIfPresent(Int.self, forKey: .anchor)
         active = try c.decodeIfPresent(Int.self, forKey: .active)
+        filter = try c.decodeIfPresent(String.self, forKey: .filter) ?? d.filter
+        filter_counts = try c.decodeIfPresent([Int].self, forKey: .filter_counts) ?? d.filter_counts
+        export_label = try c.decodeIfPresent(String.self, forKey: .export_label) ?? d.export_label
         has_clipboard = try c.decodeIfPresent(Bool.self, forKey: .has_clipboard) ?? d.has_clipboard
         busy = try c.decodeIfPresent(Int.self, forKey: .busy) ?? d.busy
         auto_busy = try c.decodeIfPresent(Bool.self, forKey: .auto_busy) ?? d.auto_busy
+        auto_pending = try c.decodeIfPresent(Bool.self, forKey: .auto_pending) ?? d.auto_pending
+        auto_progress = try c.decodeIfPresent(WireProgress.self, forKey: .auto_progress) ?? d.auto_progress
+        roll_pass = try c.decodeIfPresent(String.self, forKey: .roll_pass) ?? d.roll_pass
+        exposure_note = try c.decodeIfPresent(Double.self, forKey: .exposure_note)
+        export_progress = try c.decodeIfPresent(WireProgress.self, forKey: .export_progress) ?? d.export_progress
         toasts = try c.decodeIfPresent([WireToast].self, forKey: .toasts) ?? d.toasts
         convert_dialog = try c.decodeIfPresent(WireConvertDialog.self, forKey: .convert_dialog)
         export_targets = try c.decodeIfPresent([Int].self, forKey: .export_targets)

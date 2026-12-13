@@ -35,6 +35,12 @@ struct EditorCommands: Commands {
             .keyboardShortcut("z", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .pasteboard) {
+            Button("Select All") {
+                if !forwardToTextResponder("selectAll:") { store.selectAllShown() }
+            }
+            .keyboardShortcut("a", modifiers: .command)
+            .disabled(store.hasOpenFrame || !store.hasOpenRoll || anyModalOpen)
+            Divider()
             Button("Copy Settings") {
                 if !forwardToTextResponder("copy:") { store.copySettings() }
             }
@@ -47,12 +53,18 @@ struct EditorCommands: Commands {
                 .keyboardShortcut("v", modifiers: [.command, .shift])
         }
         CommandGroup(after: .toolbar) {
-            Button("Rotate Left") { store.rotate(clockwise: false) }
-                .keyboardShortcut("[", modifiers: .command)
-                .disabled(store.editor == nil || anyModalOpen)
-            Button("Rotate Right") { store.rotate(clockwise: true) }
-                .keyboardShortcut("]", modifiers: .command)
-                .disabled(store.editor == nil || anyModalOpen)
+            Button("Rotate Left") {
+                if store.hasOpenFrame { store.rotate(clockwise: false) }
+                else { store.rotateSelection(clockwise: false) }
+            }
+            .keyboardShortcut("[", modifiers: .command)
+            .disabled((!store.hasOpenFrame && (store.roll?.selected.isEmpty ?? true)) || anyModalOpen)
+            Button("Rotate Right") {
+                if store.hasOpenFrame { store.rotate(clockwise: true) }
+                else { store.rotateSelection(clockwise: true) }
+            }
+            .keyboardShortcut("]", modifiers: .command)
+            .disabled((!store.hasOpenFrame && (store.roll?.selected.isEmpty ?? true)) || anyModalOpen)
             Button("Flip Horizontally") { store.flipHorizontal() }
                 .keyboardShortcut("h", modifiers: [])
                 .disabled(store.editor == nil || anyModalOpen)
@@ -163,6 +175,10 @@ final class EditorKeyHandler {
         else { return event }
         let shift = flags.contains(.shift)
 
+        if !store.hasOpenFrame {
+            return handleRollKey(event, shift: shift, store: store)
+        }
+
         // Editing keys first (arrows, Esc, Return, Delete), as in egui.
         switch event.keyCode {
         case 123: // ←
@@ -171,7 +187,13 @@ final class EditorKeyHandler {
         case 124: // →
             guard store.activeTool != .crop else { return event }
             store.stepFrame(1); return nil
-        case 53: store.cancelActiveTool(); return nil // Esc
+        case 53: // Esc
+            if store.activeTool != .adjust {
+                store.cancelActiveTool()
+            } else if store.hasOpenRoll && !(store.roll?.single_mode ?? false) {
+                store.leaveEditor()
+            }
+            return nil
         case 36, 76: // Return / keypad Enter
             if store.activeTool == .crop {
                 store.applyCrop(); return nil
@@ -224,6 +246,45 @@ final class EditorKeyHandler {
         default: return event
         }
         return nil
+    }
+
+    private func handleRollKey(_ event: NSEvent, shift: Bool, store: EditorStore) -> NSEvent? {
+        guard store.hasOpenRoll else {
+            if event.characters == "?" {
+                store.showShortcutsSheet = true
+                return nil
+            }
+            return event
+        }
+        switch event.keyCode {
+        case 123: store.moveGridSelection(dx: -1, dy: 0, extend: shift); return nil // ←
+        case 124: store.moveGridSelection(dx: 1, dy: 0, extend: shift); return nil // →
+        case 126: store.moveGridSelection(dx: 0, dy: -1, extend: shift); return nil // ↑
+        case 125: store.moveGridSelection(dx: 0, dy: 1, extend: shift); return nil // ↓
+        case 36, 76: store.openLeadSelectedInEditor(); return nil // Return
+        case 49: store.toggleQuickLook(); return nil // Space
+        case 53: // Esc
+            if store.quickLookIndex != nil {
+                store.quickLookIndex = nil
+            } else {
+                store.clearSelection()
+            }
+            return nil
+        case 24: store.setThumbSize(store.thumbSize + 24); return nil // + / =
+        case 27: store.setThumbSize(store.thumbSize - 24); return nil // −
+        default: break
+        }
+        if event.characters == "?" {
+            store.showShortcutsSheet = true
+            return nil
+        }
+        switch (event.charactersIgnoringModifiers ?? "").lowercased() {
+        case "p": store.flagSelection(.pick); return nil
+        case "x": store.flagSelection(.reject); return nil
+        case "u": store.flagSelection(.none); return nil
+        case "n": store.toggleShowNegatives(); return nil
+        default: return event
+        }
     }
 
     private func stepBrush(store: EditorStore, larger: Bool) {

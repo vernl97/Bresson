@@ -35,6 +35,7 @@ enum EditorMetrics {
     static let inspectorWidth: CGFloat = 296
     static let inspectorMinWidth: CGFloat = 272
     static let inspectorMaxWidth: CGFloat = 368
+    static let filmstripWidth: CGFloat = 152
     static let toolbarHeight: CGFloat = 48
 
     // Pixelmator-accurate compact slider geometry

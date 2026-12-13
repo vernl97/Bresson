@@ -36,6 +36,11 @@ pub enum Action {
     },
     SelectAllShown,
     ClearSelection,
+    SetSelection {
+        indices: Vec<usize>,
+        active: Option<usize>,
+        anchor: Option<usize>,
+    },
     SetFlag {
         indices: Vec<usize>,
         flag: Flag,
@@ -217,6 +222,11 @@ impl Session {
             Action::SetFilter { filter } => self.filter = filter,
             Action::SelectAllShown => self.select_all_shown(),
             Action::ClearSelection => self.clear_selection(),
+            Action::SetSelection {
+                indices,
+                active,
+                anchor,
+            } => self.set_selection(&indices, active, anchor),
             Action::SetFlag { indices, flag } => self.set_flag(&indices, flag),
             Action::FlagSelection { flag } => self.flag_selection(flag),
 

@@ -1,0 +1,227 @@
+import Foundation
+
+/// Roll View intents: selection, filtering, batch actions and Quick Look.
+/// Mirrors the egui grid (`src/app/grid/`) against the roll snapshot.
+extension EditorStore {
+    // MARK: Snapshot helpers
+
+    var rollSelectedSet: Set<Int> {
+        Set(roll?.selected ?? [])
+    }
+
+    /// Picks, unflagged and rejected counts, plus the total frame count.
+    var rollFilterCounts: (all: Int, picks: Int, unflagged: Int, rejected: Int) {
+        let all = roll?.frames.count ?? 0
+        let counts = roll?.filter_counts ?? []
+        func at(_ i: Int) -> Int { counts.indices.contains(i) ? counts[i] : 0 }
+        return (all, at(0), at(1), at(2))
+    }
+
+    // MARK: Navigation
+
+    func leaveEditor() {
+        quickLookIndex = nil
+        send("leave_editor")
+    }
+
+    func setFilter(_ filter: String) {
+        send("set_filter", ["filter": filter])
+    }
+
+    /// Replace the selection, active frame and anchor; nil keys are omitted.
+    func setSelection(_ indices: [Int], active: Int?, anchor: Int?) {
+        var action: [String: Any] = ["indices": indices]
+        if let active { action["active"] = active }
+        if let anchor { action["anchor"] = anchor }
+        send("set_selection", action)
+    }
+
+    /// Click semantics from the egui grid: plain click replaces, command
+    /// toggles one frame, shift extends from the anchor (unless combined
+    /// with command, which adds the range to the existing selection).
+    func selectFrameInGrid(_ index: Int, shift: Bool, command: Bool) {
+        let order = roll?.shown ?? []
+        guard let hit = order.firstIndex(of: index) else { return }
+        var selected = Set(roll?.selected ?? [])
+        var anchor = roll?.anchor
+
+        if shift {
+            let a = anchor ?? index
+            let start = order.firstIndex(of: a) ?? 0
+            let (lo, hi) = (min(start, hit), max(start, hit))
+            if !command { selected.removeAll() }
+            selected.formUnion(order[lo...hi])
+        } else if command {
+            if selected.remove(index) == nil { selected.insert(index) }
+            anchor = index
+        } else {
+            selected = [index]
+            anchor = index
+        }
+
+        setSelection(Array(selected).sorted(), active: index, anchor: anchor)
+    }
+
+    func selectAllShown() {
+        send("select_all_shown")
+    }
+
+    func clearSelection() {
+        send("clear_selection")
+    }
+
+    /// Arrow-key navigation through the shown frames, laid out in
+    /// `gridColumns` columns. Shift extends from the anchor.
+    func moveGridSelection(dx: Int, dy: Int, extend: Bool) {
+        let order = roll?.shown ?? []
+        let count = order.count
+        guard count > 0, dx != 0 || dy != 0 else { return }
+        let cols = max(1, gridColumns)
+
+        let selected = Set(roll?.selected ?? [])
+        let current = roll?.active.flatMap { selected.contains($0) ? $0 : nil }
+            ?? roll?.selected.last
+        let position = current.flatMap { order.firstIndex(of: $0) }
+
+        let nextPos: Int
+        if let position {
+            if dx != 0 {
+                nextPos = min(max(position + dx, 0), count - 1)
+            } else {
+                let row = position / cols
+                let col = position % cols
+                let targetRow = row + dy
+                let rowStart = targetRow * cols
+                if targetRow < 0 || rowStart >= count {
+                    nextPos = position
+                } else {
+                    let rowCount = min(cols, count - rowStart)
+                    nextPos = rowStart + min(col, rowCount - 1)
+                }
+            }
+        } else {
+            nextPos = 0
+        }
+
+        let next = order[nextPos]
+        if extend {
+            let a = roll?.anchor ?? next
+            let anchorPos = order.firstIndex(of: a) ?? nextPos
+            let (lo, hi) = (min(anchorPos, nextPos), max(anchorPos, nextPos))
+            setSelection(Array(order[lo...hi]), active: next, anchor: roll?.anchor)
+        } else {
+            setSelection([next], active: next, anchor: next)
+        }
+        if quickLookIndex != nil { quickLookIndex = next }
+    }
+
+    // MARK: Flags & batch actions
+
+    func flagFrames(_ indices: [Int], flag: WireFlag) {
+        send("set_flag", ["indices": indices, "flag": flag.rawValue])
+    }
+
+    func flagSelection(_ flag: WireFlag) {
+        send("flag_selection", ["flag": flag.rawValue])
+    }
+
+    func rotateFrames(_ indices: [Int], clockwise: Bool) {
+        send("rotate_frames", ["indices": indices, "clockwise": clockwise])
+    }
+
+    /// Rotate the selection, or the active frame when nothing is selected.
+    func rotateSelection(clockwise: Bool) {
+        let selected = roll?.selected ?? []
+        if !selected.isEmpty {
+            rotateFrames(selected, clockwise: clockwise)
+        } else if let active = roll?.active {
+            rotateFrames([active], clockwise: clockwise)
+        }
+    }
+
+    func detectFrames(_ indices: [Int]) {
+        send("detect_frames", ["indices": indices])
+    }
+
+    func unconvertFrames(_ indices: [Int]) {
+        send("unconvert", ["indices": indices])
+    }
+
+    func openConvertFor(_ indices: [Int]) {
+        send("open_convert_for", ["targets": indices])
+    }
+
+    func openExportFor(_ indices: [Int]) {
+        send("open_export_dialog", ["targets": indices])
+    }
+
+    func makeContactSheet() {
+        let targets = exportTargets()
+        guard !targets.isEmpty else { return }
+        send("make_contact_sheet", ["indices": targets])
+    }
+
+    func stopAutoConvert() {
+        send("stop_auto")
+    }
+
+    func dismissExposureNote() {
+        send("dismiss_exposure_note")
+    }
+
+    /// Re-convert the whole roll once the exposure variance note is accepted.
+    func reconvertRollWithExposureData() {
+        send("dismiss_exposure_note")
+        let all = Array(roll?.frames.indices ?? 0..<0)
+        if !all.isEmpty {
+            send("convert", ["indices": all, "as_roll": true])
+        }
+    }
+
+    // MARK: Quick Look
+
+    /// Toggle Quick Look at the lead selected frame, or the first shown one.
+    func toggleQuickLook() {
+        if quickLookIndex != nil {
+            quickLookIndex = nil
+            return
+        }
+        let order = roll?.shown ?? []
+        let selected = Set(roll?.selected ?? [])
+        let lead = roll?.active.flatMap { selected.contains($0) ? $0 : nil }
+            ?? roll?.selected.first
+            ?? order.first
+        quickLookIndex = lead
+    }
+
+    /// Step Quick Look through the shown frames, selecting what it shows.
+    func stepQuickLook(_ delta: Int) {
+        guard quickLookIndex != nil, delta != 0 else { return }
+        let order = roll?.shown ?? []
+        guard !order.isEmpty else { return }
+        let current = quickLookIndex.flatMap { order.firstIndex(of: $0) } ?? 0
+        let next = order[min(max(current + delta, 0), order.count - 1)]
+        quickLookIndex = next
+        setSelection([next], active: next, anchor: next)
+    }
+
+    /// Open the lead selected frame in the editor.
+    func openLeadSelectedInEditor() {
+        let selected = Set(roll?.selected ?? [])
+        let lead = roll?.active.flatMap { selected.contains($0) ? $0 : nil }
+            ?? roll?.selected.first
+        guard let lead else { return }
+        selectFrame(lead)
+    }
+
+    // MARK: Grid display
+
+    func setThumbSize(_ value: Double) {
+        thumbSize = min(max(value, 110), 340)
+    }
+
+    func toggleShowNegatives() {
+        showNegatives.toggle()
+        tick()
+    }
+}

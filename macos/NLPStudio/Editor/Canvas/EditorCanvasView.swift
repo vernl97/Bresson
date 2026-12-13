@@ -17,6 +17,12 @@ struct EditorCanvasView: View {
         return .empty
     }
 
+    private var leadingInset: CGFloat {
+        (store.hasOpenFrame && store.showFilmstrip && !(store.roll?.frames.isEmpty ?? true))
+            ? EditorMetrics.filmstripWidth + Spacing.m
+            : 0
+    }
+
     private var trailingInset: CGFloat {
         (store.hasOpenFrame && store.showInspector) ? EditorMetrics.inspectorWidth + Spacing.m : 0
     }
@@ -71,6 +77,7 @@ struct EditorCanvasView: View {
                     if store.showSplit && store.activeTool == .adjust { splitDivider(rect: rect) }
                     CanvasHudOverlay(store: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.leading, leadingInset)
                         .padding(.trailing, trailingInset)
                 }
             }
@@ -89,7 +96,9 @@ struct EditorCanvasView: View {
 
     private func retryLoad() { store.send("open_editor", ["index": store.currentIndex, "retry_if_failed": true]) }
 
-    private func visibleSize(in size: CGSize) -> CGSize { CGSize(width: max(size.width - trailingInset, 1), height: size.height) }
+    private func visibleSize(in size: CGSize) -> CGSize {
+        CGSize(width: max(size.width - leadingInset - trailingInset, 1), height: size.height)
+    }
 
     private func fitRect(in size: CGSize) -> CGRect {
         let visible = visibleSize(in: size)
@@ -102,7 +111,7 @@ struct EditorCanvasView: View {
         let fitSize: CGSize = availW / availH > aspect
             ? CGSize(width: availH * aspect, height: availH)
             : CGSize(width: availW, height: availW / aspect)
-        return CGRect(x: (visible.width - fitSize.width) / 2, y: (visible.height - fitSize.height) / 2, width: fitSize.width, height: fitSize.height)
+        return CGRect(x: leadingInset + (visible.width - fitSize.width) / 2, y: (visible.height - fitSize.height) / 2, width: fitSize.width, height: fitSize.height)
     }
 
     private func imageRect(in size: CGSize) -> CGRect {

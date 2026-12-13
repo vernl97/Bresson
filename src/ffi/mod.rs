@@ -281,7 +281,11 @@ pub unsafe extern "C" fn nlp_session_new(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nlp_session_free(h: *mut FfiHandle) {
     if !h.is_null() {
-        drop(unsafe { Box::from_raw(h) });
+        let handle = unsafe { Box::from_raw(h) };
+        if let Ok(mut slot) = handle.wake_cb.lock() {
+            *slot = None;
+        }
+        drop(handle);
     }
 }
 

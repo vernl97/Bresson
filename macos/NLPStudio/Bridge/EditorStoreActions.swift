@@ -110,8 +110,11 @@ extension EditorStore {
     }
 
     func pasteSettings() {
-        guard let idx = activeIndex else { return }
-        send("paste_settings_to", ["indices": [idx]])
+        if let idx = editor?.index {
+            send("paste_settings_to", ["indices": [idx]])
+        } else {
+            send("paste_settings")
+        }
     }
 
     func pasteSettingsToAll() {

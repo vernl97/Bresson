@@ -1,41 +1,64 @@
 import SwiftUI
 
-/// Horizontal filmstrip for the active roll, mirroring the prototype strip:
-/// index + pick/reject mark over a thumbnail, coral-pink border on the
-/// active frame, auto-scrolling to keep it in view.
+/// Floating macOS 26 Liquid Glass left sidebar showing the active roll's
+/// frames, matching the right-side Inspector panel's surface, corner
+/// radius, and padding. Auto-scrolls to keep the active frame centered.
 struct FilmstripView: View {
     @Bindable var store: EditorStore
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: Spacing.s) {
-                    ForEach(Array(frames.enumerated()), id: \.offset) { index, frame in
-                        cell(index: index, frame: frame)
-                            .id(index)
+        VStack(spacing: 0) {
+            header
+
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: Spacing.m) {
+                        ForEach(Array(frames.enumerated()), id: \.offset) { index, frame in
+                            cell(index: index, frame: frame)
+                                .id(index)
+                        }
                     }
+                    .padding(.horizontal, Spacing.m)
+                    .padding(.top, Spacing.xs)
+                    .padding(.bottom, Spacing.m)
                 }
-                .padding(.horizontal, Spacing.m)
-                .padding(.vertical, Spacing.s)
-            }
-            .scrollIndicators(.hidden)
-            .frame(height: EditorMetrics.controlHeight * 3 + Spacing.s)
-            .background(EditorColor.toolbarBackground)
-            .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(EditorColor.cardHairline)
-                    .frame(height: EditorMetrics.hairlineWidth)
-            }
-            .onAppear { scrollToActive(proxy: proxy, animated: false) }
-            .onChange(of: store.activeIndex) { _, _ in
-                scrollToActive(proxy: proxy, animated: true)
+                .scrollIndicators(.hidden)
+                .onAppear { scrollToActive(proxy: proxy, animated: false) }
+                .onChange(of: store.activeIndex) { _, _ in
+                    scrollToActive(proxy: proxy, animated: true)
+                }
             }
         }
+        .frame(width: EditorMetrics.filmstripWidth)
+        .frame(maxHeight: .infinity)
+        .inspectorPanel()
+        .accessibilityIdentifier("editor-filmstrip-sidebar")
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        HStack(spacing: Spacing.xs) {
+            Text("Roll")
+                .appText(.panelTitle)
+                .foregroundStyle(EditorColor.foregroundPrimary)
+
+            Spacer(minLength: Spacing.xs)
+
+            Text("\(frames.count)")
+                .appText(.hudBadge)
+                .foregroundStyle(EditorColor.foregroundTertiary)
+        }
+        .padding(.horizontal, Spacing.m)
+        .padding(.top, Spacing.m)
+        .padding(.bottom, Spacing.s)
     }
 
     private var frames: [WireFrameSummary] {
         store.roll?.frames ?? []
     }
+
+    // MARK: - Frame cell
 
     @ViewBuilder
     private func cell(index: Int, frame: WireFrameSummary) -> some View {
@@ -43,31 +66,22 @@ struct FilmstripView: View {
         Button {
             withAnimation(EditorAnimation.controlSpring) { store.selectFrame(index) }
         } label: {
-            VStack(alignment: .leading, spacing: Spacing.xxs) {
+            VStack(spacing: Spacing.xs) {
+                thumbnail(frame, isSelected: isSelected)
+
                 HStack(spacing: Spacing.xs) {
                     Text(String(format: "%02d", index + 1))
-                        .appText(.micro)
-                        .foregroundStyle(isSelected ? EditorColor.foregroundPrimary : EditorColor.foregroundTertiary)
-
-                    Spacer(minLength: Spacing.s)
+                        .appText(.hudBadge)
+                        .foregroundStyle(
+                            isSelected
+                                ? EditorColor.foregroundPrimary
+                                : EditorColor.foregroundTertiary
+                        )
 
                     flagIcon(frame)
                 }
-
-                thumbnail(frame)
             }
-            .padding(Spacing.xs)
-            .background {
-                RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
-                    .fill(isSelected ? EditorColor.controlSurface : EditorColor.cardBackground)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? EditorColor.accent : EditorColor.cardHairline,
-                        lineWidth: isSelected ? EditorMetrics.hairlineWidth * 2 : EditorMetrics.hairlineWidth
-                    )
-            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(frame.name)
@@ -83,7 +97,7 @@ struct FilmstripView: View {
                 .foregroundStyle(EditorColor.statusPick)
                 .accessibilityHidden(true)
         case .reject:
-            Image(systemName: "xmark")
+            Image(systemName: "xmark.circle.fill")
                 .appText(.micro)
                 .foregroundStyle(EditorColor.statusReject)
                 .accessibilityHidden(true)
@@ -93,24 +107,47 @@ struct FilmstripView: View {
     }
 
     @ViewBuilder
-    private func thumbnail(_ frame: WireFrameSummary) -> some View {
-        Group {
+    private func thumbnail(_ frame: WireFrameSummary, isSelected: Bool) -> some View {
+        ZStack {
             if let thumbId = frame.thumb_id, let nsImage = store.thumbImages[thumbId] {
                 Image(nsImage: nsImage)
                     .resizable()
-                    .scaledToFill()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                    }
+                    .shadow(color: Color.black.opacity(0.40), radius: 6, y: 2)
+                    .overlay {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: Radius.m + 2.5, style: .continuous)
+                                .strokeBorder(EditorColor.accent, lineWidth: 2.5)
+                                .padding(-3.5)
+                        }
+                    }
             } else {
-                ZStack {
-                    EditorColor.cardBackground
-
-                    Image(systemName: "film")
-                        .appText(.panelSymbol)
-                        .foregroundStyle(EditorColor.foregroundTertiary)
-                }
+                RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
+                    .fill(EditorColor.cardBackground)
+                    .aspectRatio(3 / 2, contentMode: .fit)
+                    .overlay {
+                        Image(systemName: "film")
+                            .appText(.panelSymbol)
+                            .foregroundStyle(EditorColor.foregroundTertiary)
+                    }
+                    .overlay {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: Radius.m + 2.5, style: .continuous)
+                                .strokeBorder(EditorColor.accent, lineWidth: 2.5)
+                                .padding(-3.5)
+                        }
+                    }
             }
         }
-        .frame(width: EditorMetrics.controlHeight * 3, height: EditorMetrics.controlHeight * 2)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
+        .frame(maxWidth: .infinity)
+        .frame(maxHeight: 112)
+        .padding(3.5)
+        .opacity(frame.flag == .reject ? 0.45 : 1)
         .accessibilityHidden(true)
     }
 

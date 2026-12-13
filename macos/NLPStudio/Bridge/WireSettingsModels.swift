@@ -113,8 +113,24 @@ enum WireFlag: String, Codable, Equatable, Sendable {
     }
 }
 
-/// Rust `FrameSummary` (snapshot.rs). `proxy`/`auto` are not carried:
-/// siblings render `thumb_id`/`thumb_neg_id` and `converted` only.
+/// Rust `ProxyKind` (snapshot.rs): tagged by `kind`, `message` only on
+/// failure. The tile treats any non-`failed` kind as still loading.
+struct WireProxyKind: Codable, Equatable, Sendable {
+    var kind: String = "not_loaded"
+    var message: String? = nil
+}
+
+extension WireProxyKind {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Self()
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? d.kind
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+    }
+}
+
+/// Rust `FrameSummary` (snapshot.rs). `proxy`/`auto` are the extra roll
+/// fields the grid renders alongside `thumb_id`/`converted`.
 struct WireFrameSummary: Codable, Equatable, Identifiable, Sendable {
     var path: String = ""
     var name: String = ""
@@ -123,7 +139,9 @@ struct WireFrameSummary: Codable, Equatable, Identifiable, Sendable {
     var metadata: WireFilmMetadata = WireFilmMetadata()
     var converted: Bool = false
     var is_roll: Bool = false
+    var proxy: WireProxyKind = WireProxyKind()
     var exporting: Bool = false
+    var auto: String = "off"
     var convert_pending: Bool = false
     var dirty: Bool = false
     var thumb_id: UInt64? = nil

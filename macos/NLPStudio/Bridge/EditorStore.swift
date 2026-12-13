@@ -32,6 +32,12 @@ final class EditorStore {
     var showFilmSheet = false
     var showShortcutsSheet = false
 
+    // Roll View (thumbnail grid) UI state.
+    var thumbSize: Double = 180 // clamped 110...340 by setThumbSize
+    var showNegatives: Bool = false
+    var quickLookIndex: Int? = nil
+    var gridColumns: Int = 6
+
     var zoom: Double = 1.0 // 1.0 = Fit; 0.25...8.0
     var panOffset: CGSize = .zero
     var lastImageRect: CGRect = .zero
@@ -78,6 +84,7 @@ final class EditorStore {
     // MARK: Convenience computed properties
 
     var hasOpenFrame: Bool { editor != nil }
+    var hasOpenRoll: Bool { roll?.folder != nil || !(roll?.frames.isEmpty ?? true) }
     var activeIndex: Int? { editor?.index ?? roll?.active }
     /// Non-optional index for views that assume an open frame.
     var currentIndex: Int { activeIndex ?? 0 }
@@ -86,6 +93,7 @@ final class EditorStore {
 
     var frameTitle: String {
         if let editor { return editor.frame.name }
+        if hasOpenRoll { return rollName ?? "Roll" }
         if let idx = roll?.active, roll!.frames.indices.contains(idx) {
             return roll!.frames[idx].name
         }
@@ -96,6 +104,13 @@ final class EditorStore {
     var rollName: String? { roll?.roll_name }
 
     var frameSubtitle: String {
+        if editor == nil, hasOpenRoll {
+            let count = roll?.frames.count ?? 0
+            let frames = count == 1 ? "1 frame" : "\(count) frames"
+            let stock = (roll?.roll_info?.metadata.film_stock ?? "")
+                .trimmingCharacters(in: .whitespaces)
+            return stock.isEmpty ? frames : "\(stock) · \(frames)"
+        }
         var parts: [String] = []
         if let roll, roll.frames.count > 1, let idx = activeIndex {
             parts.append(String(format: "%02d / %d", idx + 1, roll.frames.count))
@@ -177,7 +192,7 @@ final class EditorStore {
 
     /// Advance background work, drain events, refresh snapshots + preview.
     func tick() {
-        bridge.tick(visible: visibleFrameIndices(), negativesShown: editor == nil)
+        bridge.tick(visible: visibleFrameIndices(), negativesShown: editor == nil && showNegatives)
         settleAfterDispatch()
     }
 

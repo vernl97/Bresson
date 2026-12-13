@@ -83,6 +83,23 @@ impl Session {
         self.selected.clear();
     }
 
+    /// Replace the selection, active frame and anchor, ignoring indices
+    /// that are out of bounds for the current roll.
+    pub fn set_selection(
+        &mut self,
+        indices: &[usize],
+        active: Option<usize>,
+        anchor: Option<usize>,
+    ) {
+        self.selected = indices
+            .iter()
+            .copied()
+            .filter(|&i| i < self.frames.len())
+            .collect();
+        self.active = active.filter(|&i| i < self.frames.len());
+        self.anchor = anchor.filter(|&i| i < self.frames.len());
+    }
+
     /// Mark frames as picked, rejected or neither (as one undo-free step:
     /// flags are not edits).
     pub fn set_flag(&mut self, idx: &[usize], flag: Flag) {

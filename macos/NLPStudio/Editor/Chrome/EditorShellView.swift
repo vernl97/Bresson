@@ -13,24 +13,39 @@ struct EditorShellView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack(alignment: .trailing) {
+            if store.hasOpenFrame {
+                ZStack {
+                    EditorCanvasView(store: store)
+                        .ignoresSafeArea(.container, edges: .top)
+
+                    if store.showFilmstrip && !(store.roll?.frames.isEmpty ?? true) {
+                        FilmstripView(store: store)
+                            .padding(.top, Spacing.s)
+                            .padding(.bottom, Spacing.s)
+                            .padding(.leading, Spacing.s)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+                    }
+
+                    if store.showInspector {
+                        InspectorContainerView(store: store)
+                            .padding(.top, Spacing.s)
+                            .padding(.bottom, Spacing.s)
+                            .padding(.trailing, Spacing.s)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(EditorColor.canvas)
+            } else if store.hasOpenRoll {
+                RollGridView(store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
                 EditorCanvasView(store: store)
                     .ignoresSafeArea(.container, edges: .top)
-
-                if store.hasOpenFrame && store.showInspector {
-                    InspectorContainerView(store: store)
-                        .padding(.top, Spacing.s)
-                        .padding(.bottom, Spacing.s)
-                        .padding(.trailing, Spacing.s)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(EditorColor.canvas)
-
-            if store.hasOpenFrame && store.showFilmstrip && (store.roll?.frames.count ?? 0) > 1 {
-                FilmstripView(store: store)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(EditorColor.canvas)
             }
         }
         .background(EditorColor.canvas)
@@ -47,6 +62,7 @@ struct EditorShellView: View {
             .allowsHitTesting(!store.toastItems.isEmpty)
         }
         .animation(EditorAnimation.panelSpring, value: store.hasOpenFrame)
+        .animation(EditorAnimation.panelSpring, value: store.hasOpenRoll)
         .animation(EditorAnimation.panelSpring, value: store.showInspector)
         .animation(EditorAnimation.panelSpring, value: store.showFilmstrip)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
@@ -96,7 +112,7 @@ struct EditorShellView: View {
     }
 
     private var spreadText: String {
-        String(format: "%.1f", store.roll?.exposure_prompt?.spread ?? 0)
+        String(format: "%.1f", Double(store.roll?.exposure_prompt?.spread ?? 0.0))
     }
 
     /// `ToastItem` carries no path; the matching wire toast's `reveal`

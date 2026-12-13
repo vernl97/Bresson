@@ -16,27 +16,41 @@ final class NlpBridge {
     /// every other access is main-actor isolated.
     nonisolated(unsafe) var handle: OpaquePointer?
 
+    /// Weak indirection so background Rust wake callbacks can never retain
+    /// a deallocating `NlpBridge`.
+    private final class WakeBox: @unchecked Sendable {
+        weak var bridge: NlpBridge?
+        init(_ bridge: NlpBridge) { self.bridge = bridge }
+    }
+    private nonisolated(unsafe) var wakeBox: Unmanaged<WakeBox>?
+
     private static let wakeCallback: @convention(c) (UnsafeMutableRawPointer?) -> Void = { ctx in
         guard let ctx else { return }
-        let bridge = Unmanaged<NlpBridge>.fromOpaque(ctx).takeUnretainedValue()
+        let box = Unmanaged<WakeBox>.fromOpaque(ctx).takeUnretainedValue()
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { bridge.onWake?() }
+            MainActor.assumeIsolated { box.bridge?.onWake?() }
         }
     }
 
     init(configDir: String? = nil, openPath: String? = nil) {
+        let box = Unmanaged.passRetained(WakeBox(self))
+        wakeBox = box
         handle = Self.withCString(configDir) { config in
             Self.withCString(openPath) { open in
-                nlp_session_new(config, open, Self.wakeCallback, Unmanaged.passUnretained(self).toOpaque())
+                nlp_session_new(config, open, Self.wakeCallback, box.toOpaque())
             }
         }
         if let handle { nlp_set_time(handle, CFAbsoluteTimeGetCurrent()) }
     }
 
     deinit {
+        wakeBox?.takeUnretainedValue().bridge = nil
         if let handle {
             nlp_flush_on_close(handle)
             nlp_session_free(handle)
+        }
+        if let box = wakeBox {
+            DispatchQueue.main.async { box.release() }
         }
     }
 

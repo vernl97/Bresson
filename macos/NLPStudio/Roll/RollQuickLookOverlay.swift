@@ -1,0 +1,153 @@
+import AppKit
+import SwiftUI
+
+/// Full-window Quick Look for the roll grid: the selected frame over a
+/// dark scrim, with a floating Liquid Glass pill for stepping, flagging,
+/// rotating, editing and closing. Tapping the scrim dismisses.
+struct RollQuickLookOverlay: View {
+    @Bindable var store: EditorStore
+
+    private let scrimOpacity: Double = 0.78
+
+    var body: some View {
+        if let idx = store.quickLookIndex,
+           let frames = store.roll?.frames,
+           frames.indices.contains(idx) {
+            overlay(index: idx, frame: frames[idx])
+        }
+    }
+
+    private func overlay(index: Int, frame: WireFrameSummary) -> some View {
+        ZStack {
+            Color.black.opacity(scrimOpacity)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { store.quickLookIndex = nil }
+
+            preview(frame)
+                .onTapGesture { /* swallow: only the scrim dismisses */ }
+                .padding(.horizontal, Spacing.xl * 2)
+                .padding(.vertical, EditorMetrics.toolbarHeight * 2)
+
+            VStack {
+                Spacer()
+                actionPill(index: index, frame: frame)
+                    .padding(Spacing.xl)
+            }
+        }
+        .accessibilityIdentifier("roll-quick-look")
+    }
+
+    // MARK: - Preview
+
+    @ViewBuilder
+    private func preview(_ frame: WireFrameSummary) -> some View {
+        if let image = thumbImage(frame) {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                .shadow(
+                    color: EditorColor.thumbShadow,
+                    radius: EditorMetrics.toastShadowRadius,
+                    y: EditorMetrics.toastShadowYOffset
+                )
+                .accessibilityLabel(frame.name)
+                .accessibilityIdentifier("roll-quick-look-image")
+        } else {
+            Image(systemName: "film")
+                .appText(.toolbarSymbol)
+                .foregroundStyle(EditorColor.foregroundTertiary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("Loading \(frame.name)")
+        }
+    }
+
+    // MARK: - Action pill
+
+    private func actionPill(index: Int, frame: WireFrameSummary) -> some View {
+        HStack(spacing: Spacing.s) {
+            Text(String(format: "%02d", index + 1))
+                .appText(.hudBadge)
+                .foregroundStyle(EditorColor.foregroundPrimary)
+                .padding(.horizontal, Spacing.s)
+                .padding(.vertical, Spacing.xxs)
+                .background {
+                    Capsule(style: .continuous).fill(EditorColor.controlSurface)
+                }
+
+            Text(frame.name)
+                .appText(.caption.original)
+                .foregroundStyle(EditorColor.foregroundSecondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: EditorMetrics.toastMaxWidth / 2, alignment: .leading)
+
+            divider
+
+            RollBarIconButton(symbol: "chevron.left", help: "Previous Frame") {
+                store.stepQuickLook(-1)
+            }
+            RollBarIconButton(symbol: "chevron.right", help: "Next Frame") {
+                store.stepQuickLook(1)
+            }
+
+            RollBarIconButton(
+                symbol: frame.flag == .pick ? "flag.fill" : "flag",
+                tint: frame.flag == .pick ? EditorColor.statusPick : EditorColor.foregroundSecondary,
+                help: "Pick"
+            ) {
+                toggleFlag(.pick, index: index, frame: frame)
+            }
+
+            RollBarIconButton(
+                symbol: frame.flag == .reject ? "xmark.circle.fill" : "xmark.circle",
+                tint: frame.flag == .reject ? EditorColor.statusReject : EditorColor.foregroundSecondary,
+                help: "Reject"
+            ) {
+                toggleFlag(.reject, index: index, frame: frame)
+            }
+
+            RollBarIconButton(symbol: "rotate.left", help: "Rotate Left") {
+                store.rotateFrames([index], clockwise: false)
+            }
+
+            Button {
+                store.quickLookIndex = nil
+                store.selectFrame(index)
+            } label: {
+                Label("Edit", systemImage: "pencil")
+            }
+            .buttonStyle(PixelmatorPrimaryButtonStyle(isCompact: true))
+            .accessibilityIdentifier("roll-quick-look-edit")
+
+            RollBarIconButton(symbol: "xmark", help: "Close") {
+                store.quickLookIndex = nil
+            }
+        }
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.s)
+        .glassEffect(.regular, in: .capsule)
+        .accessibilityIdentifier("roll-quick-look-pill")
+    }
+
+    // MARK: - Helpers
+
+    private var divider: some View {
+        Rectangle()
+            .fill(EditorColor.controlHairline)
+            .frame(width: EditorMetrics.hairlineWidth, height: Spacing.l)
+    }
+
+    private func thumbImage(_ frame: WireFrameSummary) -> NSImage? {
+        let id = store.showNegatives
+            ? (frame.thumb_neg_id ?? frame.thumb_id)
+            : frame.thumb_id
+        guard let id else { return nil }
+        return store.thumbImages[id]
+    }
+
+    private func toggleFlag(_ flag: WireFlag, index: Int, frame: WireFrameSummary) {
+        store.flagFrames([index], flag: frame.flag == flag ? .none : flag)
+    }
+}

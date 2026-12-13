@@ -9,7 +9,7 @@ extension EditorStore {
         let previousIndex = editor?.index
         let previousFrame = editor?.frame
         if let snap = bridge.rollSnapshot() { roll = snap }
-        let snap = bridge.editorSnapshot()
+        let snap = (roll?.view == "editor") ? bridge.editorSnapshot() : nil
         editor = snap
         if let snap {
             if snap.index != previousIndex {
