@@ -22,7 +22,7 @@ impl Session {
 
     /// Export frames `idx`. Unconverted frames are converted first and
     /// exported when their analysis arrives.
-    pub fn export_with_settings(&mut self, idx: Vec<usize>, ex: ExportSettings) {
+    fn export_with_settings(&mut self, idx: Vec<usize>, ex: ExportSettings) {
         let items: Vec<_> = idx
             .iter()
             .map(|&i| (self.frames[i].path.as_path(), &self.frames[i].sc.metadata))

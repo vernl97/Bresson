@@ -435,7 +435,6 @@ fn convert_strip(raw: &[u8], out: &mut [[f32; 3]], sample_bytes: usize, le: bool
 }
 
 /// Undo TIFF horizontal differencing (Predictor 2) row by row, in place.
-#[allow(clippy::needless_range_loop)]
 fn undo_predictor(buf: &mut [u8], w: usize, rows: usize, sample_bytes: usize, le: bool) {
     let stride = w * 3;
     if sample_bytes == 1 {

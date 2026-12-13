@@ -226,9 +226,11 @@ impl HistRegion {
     }
 }
 
-/// What the user did in the histogram this frame.
+/// What the user did in the histogram this frame. Crate-private: the type
+/// is never named outside the histogram, but [`histogram`] returns it to
+/// callers elsewhere in the crate, so it cannot be fully private.
 #[derive(Default)]
-pub struct HistEvent {
+pub(crate) struct HistEvent {
     /// A clipping triangle was clicked.
     pub clip_toggle: bool,
     /// Horizontal drag (points) in a region.

@@ -28,7 +28,7 @@ pub struct FlatField {
 impl FlatField {
     /// Build from a flat frame: smoothed, then each channel normalised to
     /// the mean of the central tenth of the frame.
-    pub fn from_source(src: &SourceImage) -> Self {
+    fn from_source(src: &SourceImage) -> Self {
         let (d, w, h) = decode::downscale(&src.data, src.width, src.height, 4 * MAP_SIZE);
         let d = look::gaussian_blur_3(&d, w, h, 6.0);
         let (d, w, h) = decode::downscale(&d, w, h, MAP_SIZE);
@@ -59,7 +59,7 @@ impl FlatField {
     /// Gain at normalised coordinates (0..1), bilinear.
     ///
     /// The reference [`Self::apply`] reproduces per pixel.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn at(&self, u: f32, v: f32) -> [f32; 3] {
         let x = (u * self.w as f32 - 0.5).clamp(0.0, (self.w - 1) as f32);
         let y = (v * self.h as f32 - 0.5).clamp(0.0, (self.h - 1) as f32);

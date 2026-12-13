@@ -15,7 +15,7 @@ impl Slider<'_> {
         self.show_active(ui).0
     }
 
-    pub fn show_active(self, ui: &mut Ui) -> (bool, bool) {
+    fn show_active(self, ui: &mut Ui) -> (bool, bool) {
         let Self {
             label,
             value: v,

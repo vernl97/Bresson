@@ -91,7 +91,7 @@ pub fn sidecar_path(image: &Path) -> PathBuf {
     project_dir(image).join(format!("{name}.nlp.json"))
 }
 
-pub fn legacy_sidecar_path(image: &Path) -> PathBuf {
+pub(super) fn legacy_sidecar_path(image: &Path) -> PathBuf {
     let name = image
         .file_name()
         .and_then(|n| n.to_str())
@@ -228,7 +228,7 @@ fn writer() -> &'static std::sync::mpsc::Sender<SaveMsg> {
 }
 
 /// Write beside and rename, so a reader never sees a half-written sidecar.
-pub(super) fn write_atomic(path: &Path, content: &str) -> Result<()> {
+fn write_atomic(path: &Path, content: &str) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

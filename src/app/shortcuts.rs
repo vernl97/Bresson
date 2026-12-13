@@ -6,7 +6,7 @@ use super::NlpApp;
 use super::widgets::{self, theme};
 
 /// `?` (Shift+/ on most layouts) opens or closes the sheet.
-pub fn toggle_pressed(ctx: &egui::Context) -> bool {
+fn toggle_pressed(ctx: &egui::Context) -> bool {
     ctx.input(|i| {
         !i.modifiers.command
             && (i.key_pressed(Key::Questionmark)

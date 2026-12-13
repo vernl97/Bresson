@@ -16,11 +16,6 @@ pub(super) fn export_destination_ui(
 ) -> (bool, Option<PathBuf>) {
     let mut save = false;
     let mut picked_dir = None;
-    let dest_name = |custom: bool, p: Placement| match (custom, p) {
-        (true, _) => "Custom folder",
-        (false, Placement::Subfolder) => "Subfolder next to the scans",
-        (false, Placement::SameFolder) => "Next to the scans",
-    };
     let custom = custom_dir.is_some();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -32,11 +27,15 @@ pub(super) fn export_destination_ui(
             } else {
                 ui.available_width() - 4.0
             })
-            .selected_text(dest_name(custom, ex.placement))
+            .selected_text(if custom {
+                "Custom folder"
+            } else {
+                ex.placement.label()
+            })
             .show_ui(ui, |ui| {
-                for p in [Placement::Subfolder, Placement::SameFolder] {
+                for &p in Placement::ALL {
                     if ui
-                        .selectable_label(!custom && ex.placement == p, dest_name(false, p))
+                        .selectable_label(!custom && ex.placement == p, p.label())
                         .clicked()
                     {
                         ex.placement = p;

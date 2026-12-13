@@ -7,7 +7,7 @@ use crate::engine::decode::{self, SourceImage};
 use crate::engine::pipeline::{Analysis, AutoWb};
 use crate::engine::settings::{CropAspect, ExportSettings, Settings};
 use crate::engine::sidecar::{self, Sidecar};
-use crate::session::{Action, AutoConvert, GridFilter, JobResult, RollPass, Session, jobs};
+use crate::session::{Action, AutoConvert, Frame, GridFilter, JobResult, RollPass, Session, jobs};
 
 #[test]
 fn converted_frame_base_is_fixed_on_crop() {

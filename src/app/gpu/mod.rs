@@ -32,7 +32,7 @@ const GREY_KNOTS: usize = 11;
 const TABLE_LEN: usize = LUT_SIZE + LOOK_GRID[0] * LOOK_GRID[1] * LOOK_GRID[2] + GREY_KNOTS;
 
 /// GPU state kept in egui's callback resources.
-pub struct GpuPreview {
+struct GpuPreview {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     linear_target: bool,
@@ -45,7 +45,7 @@ pub struct GpuPreview {
 impl GpuPreview {
     /// `linear_output`: the target stores linear values (sRGB or float
     /// formats); otherwise the shader writes display-encoded sRGB.
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, linear_output: bool) -> Self {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, linear_output: bool) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("preview"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../preview.wgsl").into()),

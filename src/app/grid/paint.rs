@@ -63,7 +63,7 @@ impl NlpApp {
             (Some(t), _) => {
                 let mut image = egui::Image::new((t.id(), t.size_vec2()));
                 if dimmed {
-                    image = image.tint(Color32::from_gray(80));
+                    image = image.tint(theme::DISABLED_TINT);
                 }
                 image.paint_at(ui, img);
             }

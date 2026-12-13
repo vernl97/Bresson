@@ -46,7 +46,7 @@ impl Session {
     }
 
     /// Decode frame `i`'s editor preview in the background.
-    pub fn load_editor_image(&mut self, i: usize) {
+    fn load_editor_image(&mut self, i: usize) {
         let p = self.frames[i].path.clone();
         self.jobs.spawn(move || {
             let result = jobs::load_editor(&p)

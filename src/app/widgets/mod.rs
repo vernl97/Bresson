@@ -15,7 +15,7 @@ pub use form::{
     form_heading, form_label, form_text, form_with, reset_section_gap, scroll_fade, stock_combo,
 };
 pub use histogram::{HistRegion, curves_plot, grad, histogram};
-pub use icons::{Icon, bar_button, icon_button, icon_button_tinted, paint_icon, sized_icon_button};
+pub use icons::{Icon, bar_button, icon_button, icon_button_tinted, paint_icon, tool_button};
 pub use slider::{LABEL_W, Slider, mini_slider};
 
 /// Platform-correct label for a shortcut (`⌘Z` on macOS, `Ctrl+Z` elsewhere).
@@ -75,7 +75,7 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, v: &mut T, items: &[(T, &str)
 
 /// Segmented control where the options in `locked` are greyed out and not
 /// selectable (`lock_tip` explains why on hover).
-pub fn segmented_locked<T: Copy + PartialEq>(
+fn segmented_locked<T: Copy + PartialEq>(
     ui: &mut Ui,
     v: &mut T,
     items: &[(T, &str)],

@@ -130,7 +130,7 @@ impl Session {
     }
 
     /// Copies the Convert-dialog options into frame `i`'s settings.
-    pub fn apply_conversion_options(&mut self, i: usize, o: &Settings) {
+    fn apply_conversion_options(&mut self, i: usize, o: &Settings) {
         let s = &mut self.frames[i].sc.settings;
         let (was_type, was_model) = (s.image_type, s.color_model);
         (s.image_type, s.source, s.color_model, s.film_base) =

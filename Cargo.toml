@@ -7,6 +7,8 @@ exclude = ["scanners/opticfilm", "scanners/sane"]
 [workspace.lints.rust]
 dead_code = "deny"
 unused_imports = "deny"
+unused_lifetimes = "deny"
+unused_macro_rules = "deny"
 unused_variables = "deny"
 unused_mut = "deny"
 

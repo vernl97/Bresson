@@ -23,6 +23,10 @@ pub const TEXT: Color32 = Color32::from_rgb(232, 232, 234);
 pub const MUTED: Color32 = Color32::from_rgb(156, 156, 162);
 pub const FAINT: Color32 = Color32::from_rgb(104, 104, 110);
 pub const TRACK: Color32 = Color32::from_rgb(64, 64, 70);
+/// Text-selection background.
+pub const SELECTION: Color32 = Color32::from_rgb(88, 88, 98);
+/// Muted tint for dimmed/disabled imagery.
+pub const DISABLED_TINT: Color32 = Color32::from_gray(80);
 /// Slider tracks: 3:1 against the panel, as WCAG asks of controls.
 pub const SLIDER_TRACK: Color32 = Color32::from_rgb(108, 108, 112);
 /// The UI has no hue of its own, so it never tints the picture it frames:
@@ -33,6 +37,8 @@ pub const ACCENT: Color32 = Color32::from_rgb(226, 226, 230);
 pub const ACCENT_FILL: Color32 = Color32::from_rgb(236, 236, 239);
 /// Text and marks on `ACCENT_FILL`.
 pub const ON_ACCENT: Color32 = Color32::from_rgb(23, 23, 26);
+/// Accent at full brightness on hover.
+pub const ACCENT_HOVER: Color32 = Color32::WHITE;
 /// Corner radius of controls (buttons, inputs, tabs); panels and dialogs use `RADIUS_PANEL`.
 pub const RADIUS: u8 = 5;
 pub const RADIUS_PANEL: u8 = 10;
@@ -57,7 +63,7 @@ pub fn medium(size: f32) -> FontId {
 
 /// Embed Inter so text renders identically on every OS. egui's own
 /// fonts stay behind it as fallback (emoji, rare symbols).
-pub fn install_fonts(ctx: &egui::Context) {
+fn install_fonts(ctx: &egui::Context) {
     let mut f = egui::FontDefinitions::default();
     f.font_data.insert(
         "Inter".into(),
@@ -106,7 +112,7 @@ fn visuals() -> egui::Visuals {
     v.warn_fg_color = WARN;
     v.error_fg_color = ERR;
     // Text selection is a mid grey; the stroke is the keyboard focus ring.
-    v.selection.bg_fill = Color32::from_rgb(88, 88, 98);
+    v.selection.bg_fill = SELECTION;
     v.selection.stroke = Stroke::new(1.5, ACCENT);
     v.window_corner_radius = CornerRadius::same(RADIUS_PANEL);
     v.menu_corner_radius = CornerRadius::same(7);

@@ -8,7 +8,7 @@ use crate::session::{Action, source_instructions};
 
 /// The dye crosstalk matrix (generic C-41 or a bundled film) and its
 /// strength. Colour negatives only.
-pub fn crosstalk_ui(ui: &mut egui::Ui, s: &mut Settings) {
+fn crosstalk_ui(ui: &mut egui::Ui, s: &mut Settings) {
     if s.image_type != ImageType::Negative || s.is_monochrome() {
         return;
     }
@@ -47,7 +47,7 @@ pub fn crosstalk_ui(ui: &mut egui::Ui, s: &mut Settings) {
 
 /// The flat-field input: a frame of the bare light source or clear film
 /// leader, shot like the negatives. Shows the file name with Choose / Clear.
-pub fn flat_field_ui(
+fn flat_field_ui(
     ui: &mut egui::Ui,
     flat: &mut Option<std::path::PathBuf>,
     start: Option<&std::path::Path>,
@@ -87,7 +87,7 @@ pub fn flat_field_ui(
 }
 
 /// The conversion options of the folder Convert dialog.
-pub fn conversion_fields(ui: &mut egui::Ui, s: &mut Settings, start: Option<&std::path::Path>) {
+fn conversion_fields(ui: &mut egui::Ui, s: &mut Settings, start: Option<&std::path::Path>) {
     widgets::form(ui, |ui| {
         widgets::form_heading(ui, "Scan");
         widgets::fl_combo(

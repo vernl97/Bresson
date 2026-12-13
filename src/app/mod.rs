@@ -23,8 +23,6 @@ use eframe::egui;
 
 use crate::session::{Action, Session, SessionEvent, Wake};
 
-#[cfg(test)]
-pub use crate::session::Frame;
 pub use crate::session::{ProxyState, Screen, View};
 pub use textures::{TextureStore, from_rendered_image};
 
@@ -128,7 +126,7 @@ impl NlpApp {
         }
     }
 
-    pub fn apply_events(&mut self, ctx: &egui::Context) {
+    fn apply_events(&mut self, ctx: &egui::Context) {
         self.sync_events();
         self.textures.flush(ctx);
     }

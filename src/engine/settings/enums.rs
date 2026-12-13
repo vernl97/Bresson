@@ -19,9 +19,7 @@ macro_rules! choice_enum {
             }
         }
         impl $name {
-            #[allow(dead_code)]
             pub const ALL: &'static [$name] = &[$($name::$var),+];
-            #[allow(dead_code)]
             pub fn label(self) -> &'static str { match self { $($name::$var => $label),+ } }
         }
         impl Default for $name { fn default() -> Self { $name::$def } }
@@ -164,7 +162,7 @@ choice_enum!(
 
 impl CropAspect {
     /// Short side : long side, for the fixed ratios.
-    pub fn short_long(self) -> Option<f32> {
+    fn short_long(self) -> Option<f32> {
         Some(match self {
             Self::Original | Self::Free => return None,
             Self::Square => 1.0,

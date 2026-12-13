@@ -19,17 +19,8 @@ impl NlpApp {
                     let n = 3.0;
                     let size = vec2((ui.available_width() - 2.0 * (n - 1.0)) / n, 32.0);
                     let cropping = self.editor.crop().is_some();
-                    if widgets::sized_icon_button(
-                        ui,
-                        Icon::Crop,
-                        "Crop & straighten (C)",
-                        cropping,
-                        true,
-                        None,
-                        size,
-                        3.0,
-                    )
-                    .clicked()
+                    if widgets::tool_button(ui, Icon::Crop, "Crop & straighten (C)", cropping, size)
+                        .clicked()
                     {
                         if cropping {
                             self.apply_crop(i);
@@ -38,30 +29,24 @@ impl NlpApp {
                         }
                     }
                     let healing = self.editor.heal().is_some();
-                    if widgets::sized_icon_button(
+                    if widgets::tool_button(
                         ui,
                         Icon::Heal,
                         "Spot healing: remove dust and scratches (Q)",
                         healing,
-                        true,
-                        None,
                         size,
-                        3.0,
                     )
                     .clicked()
                     {
                         self.toggle_heal(i);
                     }
                     let burning = self.editor.burn().is_some();
-                    if widgets::sized_icon_button(
+                    if widgets::tool_button(
                         ui,
                         Icon::Burn,
                         "Dodge & burn: lighten or darken areas by hand (K)",
                         burning,
-                        true,
-                        None,
                         size,
-                        3.0,
                     )
                     .clicked()
                     {

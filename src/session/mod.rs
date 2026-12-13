@@ -123,7 +123,7 @@ impl Session {
 
     /// Construct a bare session with no persisted defaults and a no-op wake
     /// callback. Ideal for headless tests and non-GUI drivers.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn headless() -> Self {
         let mut session = Self::with_defaults(std::sync::Arc::new(|| {}), Defaults::default());
         session.jobs = Jobs::headless();
@@ -131,7 +131,7 @@ impl Session {
     }
 
     /// Construct a session with explicit wake callback and defaults.
-    pub fn with_defaults(wake: Wake, defaults: Defaults) -> Self {
+    fn with_defaults(wake: Wake, defaults: Defaults) -> Self {
         Self {
             view: View::Folder,
             folder: None,

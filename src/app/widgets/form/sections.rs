@@ -5,8 +5,6 @@ use eframe::egui::{self, Color32, FontId, Rect, Sense, Ui};
 
 use super::super::{bleed, chevron, theme};
 
-const ACCENT_HOVER: Color32 = Color32::WHITE;
-
 /// A collapsible group at the foot of a form: a chevron and a title that
 /// open on click; remembered per title. Returns whether it is open.
 pub fn form_disclosure(ui: &mut Ui, title: &str, default_open: bool) -> bool {
@@ -179,7 +177,15 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str) -> egui::Response {
         );
         let hot = resp.hovered();
         if on {
-            p.rect_filled(b, 3.5, if hot { ACCENT_HOVER } else { theme::ACCENT });
+            p.rect_filled(
+                b,
+                3.5,
+                if hot {
+                    theme::ACCENT_HOVER
+                } else {
+                    theme::ACCENT
+                },
+            );
             p.add(egui::Shape::line(
                 vec![
                     b.center() + egui::vec2(-3.5, 0.2),

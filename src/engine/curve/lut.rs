@@ -38,32 +38,38 @@ fn monotonic(v: &mut [f32]) {
     }
 }
 
+/// The one interpolation behind [`lerp_table`], [`lerp_lut`] and
+/// [`lerp_lut_arr`]: clamp `x` to `max`, take the lower index capped at
+/// `last`, and lerp. Callers pass `max`/`last` derived from the slice
+/// length (general tables) or as `LUT_SIZE` constants (print tables), so
+/// the arithmetic — and every result bit — is identical either way, and
+/// the constant bounds fold into immediates once inlined at the LUT
+/// call sites.
+#[inline(always)]
+fn lerp_bounded(v: &[f32], x: f32, max: f32, last: usize) -> f32 {
+    let x = x.clamp(0.0, max);
+    let i = (x as usize).min(last);
+    v[i] + (v[i + 1] - v[i]) * (x - i as f32)
+}
+
 #[inline]
 pub(super) fn lerp_table(v: &[f32], x: f32) -> f32 {
-    let x = x.clamp(0.0, (v.len() - 1) as f32);
-    let i = (x as usize).min(v.len() - 2);
-    let t = x - i as f32;
-    v[i] + (v[i + 1] - v[i]) * t
+    lerp_bounded(v, x, (v.len() - 1) as f32, v.len() - 2)
 }
 
 /// [`lerp_table`] for the 8192-entry print tables, whose length is a
-/// constant: the clamp bound and the index limit fold into immediates
+/// constant: the clamp bound and the index limit are passed as constants
 /// instead of being reloaded from the slice's metadata on every lookup.
 #[inline(always)]
 fn lerp_lut(v: &[f32], x: f32) -> f32 {
-    let x = x.clamp(0.0, (LUT_SIZE - 1) as f32);
-    let i = (x as usize).min(LUT_SIZE - 2);
-    v[i] + (v[i + 1] - v[i]) * (x - i as f32)
+    lerp_bounded(v, x, (LUT_SIZE - 1) as f32, LUT_SIZE - 2)
 }
 
-/// [`lerp_table`] on a fixed-size table: the length is in the type, so the
-/// two loads need no bounds checks. Same clamp, index and interpolation as
-/// [`lerp_table`] on a `LUT_SIZE` slice, bit for bit.
+/// [`lerp_table`] on a fixed-size table, with the constant bounds of a
+/// `LUT_SIZE` slice: same clamp, index and interpolation, bit for bit.
 #[inline(always)]
 fn lerp_lut_arr(v: &[f32; LUT_SIZE], x: f32) -> f32 {
-    let x = x.clamp(0.0, (LUT_SIZE - 1) as f32);
-    let i = (x as usize).min(LUT_SIZE - 2);
-    v[i] + (v[i + 1] - v[i]) * (x - i as f32)
+    lerp_bounded(v, x, (LUT_SIZE - 1) as f32, LUT_SIZE - 2)
 }
 
 /// A frame's print tables as fixed-size arrays, for the per-pixel loop:
@@ -251,9 +257,9 @@ fn profile_index(x: f32) -> f32 {
 
 /// Encoded print value above which an HDR rendition leaves the paper's
 /// shoulder: below it, HDR and SDR are the same print.
-pub const HDR_KNEE: f32 = 0.75;
+pub(super) const HDR_KNEE: f32 = 0.75;
 /// Stops above paper white an HDR rendition can reach.
-pub const HDR_HEADROOM: f32 = 2.0;
+pub(super) const HDR_HEADROOM: f32 = 2.0;
 
 /// Linear-light gain from the SDR print to its HDR rendition, per entry of
 /// the profile table `sdr` (encoded values by [`profile_x`]). The HDR print

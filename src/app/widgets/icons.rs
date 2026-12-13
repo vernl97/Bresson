@@ -1,6 +1,6 @@
 //! Vector icons and icon buttons.
 
-use eframe::egui::{self, Color32, Rect, Sense, Ui};
+use eframe::egui::{self, Color32, Rect, Response, Sense, Ui, Vec2};
 
 use super::theme;
 
@@ -297,13 +297,15 @@ pub fn icon_button_tinted(
 ) -> egui::Response {
     sized_icon_button(
         ui,
-        icon,
-        tip,
-        selected,
-        enabled,
-        tint,
-        egui::vec2(32.0, 28.0),
-        8.0,
+        IconButtonSpec {
+            icon,
+            tip,
+            selected,
+            enabled,
+            tint,
+            size: egui::vec2(32.0, 28.0),
+            pad: 8.0,
+        },
     )
 }
 
@@ -318,27 +320,57 @@ pub fn bar_button(
 ) -> egui::Response {
     sized_icon_button(
         ui,
-        icon,
-        tip,
-        selected,
-        enabled,
-        tint,
-        egui::vec2(40.0, 34.0),
-        7.0,
+        IconButtonSpec {
+            icon,
+            tip,
+            selected,
+            enabled,
+            tint,
+            size: egui::vec2(40.0, 34.0),
+            pad: 7.0,
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn sized_icon_button(
-    ui: &mut Ui,
+/// Editor tool-strip button: enabled and untinted, with the tool strip's
+/// tight 3-point padding.
+pub fn tool_button(ui: &mut Ui, icon: Icon, tip: &str, selected: bool, size: Vec2) -> Response {
+    sized_icon_button(
+        ui,
+        IconButtonSpec {
+            icon,
+            tip,
+            selected,
+            enabled: true,
+            tint: None,
+            size,
+            pad: 3.0,
+        },
+    )
+}
+
+/// Parameters for [`sized_icon_button`], grouped so call sites stay readable
+/// and adding a parameter does not widen a long argument list.
+struct IconButtonSpec<'a> {
     icon: Icon,
-    tip: &str,
+    tip: &'a str,
     selected: bool,
     enabled: bool,
     tint: Option<Color32>,
     size: egui::Vec2,
     pad: f32,
-) -> egui::Response {
+}
+
+fn sized_icon_button(ui: &mut Ui, spec: IconButtonSpec<'_>) -> egui::Response {
+    let IconButtonSpec {
+        icon,
+        tip,
+        selected,
+        enabled,
+        tint,
+        size,
+        pad,
+    } = spec;
     let (rect, resp) = ui.allocate_exact_size(
         size,
         if enabled {

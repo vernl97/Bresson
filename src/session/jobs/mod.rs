@@ -109,6 +109,7 @@ impl Jobs {
     }
 
     /// Without a UI to wake, for the headless CLI.
+    #[cfg(test)]
     pub fn headless() -> Self {
         Self::new(Arc::new(|| {}))
     }

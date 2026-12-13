@@ -38,7 +38,7 @@ impl RollState {
 }
 
 /// A folder's basename, or its whole path when it has no file name.
-pub fn folder_name(dir: &Path) -> String {
+fn folder_name(dir: &Path) -> String {
     dir.file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| dir.display().to_string())
@@ -85,7 +85,7 @@ pub fn pick_leads(picked: &mut [usize], frames: &[(Flag, bool)]) {
 /// A frame as the grid renders it, from its cached thumbnail source, or for
 /// the `large` spot from its cached proxy when there is one. A card is never
 /// worth decoding a RAW for, so a frame with neither is left out.
-pub fn render_cover_frame(image: &Path, sc: &Sidecar, large: bool) -> Option<RenderedImage> {
+fn render_cover_frame(image: &Path, sc: &Sidecar, large: bool) -> Option<RenderedImage> {
     let src = large
         .then(|| jobs::read_cached_proxy(image))
         .flatten()
