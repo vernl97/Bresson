@@ -1,0 +1,4 @@
+module NlpStudioFFI {
+    header "nlp_studio.h"
+    export *
+}

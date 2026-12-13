@@ -30,6 +30,7 @@ crate-type = ["rlib", "staticlib"]
 default = ["gui", "cli"]
 gui = ["dep:eframe", "dep:rfd", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit"]
 cli = []
+ffi = []
 
 [dependencies]
 anyhow = "1.0.104"

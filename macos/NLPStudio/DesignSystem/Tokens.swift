@@ -1,0 +1,202 @@
+import SwiftUI
+
+// MARK: - Spacing
+
+enum Spacing {
+    static let xxs: CGFloat = 2
+    static let xs: CGFloat = 4
+    static let s: CGFloat = 8
+    static let m: CGFloat = 12
+    static let l: CGFloat = 16
+    static let xl: CGFloat = 24
+}
+
+// MARK: - Radius
+
+enum Radius {
+    static let s: CGFloat = 6
+    static let m: CGFloat = 8
+    static let card: CGFloat = 12
+    static let panel: CGFloat = 18
+    static let pill: CGFloat = 999
+}
+
+// MARK: - Animation
+
+enum EditorAnimation {
+    static let controlSpring = Animation.snappy(duration: 0.24, extraBounce: 0.04)
+    static let panelSpring = Animation.smooth(duration: 0.32)
+    static let toastSpring = Animation.snappy(duration: 0.30, extraBounce: 0.06)
+}
+
+// MARK: - Metrics
+
+enum EditorMetrics {
+    static let inspectorWidth: CGFloat = 296
+    static let inspectorMinWidth: CGFloat = 272
+    static let inspectorMaxWidth: CGFloat = 368
+    static let toolbarHeight: CGFloat = 48
+
+    // Pixelmator-accurate compact slider geometry
+    static let sliderTrackHeight: CGFloat = 2.5
+    static let thumbWidth: CGFloat = 5
+    static let thumbHeight: CGFloat = 15
+    static let thumbShadowRadius: CGFloat = 2.5
+    static let thumbShadowYOffset: CGFloat = 1
+    static let sliderHitHeight: CGFloat = 18
+    static let sliderNotchWidth: CGFloat = 1
+    static let sliderNotchHeight: CGFloat = 7
+    static let sliderScrubPointsForFullRange: Double = 160
+
+    static let hairlineWidth: CGFloat = 0.75
+    static let modifiedDotDiameter: CGFloat = 5
+    static let modifiedIndicatorFrame: CGFloat = 14
+
+    static let controlHeight: CGFloat = 28
+    static let pillButtonHeight: CGFloat = 30
+    static let compactPillButtonHeight: CGFloat = 28
+    static let zoomSliderWidth: CGFloat = 88
+    static let valueReadoutWidth: CGFloat = 58
+    static let valueFieldWidth: CGFloat = 64
+    static let histogramHeight: CGFloat = 84
+
+    // Crisp macOS 26 toolbar & inspector sizing
+    static let toolbarIconSize: CGFloat = 15
+    static let panelIconSize: CGFloat = 14
+    static let cardIconSize: CGFloat = 13
+    static let toolButtonDiameter: CGFloat = 32
+    static let compactToolButtonDiameter: CGFloat = 30
+    static let iconButtonDiameter: CGFloat = 28
+    static let cardIconButtonDiameter: CGFloat = 24
+
+    static let emptyIconContainerDiameter: CGFloat = 56
+    static let emptyIconSize: CGFloat = 28
+    static let emptyStateMinHeight: CGFloat = 240
+    static let loadingIndicatorSize: CGFloat = 28
+
+    static let toastShadowRadius: CGFloat = 12
+    static let toastShadowYOffset: CGFloat = 4
+    static let toastGlassTintOpacity: Double = 0.22
+    static let toastMaxWidth: CGFloat = 360
+
+    static let disabledOpacity: Double = 0.45
+    static let autoOpacity: Double = 0.50
+    static let trackGradientOpacity: Double = 0.95
+}
+
+// MARK: - Color helpers
+
+extension Color {
+    init(hex: UInt32, opacity: Double = 1) {
+        let red = Double((hex >> 16) & 0xFF) / 255.0
+        let green = Double((hex >> 8) & 0xFF) / 255.0
+        let blue = Double(hex & 0xFF) / 255.0
+        self.init(red: red, green: green, blue: blue, opacity: opacity)
+    }
+}
+
+// MARK: - EditorColor
+
+enum EditorColor {
+    // Studio surfaces (Pixelmator Pro macOS 26 dark neutral + translucent cards)
+    static let canvas = Color(hex: 0x1A1A1C)
+    static let toolbarBackground = Color(hex: 0x1E1E20)
+    static let panelGlassTint = Color(hex: 0x202024, opacity: 0.52)
+    static let panelBackground = Color(hex: 0x26262A, opacity: 0.78)
+    static let panelSpecularStroke = Color.white.opacity(0.14)
+    static let cardBackground = Color.white.opacity(0.065)
+    static let cardHairline = Color.white.opacity(0.08)
+    static let controlSurface = Color.white.opacity(0.11)
+    static let controlSurfaceHover = Color.white.opacity(0.17)
+    static let controlSurfacePressed = Color.white.opacity(0.22)
+    static let controlHairline = Color.white.opacity(0.10)
+
+    // Pixelmator Pro coral-pink accent + foregrounds
+    static let accent = Color(hex: 0xFA2D55)
+    static let accentHover = Color(hex: 0xFF4267)
+    static let accentPressed = Color(hex: 0xD81B43)
+    static let onAccent = Color.white
+    static let foregroundPrimary = Color.white.opacity(0.95)
+    static let foregroundSecondary = Color.white.opacity(0.72)
+    static let foregroundTertiary = Color.white.opacity(0.46)
+    static let disabledForeground = Color.white.opacity(0.30)
+
+    // Thumbs & tools
+    static let thumbBackground = Color.white
+    static let thumbShadow = Color.black.opacity(0.42)
+    static let activeToolBackground = Color.white
+    static let activeToolForeground = Color(hex: 0x1A1A1C)
+    static let toolHoverBackground = Color.white.opacity(0.12)
+
+    // Slider tracks
+    static let sliderTrackEmpty = Color.white.opacity(0.18)
+    static let sliderFill = Color.white.opacity(0.55)
+    static let sliderDefaultNotch = Color.white.opacity(0.32)
+
+    // Semantic status + clipping
+    static let statusPick = Color(hex: 0x62BA78)
+    static let statusWarn = Color(hex: 0xDEA848)
+    static let statusReject = Color(hex: 0xEC6054)
+    static let clipHighlight = Color(hex: 0xFF2828)
+    static let clipShadow = Color(hex: 0x286EFF)
+
+    // Histogram & Curves channel colours
+    static let histogramRedFill = Color(hex: 0xEF4B4B, opacity: 0.32)
+    static let histogramRedStroke = Color(hex: 0xEF4B4B, opacity: 0.85)
+    static let histogramGreenFill = Color(hex: 0x4BD46E, opacity: 0.32)
+    static let histogramGreenStroke = Color(hex: 0x4BD46E, opacity: 0.85)
+    static let histogramBlueFill = Color(hex: 0x4B8CF5, opacity: 0.32)
+    static let histogramBlueStroke = Color(hex: 0x4B8CF5, opacity: 0.85)
+
+    // Selection
+    static let selectedSegmentBackground = Color.white.opacity(0.18)
+
+    // Gradient tracks (exact Pixelmator Temperatur / Färbung / CMY vibrancy)
+    private static let gradientNeutral = Color(hex: 0x8A8A90)
+
+    static let tempGradient = LinearGradient(
+        colors: [Color(hex: 0x3D8BF2), gradientNeutral, Color(hex: 0xF5D033)],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+
+    static let tintGradient = LinearGradient(
+        colors: [Color(hex: 0x38D46A), gradientNeutral, Color(hex: 0xF044C8)],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+
+    static let redCyanGradient = LinearGradient(
+        colors: [Color(hex: 0xEC4E48), gradientNeutral, Color(hex: 0x42D1DB)],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+
+    static let greenMagentaGradient = LinearGradient(
+        colors: [Color(hex: 0x38D46A), gradientNeutral, Color(hex: 0xF044C8)],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+
+    static let blueYellowGradient = LinearGradient(
+        colors: [Color(hex: 0x3D8BF2), gradientNeutral, Color(hex: 0xF5D033)],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+}
+
+// MARK: - Floating macOS 26 Liquid Glass Inspector Surface
+
+private struct EditorPanelModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .glassEffect(.regular, in: .rect(cornerRadius: Radius.panel))
+            .shadow(color: EditorColor.thumbShadow, radius: EditorMetrics.toastShadowRadius, y: EditorMetrics.toastShadowYOffset)
+    }
+}
+
+extension View {
+    func inspectorPanel() -> some View {
+        modifier(EditorPanelModifier())
+    }
+}

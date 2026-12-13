@@ -1,0 +1,279 @@
+import AppKit
+import SwiftUI
+
+/// Spot healing on the canvas: spots and their sources as circles/stroke
+/// outlines via `store.canvasToScreen(uv:imageRect:)`, click to place a
+/// speck or drag to paint a stroke (`store.healPlaceSpot`), drag a spot,
+/// its source or its rim to move/resize (committed on release), and a
+/// hover brush ring. Visibility follows `healState.overlayMode`,
+/// mirroring Rust `heal/overlay.rs` + `heal/interact.rs`.
+struct HealOverlayView: View {
+    @Bindable var store: EditorStore
+    let imageRect: CGRect
+
+    private enum Grab { case spot, source, rim }
+    private enum DragMode { case painting, moving(index: Int, grab: Grab, offset: CGPoint), resizing(index: Int) }
+
+    @State private var hoverPoint: CGPoint?
+    @State private var dragMode: DragMode?
+    @State private var workingSpot: WireHealSpot?
+    @State private var paintPoints: [CGPoint] = [] // UV points, converted on place
+    @State private var lastPaintScreen: CGPoint?
+    @State private var dragStartScreen: CGPoint?
+    @State private var dragMoved = false
+    @State private var isSpaceHeld = false
+    @State private var spaceMonitor: Any?
+
+    private static let rimGrab: CGFloat = 5 // Rust RIM_GRAB
+    private static let clickSlop: CGFloat = 4 // Rust CLICK_SLOP
+    private var spots: [WireHealSpot] { store.settings.heal }
+    private var longEdge: CGFloat { max(imageRect.width, imageRect.height) }
+    private var brushScreenRadius: CGFloat { CGFloat(store.healState.radius) * longEdge }
+    private var spacePanning: Bool { isSpaceHeld && store.zoom > 1.01 }
+    private var dragIndex: Int? {
+        switch dragMode { case .moving(let i, _, _), .resizing(let i): return i; case .painting, nil: return nil }
+    }
+    var body: some View {
+        ZStack {
+            Canvas { ctx, _ in draw(in: &ctx) }
+            Color.clear.contentShape(Rectangle())
+                .gesture(dragGesture)
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point): hoverPoint = point; updateCursor(at: point)
+                    case .ended: hoverPoint = nil; NSCursor.arrow.set()
+                    }
+                }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
+                if event.keyCode == 49 { isSpaceHeld = event.type == .keyDown }
+                return event
+            }
+        }
+        .onDisappear {
+            if let spaceMonitor { NSEvent.removeMonitor(spaceMonitor) }
+            spaceMonitor = nil
+            isSpaceHeld = false
+        }
+        .accessibilityIdentifier("heal-overlay")
+    }
+    // Mapping: spot UVs stay in wire [Float] form until mapped to screen
+    private func pair(_ p: CGPoint) -> [Float] { [Float(p.x), Float(p.y)] }
+    private func point(_ pair: [Float]) -> CGPoint {
+        guard pair.count >= 2 else { return .zero }
+        return CGPoint(x: Double(pair[0]), y: Double(pair[1]))
+    }
+    private func screen(_ uv: CGPoint) -> CGPoint { store.canvasToScreen(uv: uv, imageRect: imageRect) }
+    private func clampUV(at p: CGPoint) -> CGPoint {
+        guard imageRect.width > 0, imageRect.height > 0 else { return .zero }
+        return CGPoint(x: min(max((p.x - imageRect.minX) / imageRect.width, 0), 1),
+                       y: min(max((p.y - imageRect.minY) / imageRect.height, 0), 1))
+    }
+    private func spotUVs(_ spot: WireHealSpot) -> [[Float]] {
+        guard spot.at.count >= 2 else { return [] }
+        return spot.path.isEmpty ? [spot.at]
+            : spot.path.compactMap { $0.count >= 2 ? [$0[0] + spot.at[0], $0[1] + spot.at[1]] : nil }
+    }
+    private func spotPoints(_ spot: WireHealSpot) -> [CGPoint] { spotUVs(spot).map { screen(point($0)) } }
+    private func sourcePoints(_ spot: WireHealSpot) -> [CGPoint] {
+        guard spot.at.count >= 2, spot.from.count >= 2 else { return [] }
+        let d = [spot.from[0] - spot.at[0], spot.from[1] - spot.at[1]]
+        return spotUVs(spot).map { screen(point([ $0[0] + d[0], $0[1] + d[1] ])) }
+    }
+    private func drawnSpot(at index: Int) -> WireHealSpot {
+        if let workingSpot, dragIndex == index { return workingSpot }
+        return spots[index]
+    }
+    // Visibility (Rust `spot_shown`)
+    private func spotShown(index: Int) -> Bool {
+        switch store.healState.overlayMode {
+        case .always: return true
+        case .auto: return hoverPoint != nil || dragMode != nil
+        case .selected: return store.healState.selectedIndex == index
+        case .never: return false
+        }
+    }
+    // Drawing
+    private func draw(in ctx: inout GraphicsContext) {
+        for index in spots.indices where spotShown(index: index) { drawSpot(index: index, in: &ctx) }
+        if !paintPoints.isEmpty {
+            outline(paintPoints.map(screen), radius: brushScreenRadius, color: EditorColor.thumbBackground, width: 1.5, in: &ctx)
+        }
+        drawHoverRing(in: &ctx)
+    }
+    private func drawSpot(index: Int, in ctx: inout GraphicsContext) {
+        let spot = drawnSpot(at: index)
+        let pts = spotPoints(spot)
+        let r = CGFloat(spot.radius) * longEdge
+        if store.healState.selectedIndex == index {
+            let source = sourcePoints(spot)
+            drawArrow(in: &ctx, from: source.first, to: pts.first, fromRadius: r, toRadius: r, isStroke: spot.path.count > 1)
+            outline(source, radius: r, color: EditorColor.thumbBackground, width: 1, in: &ctx)
+            outline(pts, radius: r, color: EditorColor.thumbBackground, width: 2, in: &ctx)
+        } else {
+            outline(pts, radius: r, color: EditorColor.thumbBackground.opacity(hoveredSpot?.index == index ? 0.9 : 0.47), width: 1, in: &ctx)
+        }
+    }
+    private func outline(_ pts: [CGPoint], radius r: CGFloat, color: Color, width: CGFloat, in ctx: inout GraphicsContext) {
+        guard let first = pts.first else { return }
+        if pts.count < 2 { ring(center: first, radius: r, color: color, width: width, in: &ctx); return }
+        var path = Path(); path.move(to: first)
+        for p in pts.dropFirst() { path.addLine(to: p) }
+        if r >= 2 {
+            var style = StrokeStyle(lineWidth: r * 2, lineCap: .round, lineJoin: .round)
+            ctx.stroke(path, with: .color(EditorColor.thumbShadow.opacity(0.5)), style: style)
+            ctx.stroke(path, with: .color(color.opacity(0.3)), style: style)
+            style.lineWidth = width + EditorMetrics.hairlineWidth * 2
+            ctx.stroke(path, with: .color(EditorColor.thumbShadow.opacity(0.5)), style: style)
+            style.lineWidth = width
+            ctx.stroke(path, with: .color(color), style: style)
+        } else {
+            ctx.stroke(path, with: .color(EditorColor.thumbShadow.opacity(0.5)), style: StrokeStyle(lineWidth: width + 1.5, lineCap: .round, lineJoin: .round))
+            ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+        }
+    }
+    private func ring(center: CGPoint, radius r: CGFloat, color: Color, width: CGFloat, in ctx: inout GraphicsContext) {
+        let rect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+        ctx.stroke(Path(ellipseIn: rect), with: .color(EditorColor.thumbShadow), style: StrokeStyle(lineWidth: width + 1.5))
+        ctx.stroke(Path(ellipseIn: rect), with: .color(color), style: StrokeStyle(lineWidth: width))
+    }
+    private func drawArrow(in ctx: inout GraphicsContext, from: CGPoint?, to: CGPoint?, fromRadius: CGFloat, toRadius: CGFloat, isStroke: Bool) {
+        guard let a = from, let b = to else { return }
+        let d = CGVector(dx: b.x - a.x, dy: b.y - a.y)
+        let len = hypot(d.dx, d.dy)
+        guard len > 0, isStroke || len > fromRadius + toRadius + 5 else { return }
+        let u = CGVector(dx: d.dx / len, dy: d.dy / len)
+        let start = isStroke ? a : CGPoint(x: a.x + u.dx * fromRadius, y: a.y + u.dy * fromRadius)
+        let end = isStroke ? b : CGPoint(x: b.x - u.dx * toRadius, y: b.y - u.dy * toRadius)
+        var line = Path(); line.move(to: start); line.addLine(to: end)
+        ctx.stroke(line, with: .color(EditorColor.thumbShadow), style: StrokeStyle(lineWidth: EditorMetrics.sliderTrackHeight, lineCap: .round))
+        ctx.stroke(line, with: .color(EditorColor.thumbBackground), style: StrokeStyle(lineWidth: EditorMetrics.hairlineWidth, lineCap: .round))
+        let headLen = min(len - fromRadius - toRadius, Spacing.s - Spacing.xxs)
+        guard headLen > 0 else { return }
+        let n = CGVector(dx: -u.dy, dy: u.dx)
+        var tri = Path(); tri.move(to: end)
+        tri.addLine(to: CGPoint(x: end.x - u.dx * headLen + n.dx * headLen / 2, y: end.y - u.dy * headLen + n.dy * headLen / 2))
+        tri.addLine(to: CGPoint(x: end.x - u.dx * headLen - n.dx * headLen / 2, y: end.y - u.dy * headLen - n.dy * headLen / 2))
+        tri.closeSubpath()
+        ctx.fill(tri, with: .color(EditorColor.thumbBackground))
+    }
+    private var hoveredSpot: (index: Int, grab: Grab)? {
+        guard dragMode == nil, !spacePanning, let hoverPoint, imageRect.contains(hoverPoint) else { return nil }
+        return hitSpot(at: hoverPoint)
+    }
+    private func drawHoverRing(in ctx: inout GraphicsContext) {
+        guard dragMode == nil, !spacePanning, hoveredSpot == nil, let hoverPoint, imageRect.contains(hoverPoint) else { return }
+        ring(center: hoverPoint, radius: brushScreenRadius, color: EditorColor.thumbBackground.opacity(0.78), width: EditorMetrics.hairlineWidth, in: &ctx)
+    }
+    private func updateCursor(at point: CGPoint) {
+        if dragMode != nil { NSCursor.openHand.set(); return }
+        guard imageRect.contains(point) else { NSCursor.arrow.set(); return }
+        switch hoveredSpot?.grab {
+        case .rim: NSCursor.frameResize(position: .topRight, directions: .all).set()
+        case .spot, .source: NSCursor.openHand.set()
+        case nil: NSCursor.crosshair.set()
+        }
+    }
+    private func shapeDistance(_ pts: [CGPoint], to pos: CGPoint) -> CGFloat { // Rust `hit_spot`
+        guard let first = pts.first else { return .infinity }
+        if pts.count < 2 { return hypot(pos.x - first.x, pos.y - first.y) }
+        return zip(pts, pts.dropFirst()).map { segmentDistance(pos, $0.0, $0.1) }.min() ?? .infinity
+    }
+    private func segmentDistance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let abx = b.x - a.x, aby = b.y - a.y
+        let lenSq = abx * abx + aby * aby
+        let t: CGFloat = lenSq > 0 ? min(max(((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq, 0), 1) : 0
+        return hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t))
+    }
+    private func hitSpot(at pos: CGPoint) -> (index: Int, grab: Grab)? {
+        if let selected = store.healState.selectedIndex, spots.indices.contains(selected), spotShown(index: selected) {
+            let r = CGFloat(spots[selected].radius) * longEdge
+            if shapeDistance(sourcePoints(spots[selected]), to: pos) <= max(r, 6) { return (selected, .source) }
+        }
+        for index in spots.indices.reversed() where spotShown(index: index) {
+            let spot = spots[index]
+            let r = CGFloat(spot.radius) * longEdge
+            if spot.path.count > 1 {
+                if shapeDistance(spotPoints(spot), to: pos) < max(r, 4) { return (index, .spot) }
+            } else {
+                let center = screen(point(spot.at))
+                let d = hypot(pos.x - center.x, pos.y - center.y)
+                if abs(d - r) <= Self.rimGrab { return (index, .rim) }
+                if d < r { return (index, .spot) }
+            }
+        }
+        return nil
+    }
+
+    private var dragGesture: some Gesture { // place, paint, move, resize
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if dragMode == nil && !spacePanning { beginDrag(at: value.startLocation) }
+                updateDrag(location: value.location)
+            }
+            .onEnded { _ in endDrag() }
+    }
+    private func beginDrag(at start: CGPoint) {
+        dragStartScreen = start
+        dragMoved = false
+        if let hit = hitSpot(at: start) {
+            store.healSelectSpot(at: hit.index)
+            workingSpot = spots[hit.index]
+            switch hit.grab {
+            case .rim: dragMode = .resizing(index: hit.index)
+            case .spot, .source:
+                let center = screen(point(hit.grab == .spot ? spots[hit.index].at : spots[hit.index].from))
+                dragMode = .moving(index: hit.index, grab: hit.grab, offset: CGPoint(x: center.x - start.x, y: center.y - start.y))
+            }
+            return
+        }
+        guard imageRect.contains(start) else { return }
+        dragMode = .painting
+        paintPoints = [clampUV(at: start)]
+        lastPaintScreen = start
+    }
+    private func updateDrag(location: CGPoint) {
+        guard let mode = dragMode, let start = dragStartScreen else { return }
+        if hypot(location.x - start.x, location.y - start.y) > Self.clickSlop { dragMoved = true }
+        switch mode {
+        case .painting:
+            let clamped = CGPoint(x: min(max(location.x, imageRect.minX), imageRect.maxX),
+                                  y: min(max(location.y, imageRect.minY), imageRect.maxY))
+            if let last = lastPaintScreen, hypot(clamped.x - last.x, clamped.y - last.y) >= max(brushScreenRadius / 3, 2) {
+                paintPoints.append(clampUV(at: clamped))
+                lastPaintScreen = clamped
+            }
+        case .moving(let index, let grab, let offset):
+            guard var spot = workingSpot, spots.indices.contains(index), spot.at.count >= 2, spot.from.count >= 2 else { return }
+            let target = clampUV(at: CGPoint(x: location.x + offset.x, y: location.y + offset.y))
+            if grab == .spot {
+                let delta = [Float(target.x) - spot.at[0], Float(target.y) - spot.at[1]]
+                spot.at = pair(target)
+                spot.from = [spot.from[0] + delta[0], spot.from[1] + delta[1]]
+            } else {
+                spot.from = pair(target)
+            }
+            workingSpot = spot
+        case .resizing(let index):
+            guard var spot = workingSpot, spots.indices.contains(index), longEdge > 0 else { return }
+            let center = screen(point(spot.at))
+            let d = hypot(location.x - center.x, location.y - center.y)
+            spot.radius = Float(min(max(CGFloat(d / longEdge), CGFloat(HealToolState.minRadius)), CGFloat(HealToolState.maxRadius)))
+            workingSpot = spot
+            store.healState.radius = spot.radius
+        }
+    }
+    private func endDrag() {
+        defer { dragMode = nil; workingSpot = nil; paintPoints = []; lastPaintScreen = nil; dragStartScreen = nil; dragMoved = false }
+        switch dragMode {
+        case .painting:
+            let points = (dragMoved && paintPoints.count > 1) ? paintPoints : Array(paintPoints.prefix(1))
+            if !points.isEmpty { store.healPlaceSpot(points: points) }
+        case .moving(let index, _, _), .resizing(let index):
+            if let spot = workingSpot, spots.indices.contains(index) { store.updateHealSpot(spot, at: index) }
+        case nil: break
+        }
+    }
+}

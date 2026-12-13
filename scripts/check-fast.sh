@@ -56,6 +56,7 @@ boundaries() {
   forbidden 'src/session'                               'crate::app|eframe|egui'                              src/session || rc=1
   forbidden 'src/app'                                   'opticfilm|sane'                                     src/app || rc=1
   forbidden 'scanners/opticfilm/src scanners/sane/src'  'nlp_studio'                                         scanners/opticfilm/src scanners/sane/src || rc=1
+  forbidden 'src/ffi'                                   'crate::app|eframe|egui'                             src/ffi || rc=1
   # File-size ratchet: production files stay <= 400 lines (tests and the
   # standalone engine harnesses scan_check/perf_bench are exempt).
   local file lines
@@ -74,5 +75,6 @@ step boundaries boundaries
 # cargo test takes only one positional TESTNAME, so the three filters are
 # forwarded after `--` to the test binary (libtest ORs multiple filters).
 step golden cargo test --quiet -- chart_quality sidecar::tests settings::tests
+step ffi    cargo test --no-default-features --features ffi --quiet ffi::tests
 
 echo "FAST CHECK PASS ($((SECONDS - START))s)"

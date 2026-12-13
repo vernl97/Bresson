@@ -1,0 +1,275 @@
+import AppKit
+import Foundation
+import NlpStudioFFI
+
+/// Safe `@MainActor` wrapper around the Rust `FfiHandle` (nlp_studio.h).
+/// All handle access is main-actor confined; the C wake callback hops to
+/// the main queue and fires `onWake`. Borrowed image views are copied
+/// into Swift arrays/images before returning (they are only valid until
+/// the next preview update / release).
+@MainActor
+final class NlpBridge {
+    /// Called on the main actor when background session work finishes.
+    var onWake: (() -> Void)?
+
+    /// `nonisolated(unsafe)` so `deinit` (nonisolated) can flush + free;
+    /// every other access is main-actor isolated.
+    nonisolated(unsafe) var handle: OpaquePointer?
+
+    private static let wakeCallback: @convention(c) (UnsafeMutableRawPointer?) -> Void = { ctx in
+        guard let ctx else { return }
+        let bridge = Unmanaged<NlpBridge>.fromOpaque(ctx).takeUnretainedValue()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { bridge.onWake?() }
+        }
+    }
+
+    init(configDir: String? = nil, openPath: String? = nil) {
+        handle = Self.withCString(configDir) { config in
+            Self.withCString(openPath) { open in
+                nlp_session_new(config, open, Self.wakeCallback, Unmanaged.passUnretained(self).toOpaque())
+            }
+        }
+        if let handle { nlp_set_time(handle, CFAbsoluteTimeGetCurrent()) }
+    }
+
+    deinit {
+        if let handle {
+            nlp_flush_on_close(handle)
+            nlp_session_free(handle)
+        }
+    }
+
+    private static func withCString<T>(_ s: String?, _ body: (UnsafePointer<CChar>?) -> T) -> T {
+        if let s { return s.withCString(body) }
+        return body(nil)
+    }
+
+    // MARK: JSON plumbing
+
+    func takeString(_ ptr: UnsafeMutablePointer<CChar>?) -> String? {
+        guard let ptr else { return nil }
+        defer { nlp_string_free(ptr) }
+        return String(cString: ptr)
+    }
+
+    func decode<T: Decodable>(_ type: T.Type, from json: String?) -> T? {
+        guard let json, let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    func encode<T: Encodable>(_ value: T) -> String? {
+        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// The `Encodable` value as a `[String: Any]` JSON object (for actions).
+    func jsonObject<T: Encodable>(_ value: T) -> [String: Any]? {
+        guard let data = try? JSONEncoder().encode(value),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              let dict = obj as? [String: Any] else { return nil }
+        return dict
+    }
+
+    // MARK: Session driving
+
+    func setTime(_ time: Double) {
+        guard let handle else { return }
+        nlp_set_time(handle, time)
+    }
+
+    func flushOnClose() {
+        guard let handle else { return }
+        nlp_flush_on_close(handle)
+    }
+
+    @discardableResult
+    func dispatch(json: String) -> Bool {
+        guard let handle else { return false }
+        return json.withCString { nlp_dispatch_json(handle, $0) }
+    }
+
+    @discardableResult
+    func dispatch(_ action: [String: Any]) -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: action),
+              let json = String(data: data, encoding: .utf8) else { return false }
+        return dispatch(json: json)
+    }
+
+    @discardableResult
+    func dispatch<T: Encodable>(_ action: T) -> Bool {
+        guard let json = encode(action) else { return false }
+        return dispatch(json: json)
+    }
+
+    func tick(visible: [Int], negativesShown: Bool) {
+        guard let handle else { return }
+        nlp_set_time(handle, CFAbsoluteTimeGetCurrent())
+        if visible.isEmpty {
+            nlp_tick(handle, nil, 0, negativesShown)
+            return
+        }
+        visible.withUnsafeBufferPointer { buf in
+            nlp_tick(handle, buf.baseAddress, buf.count, negativesShown)
+        }
+    }
+
+    func rollSnapshot() -> WireRollSnapshot? {
+        guard let handle else { return nil }
+        return decode(WireRollSnapshot.self, from: takeString(nlp_roll_snapshot_json(handle)))
+    }
+
+    func editorSnapshot() -> WireEditorSnapshot? {
+        guard let handle else { return nil }
+        return decode(WireEditorSnapshot.self, from: takeString(nlp_editor_snapshot_json(handle)))
+    }
+
+    func takeEvents() -> [WireSessionEvent] {
+        guard let handle else { return [] }
+        return decode([WireSessionEvent].self, from: takeString(nlp_take_events_json(handle))) ?? []
+    }
+
+    func presetsCatalog() -> WirePresetsCatalog? {
+        decode(WirePresetsCatalog.self, from: takeString(nlp_presets_json()))
+    }
+
+    func exportPreviewName(index: Int, settings: WireExportSettings) -> (fileName: String, outputDir: String)? {
+        guard let handle, let json = encode(settings) else { return nil }
+        let text = json.withCString { nlp_export_preview_name_json(handle, index, $0) }
+        guard let reply = decode(ExportPreviewNameReply.self, from: takeString(text)) else { return nil }
+        return (reply.file_name, reply.output_dir)
+    }
+
+    // MARK: Preview
+
+    func invalidatePreview() {
+        guard let handle else { return }
+        nlp_invalidate_preview(handle)
+    }
+
+    func updatePreview(index: Int, dragging: Bool = false, cropping: Bool = false,
+                       before: Bool = false, split: Bool = false, clipView: Bool = false,
+                       gpu: Bool = true, overrideSettings: WireSettings? = nil) -> WirePreviewUpdateReply? {
+        guard let handle else { return nil }
+        let req = UpdatePreviewRequest(index: index, dragging: dragging, cropping: cropping,
+                                       before: before, split: split, clip_view: clipView, gpu: gpu,
+                                       override_settings: overrideSettings)
+        guard let json = encode(req) else { return nil }
+        let text = json.withCString { nlp_update_preview_json(handle, $0) }
+        return decode(WirePreviewUpdateReply.self, from: takeString(text))
+    }
+
+    func getGpuNeg() -> MetalNegInput? {
+        guard let handle else { return nil }
+        var out = NlpNegDataView()
+        guard nlp_get_gpu_neg(handle, &out), let ptr = out.ptr, out.width > 0, out.height > 0 else { return nil }
+        let count = min(Int(out.len), Int(out.width) * Int(out.height) * 4)
+        guard count > 0 else { return nil }
+        let texels = [Float](UnsafeBufferPointer(start: ptr, count: count))
+        return MetalNegInput(id: out.id, width: out.width, height: out.height, texels: texels)
+    }
+
+    func getGpuView(before: Bool) -> MetalViewInput? {
+        guard let handle else { return nil }
+        var out = NlpGpuViewData()
+        guard nlp_get_gpu_view(handle, before, &out) else { return nil }
+        var tables: [SIMD4<Float>] = []
+        if let ptr = out.tables_ptr {
+            let n = Int(out.tables_len) / 4
+            tables.reserveCapacity(n)
+            for i in 0..<n {
+                tables.append(SIMD4<Float>(ptr[i * 4], ptr[i * 4 + 1], ptr[i * 4 + 2], ptr[i * 4 + 3]))
+            }
+        }
+        func v4(_ a: (Float, Float, Float, Float)) -> SIMD4<Float> { SIMD4<Float>(a.0, a.1, a.2, a.3) }
+        return MetalViewInput(id: out.id, tables: tables, look: v4(out.look),
+                              out: [v4(out.out0), v4(out.out1), v4(out.out2)],
+                              localK: out.local_k, lutMin: out.lut_dmin, lutMax: out.lut_dmax,
+                              lutSize: Float(out.lut_size))
+    }
+
+    func getGpuLocal(before: Bool) -> MetalLocalInput? {
+        guard let handle else { return nil }
+        var out = NlpLocalDataView()
+        guard nlp_get_gpu_local(handle, before, &out), let ptr = out.ptr, out.width > 0, out.height > 0 else { return nil }
+        let count = min(Int(out.len), Int(out.width) * Int(out.height))
+        guard count > 0 else { return nil }
+        let texels = [Float](UnsafeBufferPointer(start: ptr, count: count))
+        return MetalLocalInput(id: out.id, width: out.width, height: out.height, texels: texels)
+    }
+
+    func getImageRgba(id: UInt64) -> MetalRgbaOverlayInput? {
+        guard let handle else { return nil }
+        var out = NlpRgbaImageView()
+        guard nlp_get_image_rgba(handle, id, &out) else { return nil }
+        return rgbaInput(out)
+    }
+
+    /// RGB8 registry image as an `NSImage` (thumbnails / CPU fallback).
+    func getImageRgbCGImage(id: UInt64) -> NSImage? {
+        guard let handle else { return nil }
+        var out = NlpRgbImageView()
+        guard nlp_get_image_rgb(handle, id, &out), let ptr = out.ptr, out.width > 0, out.height > 0 else { return nil }
+        let w = Int(out.width), h = Int(out.height), row = w * 3
+        let count = min(Int(out.len), row * h)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
+                                         bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
+                                         isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: row, bitsPerPixel: 24),
+              let data = rep.bitmapData else { return nil }
+        memcpy(data, ptr, count)
+        let image = NSImage(size: NSSize(width: w, height: h))
+        image.addRepresentation(rep)
+        return image
+    }
+
+    func renderCpuReferenceRgb(index: Int) -> (width: Int, height: Int, rgb: [UInt8])? {
+        guard let handle else { return nil }
+        var out = NlpRgbImageView()
+        guard nlp_render_cpu_reference_rgb(handle, index, &out), let ptr = out.ptr,
+              out.width > 0, out.height > 0 else { return nil }
+        let count = min(Int(out.len), Int(out.width) * Int(out.height) * 3)
+        guard count > 0 else { return nil }
+        return (Int(out.width), Int(out.height), [UInt8](UnsafeBufferPointer(start: ptr, count: count)))
+    }
+
+    @discardableResult
+    func releaseImage(id: UInt64) -> Bool {
+        guard let handle else { return false }
+        return nlp_release_image(handle, id)
+    }
+
+    func readout(u: Float, v: Float) -> WireReadout? {
+        guard let handle else { return nil }
+        return decode(WireReadout.self, from: takeString(nlp_readout_json(handle, u, v)))
+    }
+
+}
+
+// MARK: Private reply/request shapes (src/ffi/preview.rs, tools.rs, dispatch.rs)
+
+struct UpdatePreviewRequest: Encodable {
+    var index: Int
+    var dragging: Bool
+    var cropping: Bool
+    var before: Bool
+    var split: Bool
+    var clip_view: Bool
+    var gpu: Bool
+    var override_settings: WireSettings?
+}
+
+struct ExportPreviewNameReply: Decodable {
+    var file_name: String
+    var output_dir: String
+}
+
+struct DetectCropReply: Decodable {
+    var crop: [Float]
+    var straighten: Float
+}
+
+struct HealPlaceReply: Decodable {
+    var index: Int
+    var selected: Int
+}

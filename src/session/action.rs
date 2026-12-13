@@ -5,13 +5,13 @@
 
 use std::path::PathBuf;
 
-use crate::engine::settings::{ExportSettings, Settings, Source};
+use crate::engine::settings::{ExportPreset, ExportSettings, FilmMetadata, Settings, Source};
 use crate::engine::sidecar::{Flag, RollInfo};
 
 use serde::{Deserialize, Serialize};
 
 use super::Session;
-use super::types::{ConvertDialog, GridFilter};
+use super::types::{ConvertDialog, EditSection, GridFilter};
 
 /// High-level user intent handled by [`Session`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -178,6 +178,29 @@ pub enum Action {
         settings: Settings,
     },
     CancelEdit,
+    SaveAsDefault {
+        index: usize,
+    },
+    ApplyDefault {
+        index: usize,
+    },
+    ResetEdits {
+        index: usize,
+    },
+    ResetSection {
+        index: usize,
+        section: EditSection,
+    },
+    UpdateFrameMetadata {
+        index: usize,
+        metadata: FilmMetadata,
+    },
+    DismissConvertDialog,
+    DismissExportDialog,
+    UpdateExportDefaults {
+        settings: ExportSettings,
+        presets: Vec<ExportPreset>,
+    },
     SaveAll,
 }
 
@@ -263,6 +286,20 @@ impl Session {
                 self.commit_edit(index, settings);
             }
             Action::CancelEdit => self.cancel_edit(),
+            Action::SaveAsDefault { index } => self.save_as_default(index),
+            Action::ApplyDefault { index } => self.apply_default(index),
+            Action::ResetEdits { index } => self.reset_frame_edits(index),
+            Action::ResetSection { index, section } => self.reset_frame_section(index, section),
+            Action::UpdateFrameMetadata { index, metadata } => {
+                self.update_frame_metadata(index, metadata)
+            }
+            Action::DismissConvertDialog => self.convert_dialog = None,
+            Action::DismissExportDialog => self.export_targets = None,
+            Action::UpdateExportDefaults { settings, presets } => {
+                self.defaults.export = settings;
+                self.defaults.export_presets = presets;
+                self.save_defaults();
+            }
             Action::SaveAll => self.save_all(),
         }
         self.bump_revision();

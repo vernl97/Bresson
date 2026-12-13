@@ -1,0 +1,54 @@
+import SwiftUI
+
+struct AppTextStyle: Sendable {
+    let font: Font
+    let tracking: CGFloat
+    let textCase: Text.Case?
+
+    init(font: Font, tracking: CGFloat = 0, textCase: Text.Case? = nil) {
+        self.font = font
+        self.tracking = tracking
+        self.textCase = textCase
+    }
+
+    /// Same style without any case transform — for filenames, film stocks, user text.
+    var original: AppTextStyle {
+        AppTextStyle(font: font, tracking: tracking, textCase: nil)
+    }
+
+    // System text styles first so San Francisco optical sizing and tracking work natively.
+    static let original = AppTextStyle(font: .body)
+    static let panelTitle = AppTextStyle(font: .headline.weight(.semibold))
+    static let cardTitle = AppTextStyle(font: .subheadline.weight(.semibold))
+    static let body = AppTextStyle(font: .body)
+    static let controlLabel = AppTextStyle(font: .callout.weight(.medium))
+    static let tabularValue = AppTextStyle(font: .callout.monospacedDigit())
+    static let caption = AppTextStyle(font: .caption)
+    static let micro = AppTextStyle(font: .caption2.weight(.semibold))
+    static let hudBadge = AppTextStyle(font: .caption2.weight(.semibold).monospacedDigit())
+    static let toolbarSymbol = AppTextStyle(font: .title3.weight(.medium))
+    static let panelSymbol = AppTextStyle(font: .body.weight(.medium))
+    static let cardSymbol = AppTextStyle(font: .callout.weight(.medium))
+    static let zoomStepSymbol = AppTextStyle(font: .caption.weight(.semibold))
+}
+
+private struct AppTextModifier: ViewModifier {
+    let style: AppTextStyle
+
+    func body(content: Content) -> some View {
+        content
+            .font(style.font)
+            .tracking(style.tracking)
+            .textCase(style.textCase)
+    }
+}
+
+extension View {
+    func appText(_ style: AppTextStyle) -> some View {
+        modifier(AppTextModifier(style: style))
+    }
+
+    func appTextOriginal() -> some View {
+        appText(.original)
+    }
+}

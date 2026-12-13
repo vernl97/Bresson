@@ -35,6 +35,14 @@ impl History {
             self.undo.remove(0);
         }
     }
+
+    pub fn can_undo_for(&self, path: &Path) -> bool {
+        self.undo.iter().flatten().any(|(p, _)| p == path)
+    }
+
+    pub fn can_redo_for(&self, path: &Path) -> bool {
+        self.redo.iter().flatten().any(|(p, _)| p == path)
+    }
 }
 
 impl Session {
@@ -144,16 +152,6 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    impl History {
-        fn can_undo_for(&self, path: &Path) -> bool {
-            self.undo.iter().flatten().any(|(p, _)| p == path)
-        }
-
-        fn can_redo_for(&self, path: &Path) -> bool {
-            self.redo.iter().flatten().any(|(p, _)| p == path)
-        }
-    }
 
     fn step(paths: &[&str]) -> Step {
         paths

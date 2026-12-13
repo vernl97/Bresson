@@ -1,0 +1,133 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Top-level editor workspace: full-bleed canvas with a floating Liquid
+/// Glass inspector on the right, the collapsible filmstrip along the
+/// bottom, toast overlay, drag-and-drop opening, the native sheets, and
+/// the exposure-variance alert. Single-key shortcuts are installed for
+/// the lifetime of this view via `EditorKeyHandler`.
+struct EditorShellView: View {
+    @Bindable var store: EditorStore
+    @State private var keyHandler: EditorKeyHandler?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .trailing) {
+                EditorCanvasView(store: store)
+                    .ignoresSafeArea(.container, edges: .top)
+
+                if store.hasOpenFrame && store.showInspector {
+                    InspectorContainerView(store: store)
+                        .padding(.top, Spacing.s)
+                        .padding(.bottom, Spacing.s)
+                        .padding(.trailing, Spacing.s)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(EditorColor.canvas)
+
+            if store.hasOpenFrame && store.showFilmstrip && (store.roll?.frames.count ?? 0) > 1 {
+                FilmstripView(store: store)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .background(EditorColor.canvas)
+        .overlay {
+            ToastOverlay(
+                toasts: store.toastItems,
+                placement: .topCenter,
+                onDismiss: { item in
+                    store.toastItems.removeAll { $0.id == item.id }
+                },
+                onRevealInFinder: { item in
+                    revealInFinder(item)
+                })
+            .allowsHitTesting(!store.toastItems.isEmpty)
+        }
+        .animation(EditorAnimation.panelSpring, value: store.hasOpenFrame)
+        .animation(EditorAnimation.panelSpring, value: store.showInspector)
+        .animation(EditorAnimation.panelSpring, value: store.showFilmstrip)
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            handleDrop(providers)
+        }
+        .onAppear {
+            if keyHandler == nil { keyHandler = EditorKeyHandler(store: store) }
+            keyHandler?.install()
+        }
+        .onDisappear { keyHandler?.uninstall() }
+        .sheet(
+            isPresented: Binding(
+                get: { store.roll?.convert_dialog != nil },
+                set: { if !$0 { store.dismissConvertDialog() } })
+        ) {
+            ConvertSheetView(store: store)
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { store.roll?.export_targets != nil },
+                set: { if !$0 { store.dismissExportDialog() } })
+        ) {
+            ExportSheetView(store: store)
+        }
+        .sheet(isPresented: $store.showFilmSheet) {
+            FilmRollSheetView(store: store)
+        }
+        .sheet(isPresented: $store.showShortcutsSheet) {
+            ShortcutsSheetView(store: store)
+        }
+        .alert(
+            "Large exposure variance detected",
+            isPresented: Binding(
+                get: { store.roll?.exposure_prompt != nil },
+                set: { if !$0 { store.dismissExposurePrompt() } })
+        ) {
+            Button("Continue without exposure data") { store.continueExposureVariance() }
+            Button("Cancel", role: .cancel) { store.dismissExposurePrompt() }
+        } message: {
+            Text("The exposure metadata of these frames differs by up to "
+                + "\(spreadText) EV. This happens when exposure wasn't fixed during "
+                + "digital capture, or when other tools overwrote the scans' EXIF "
+                + "exposure data.\n\nYou can continue without adjusting for exposure, "
+                + "but the results may not be as accurate.")
+        }
+        .accessibilityIdentifier("editor-shell")
+    }
+
+    private var spreadText: String {
+        String(format: "%.1f", store.roll?.exposure_prompt?.spread ?? 0)
+    }
+
+    /// `ToastItem` carries no path; the matching wire toast's `reveal`
+    /// holds the exported file's path (its `message` wins when present).
+    private func revealInFinder(_ item: ToastItem) {
+        let path = item.message
+            ?? store.roll?.toasts.first { $0.text == item.title && $0.error == item.isError }?.reveal
+        guard let path, !path.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(
+            [URL(fileURLWithPath: path)])
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard !providers.isEmpty else { return false }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var urls: [URL] = []
+        for provider in providers {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                defer { group.leave() }
+                if let url {
+                    lock.lock()
+                    urls.append(url)
+                    lock.unlock()
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            if !urls.isEmpty { store.openPaths(urls) }
+        }
+        return true
+    }
+}

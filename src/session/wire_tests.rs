@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use super::preview::PreviewEngine;
 use super::{
-    Action, ConvertDialog, EditorSnapshot, GridFilter, ImageRegistry, ProxyKind, RenderedImage,
-    RgbaImage, RollSnapshot, Session, SessionEvent,
+    Action, ConvertDialog, EditSection, EditorSnapshot, GridFilter, ImageRegistry, ProxyKind,
+    RenderedImage, RgbaImage, RollSnapshot, Session, SessionEvent,
 };
-use crate::engine::settings::{ExportFormat, ExportSettings, Settings, Source};
+use crate::engine::settings::{ExportFormat, ExportSettings, FilmMetadata, Settings, Source};
 use crate::engine::sidecar::{Flag, RollInfo};
 
 fn dispatch_json(session: &mut Session, json: &str) {
@@ -74,6 +74,14 @@ fn action_kind(action: &Action) -> &'static str {
         Action::PreviewEdit { .. } => "preview_edit",
         Action::CommitEdit { .. } => "commit_edit",
         Action::CancelEdit => "cancel_edit",
+        Action::SaveAsDefault { .. } => "save_as_default",
+        Action::ApplyDefault { .. } => "apply_default",
+        Action::ResetEdits { .. } => "reset_edits",
+        Action::ResetSection { .. } => "reset_section",
+        Action::UpdateFrameMetadata { .. } => "update_frame_metadata",
+        Action::DismissConvertDialog => "dismiss_convert_dialog",
+        Action::DismissExportDialog => "dismiss_export_dialog",
+        Action::UpdateExportDefaults { .. } => "update_export_defaults",
         Action::SaveAll => "save_all",
     }
 }
@@ -158,6 +166,14 @@ fn all_actions() -> Vec<Action> {
         Action::PreviewEdit { index: 0, settings: Settings::default() },
         Action::CommitEdit { index: 0, settings: Settings::default() },
         Action::CancelEdit,
+        Action::SaveAsDefault { index: 0 },
+        Action::ApplyDefault { index: 0 },
+        Action::ResetEdits { index: 0 },
+        Action::ResetSection { index: 0, section: EditSection::Basic },
+        Action::UpdateFrameMetadata { index: 0, metadata: FilmMetadata::default() },
+        Action::DismissConvertDialog,
+        Action::DismissExportDialog,
+        Action::UpdateExportDefaults { settings: ExportSettings::default(), presets: vec![] },
         Action::SaveAll,
     ]
 }
@@ -190,7 +206,7 @@ fn all_events() -> Vec<SessionEvent> {
 #[test]
 fn action_wire_round_trip_exhaustive() {
     let actions = all_actions();
-    assert_eq!(actions.len(), 54);
+    assert_eq!(actions.len(), 62);
     for action in &actions {
         let json = serde_json::to_string(action).unwrap();
         let back: Action = serde_json::from_str(&json).unwrap();

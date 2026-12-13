@@ -10,4 +10,6 @@ pub mod app;
 #[cfg(feature = "cli")]
 pub mod cli;
 pub mod engine;
+#[cfg(feature = "ffi")]
+pub mod ffi;
 pub mod session;

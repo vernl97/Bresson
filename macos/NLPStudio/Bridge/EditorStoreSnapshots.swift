@@ -1,0 +1,198 @@
+import Foundation
+
+extension EditorStore {
+    /// Pull the latest roll/editor snapshots into the observable mirror.
+    /// `settings` resyncs from the open frame (the session applies WB
+    /// corrections server-side, so its copy is authoritative); the
+    /// pending crop/heal/burn tool states survive resyncs.
+    func refreshSnapshots() {
+        let previousIndex = editor?.index
+        let previousFrame = editor?.frame
+        if let snap = bridge.rollSnapshot() { roll = snap }
+        let snap = bridge.editorSnapshot()
+        editor = snap
+        if let snap {
+            if snap.index != previousIndex {
+                handleFrameChange(from: previousFrame, to: snap)
+            }
+            settings = snap.frame.settings
+        }
+        syncToastsFromRoll()
+        loadThumbnailImages()
+        clampHealSelection()
+    }
+
+    func handleFrameChange(from previous: WireFrameSummary?, to snap: WireEditorSnapshot) {
+        if let previous, lastEditedPath == previous.path, let last = lastEditedSettings {
+            previousEditSettings = last
+        }
+        let grid = cropState.gridMode
+        cropState = cropStateFromSettings(snap.frame.settings)
+        cropState.gridMode = grid
+        healState.selectedIndex = nil
+        burnState.pendingStroke = nil
+        pickingFilmBase = false
+        readoutText = nil
+        if activeTool == .crop || activeTool == .whiteBalance {
+            activeTool = .adjust
+        }
+        zoom = 1
+        panOffset = .zero
+    }
+
+    func cropStateFromSettings(_ s: WireSettings) -> CropToolState {
+        var state = CropToolState()
+        state.insets = s.crop.count == 4 ? s.crop : [0, 0, 0, 0]
+        state.angle = s.straighten
+        state.aspect = s.crop_aspect
+        state.lockedAspect = s.crop_aspect == "Free" ? "Original" : s.crop_aspect
+        state.rotation = s.rotation
+        state.flipH = s.flip_h
+        return state
+    }
+
+    func clampHealSelection() {
+        if let sel = healState.selectedIndex, !settings.heal.indices.contains(sel) {
+            healState.selectedIndex = nil
+        }
+    }
+
+    /// Session toasts → `ToastItem`s, keeping UUIDs stable across refreshes
+    /// so the overlay animation does not churn.
+    func syncToastsFromRoll() {
+        let wire = roll?.toasts ?? []
+        if wire == lastToastSignature { return }
+        lastToastSignature = wire
+        var pool = toastItems
+        var items: [ToastItem] = []
+        items.reserveCapacity(wire.count)
+        for toast in wire {
+            if let idx = pool.firstIndex(where: { $0.title == toast.text && $0.isError == toast.error }) {
+                items.append(pool.remove(at: idx))
+            } else {
+                items.append(ToastItem(
+                    kind: toast.error ? .error : .info,
+                    title: toast.text,
+                    showsRevealInFinder: toast.reveal != nil
+                ))
+            }
+        }
+        toastItems = items
+    }
+
+    func loadThumbnailImages() {
+        var live: Set<UInt64> = []
+        for frame in roll?.frames ?? [] {
+            if let id = frame.thumb_id { live.insert(id); ensureThumbnail(id) }
+            if let id = frame.thumb_neg_id { live.insert(id); ensureThumbnail(id) }
+        }
+        if let editor {
+            if let id = editor.frame.thumb_id { live.insert(id); ensureThumbnail(id) }
+            if let id = editor.frame.thumb_neg_id { live.insert(id); ensureThumbnail(id) }
+        }
+        // Covers render into thumbImages too; keep everything the roll
+        // snapshot still references and drop the rest.
+        thumbImages = thumbImages.filter { live.contains($0.key) }
+    }
+
+    // MARK: Preview
+
+    /// Settings the Metal preview renders with, mirroring egui's
+    /// `preview_settings`: while cropping the uncropped frame with the
+    /// pending straighten/turns; a pending burn stroke rides along.
+    /// `nil` means "the session's own settings".
+    func previewOverrideSettings() -> WireSettings? {
+        var s = settings
+        var changed = false
+        if activeTool == .crop {
+            s.crop = [0, 0, 0, 0]
+            s.straighten = cropState.angle
+            s.rotation = cropState.rotation
+            s.flip_h = cropState.flipH
+            changed = true
+        }
+        if let stroke = burnState.pendingStroke {
+            s.burn.append(stroke)
+            changed = true
+        }
+        guard changed else { return nil }
+        if let frame = editor?.frame, s == frame.settings { return nil }
+        return s
+    }
+
+    func refreshPreviewIfNeeded(force: Bool) {
+        guard let ed = editor else {
+            metalNeg = nil
+            metalView = nil
+            metalLocal = nil
+            metalBeforeView = nil
+            metalBeforeLocal = nil
+            metalOverlay = nil
+            cpuPreviewImage = nil
+            cpuPreviewImageId = nil
+            return
+        }
+        guard let reply = bridge.updatePreview(
+            index: ed.index,
+            dragging: isDraggingEdit,
+            cropping: activeTool == .crop,
+            before: showBefore,
+            split: showSplit,
+            clipView: showClipping,
+            gpu: true,
+            overrideSettings: previewOverrideSettings()
+        ) else { return }
+
+        if reply.gpu_neg_id != nil {
+            cpuPreviewImage = nil
+            cpuPreviewImageId = nil
+            if metalNeg?.id != reply.gpu_neg_id {
+                metalNeg = bridge.getGpuNeg()
+            }
+            if metalView?.id != reply.gpu_view_id {
+                metalView = bridge.getGpuView(before: false)
+            }
+            if let localId = reply.gpu_local_id {
+                if metalLocal?.id != localId {
+                    metalLocal = bridge.getGpuLocal(before: false)
+                }
+            } else {
+                metalLocal = nil
+            }
+            if (showSplit || showBefore), reply.gpu_before_id != nil {
+                if metalBeforeView?.id != reply.gpu_before_id {
+                    metalBeforeView = bridge.getGpuView(before: true)
+                    metalBeforeLocal = bridge.getGpuLocal(before: true)
+                }
+            } else {
+                metalBeforeView = nil
+                metalBeforeLocal = nil
+            }
+        } else if let cpuId = reply.cpu_preview_id, cpuPreviewImageId != cpuId {
+            cpuPreviewImageId = cpuId
+            cpuPreviewImage = bridge.getImageRgbCGImage(id: cpuId)
+        }
+
+        if showClipping, let clipId = reply.clip_id {
+            if metalOverlay?.id != clipId {
+                metalOverlay = bridge.getImageRgba(id: clipId)
+            }
+        } else if activeTool == .burn, burnState.showOverlay {
+            metalOverlay = bridge.burnOverlayImage()
+        } else if activeTool == .heal, healState.visualizeSpots {
+            metalOverlay = bridge.visualizeSpotsImage(level: healState.visualizeLevel)
+        } else {
+            metalOverlay = nil
+        }
+
+        // Pull the updated histogram, curves, and preview size produced by updatePreview.
+        if let updated = bridge.editorSnapshot() {
+            editor = updated
+        }
+        if reply.dirty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+                self?.refreshPreviewIfNeeded(force: false)
+            }
+        }
+    }
+}

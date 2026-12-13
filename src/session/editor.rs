@@ -314,4 +314,67 @@ impl Session {
             false,
         );
     }
+
+    /// Save frame `i`'s adjustment settings as the persisted default for new frames.
+    pub fn save_as_default(&mut self, i: usize) {
+        let Some(f) = self.frames.get(i) else { return };
+        let mut d = f.sc.settings.clone();
+        d.keep_frame_fields(&Settings {
+            image_type: d.image_type,
+            film_base: d.film_base,
+            film_base_sample: d.film_base_sample,
+            ..Settings::default()
+        });
+        self.defaults.settings = d;
+        self.save_defaults();
+        self.toast("Saved as default settings", false);
+    }
+
+    /// Apply persisted default adjustment settings to frame `i` as one undo step.
+    pub fn apply_default(&mut self, i: usize) {
+        let Some(f) = self.frames.get(i) else { return };
+        let keep = f.sc.settings.clone();
+        let mut s = self.defaults.settings.clone();
+        s.keep_frame_fields(&keep);
+        self.refresh_wb(i, &mut s);
+        self.commit_edit(i, s);
+    }
+
+    /// Reset all adjustment edits on frame `i` as one undo step.
+    pub fn reset_frame_edits(&mut self, i: usize) {
+        let Some(f) = self.frames.get(i) else { return };
+        let mut s = f.sc.settings.clone();
+        self.reset_edits(i, &mut s);
+        self.commit_edit(i, s);
+    }
+
+    /// Reset a single sidebar section on frame `i` as one undo step.
+    pub fn reset_frame_section(&mut self, i: usize, section: EditSection) {
+        let Some(f) = self.frames.get(i) else { return };
+        let mut reference = f.sc.settings.clone();
+        self.reset_edits(i, &mut reference);
+        let mut s = f.sc.settings.clone();
+        let wb_before = s.wb_mode;
+        section.reset(&mut s, &reference);
+        if s.wb_mode != wb_before {
+            self.refresh_wb(i, &mut s);
+        }
+        self.commit_edit(i, s);
+    }
+
+    /// Replace frame `i`'s film metadata and update matched crosstalk if needed.
+    pub fn update_frame_metadata(
+        &mut self,
+        i: usize,
+        metadata: crate::engine::settings::FilmMetadata,
+    ) {
+        let Some(f) = self.frames.get_mut(i) else {
+            return;
+        };
+        if f.sc.metadata == metadata {
+            return;
+        }
+        f.sc.metadata = metadata;
+        self.on_frame_metadata_changed(i);
+    }
 }

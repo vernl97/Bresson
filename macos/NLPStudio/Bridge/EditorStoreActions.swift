@@ -1,0 +1,289 @@
+import AppKit
+import Foundation
+
+extension EditorStore {
+    // MARK: Open / navigation
+
+    func openPanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.prompt = "Open"
+        let start = roll?.defaults.last_folder ?? roll?.folder
+        if let start { panel.directoryURL = URL(fileURLWithPath: start) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openPaths([url])
+    }
+
+    func openPaths(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        if urls.count == 1 {
+            let url = urls[0]
+            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            if isDir {
+                send("open_folder", ["dir": url.path])
+            } else {
+                send("open_files", ["files": [url.path]])
+            }
+            return
+        }
+        send("open_dropped", ["paths": urls.map(\.path)])
+    }
+
+    func selectFrame(_ index: Int) {
+        send("open_editor", ["index": index, "retry_if_failed": false])
+    }
+
+    func stepFrame(_ delta: Int) {
+        guard let current = activeIndex, delta != 0 else { return }
+        send("goto_frame", ["current": current, "delta": delta])
+    }
+
+    // MARK: Edit transactions
+
+    func beginEdit() {
+        guard let idx = activeIndex else { return }
+        isEditTransactionActive = true
+        send("begin_edit", ["index": idx])
+    }
+
+    func previewSettings(_ mutate: (inout WireSettings) -> Void) {
+        guard let idx = activeIndex else { return }
+        var s = settings
+        mutate(&s)
+        settings = s
+        isDraggingEdit = true
+        send("preview_edit", ["index": idx, "settings": settingsDict(s)])
+        noteEdited()
+    }
+
+    func commitSettings(_ mutate: (inout WireSettings) -> Void) {
+        guard let idx = activeIndex else { return }
+        var s = settings
+        mutate(&s)
+        settings = s
+        send("commit_edit", ["index": idx, "settings": settingsDict(s)])
+        isEditTransactionActive = false
+        isDraggingEdit = false
+        noteEdited()
+    }
+
+    func commitCurrentSettings() {
+        guard let idx = activeIndex else { return }
+        send("commit_edit", ["index": idx, "settings": settingsDict(settings)])
+        isEditTransactionActive = false
+        isDraggingEdit = false
+        noteEdited()
+    }
+
+    func cancelEdit() {
+        send("cancel_edit")
+        isEditTransactionActive = false
+        isDraggingEdit = false
+    }
+
+    // MARK: Resets, clipboard, defaults
+
+    func resetSection(_ section: String) {
+        guard let idx = activeIndex else { return }
+        send("reset_section", ["index": idx, "section": Self.normalizeSection(section)])
+    }
+
+    func resetAllEdits() {
+        guard let idx = activeIndex else { return }
+        send("reset_edits", ["index": idx])
+        noteEdited()
+    }
+
+    func copyFromLast() {
+        guard let idx = activeIndex, let frame = editor?.frame else { return }
+        let candidate = previousEditSettings
+            ?? (lastEditedPath != frame.path ? lastEditedSettings : nil)
+        guard let candidate else { return }
+        send("paste_edit_to", ["indices": [idx], "settings": settingsDict(candidate)])
+    }
+
+    func copySettings() {
+        send("copy_settings")
+    }
+
+    func pasteSettings() {
+        guard let idx = activeIndex else { return }
+        send("paste_settings_to", ["indices": [idx]])
+    }
+
+    func pasteSettingsToAll() {
+        let indices = Array(roll?.frames.indices ?? 0..<0)
+        guard !indices.isEmpty else { return }
+        send("paste_settings_to", ["indices": indices])
+    }
+
+    func saveAsDefault() {
+        guard let idx = activeIndex else { return }
+        send("save_as_default", ["index": idx])
+    }
+
+    func applyDefault() {
+        guard let idx = activeIndex else { return }
+        send("apply_default", ["index": idx])
+        noteEdited()
+    }
+
+    // MARK: History, flags, geometry
+
+    func undo() {
+        if let path = editor?.frame.path {
+            send("undo_frame", ["path": path])
+        } else {
+            send("undo")
+        }
+    }
+
+    func redo() {
+        if let path = editor?.frame.path {
+            send("redo_frame", ["path": path])
+        } else {
+            send("redo")
+        }
+    }
+
+    func setFlag(_ flag: String) {
+        guard let idx = activeIndex else { return }
+        send("flag_frame", ["index": idx, "flag": Self.normalizeFlag(flag)])
+    }
+
+    func setFlag(_ flag: WireFlag) {
+        setFlag(flag.rawValue)
+    }
+
+    func toggleFlag(_ flag: String) {
+        let target = Self.normalizeFlag(flag)
+        let current = editor?.frame.flag.rawValue ?? "None"
+        setFlag(current == target ? "None" : target)
+    }
+
+    /// Toolbar pick toggle (`store.toggleFlag()`).
+    func toggleFlag() {
+        toggleFlag("Pick")
+    }
+
+    func rotate(clockwise: Bool) {
+        if activeTool == .crop {
+            cropTransform(clockwise: clockwise)
+            return
+        }
+        guard let idx = activeIndex else { return }
+        send("rotate_frame", ["index": idx, "clockwise": clockwise])
+    }
+
+    func flipHorizontal() {
+        if activeTool == .crop {
+            cropTransform(clockwise: nil)
+            return
+        }
+        guard let idx = activeIndex else { return }
+        send("flip_frame_horizontal", ["index": idx])
+    }
+
+    // MARK: Convert
+
+    /// Targets: the open frame in the editor, else the roll selection.
+    func convertTargets() -> [Int] {
+        if let idx = editor?.index { return [idx] }
+        if let selected = roll?.selected, !selected.isEmpty { return selected }
+        if let idx = roll?.active { return [idx] }
+        return roll?.shown ?? []
+    }
+
+    func openConvertDialog() {
+        let targets = convertTargets()
+        guard !targets.isEmpty else { return }
+        let first = targets[0]
+        let asRoll = roll?.frames.indices.contains(first) == true ? roll!.frames[first].is_roll : false
+        send("open_convert_dialog", ["targets": targets, "as_roll": asRoll])
+    }
+
+    func confirmConvertDialog(_ dialog: WireConvertDialog) {
+        guard let dict = bridge.jsonObject(dialog) else { return }
+        send("confirm_convert_dialog", ["dialog": dict])
+    }
+
+    func dismissConvertDialog() {
+        send("dismiss_convert_dialog")
+    }
+
+    func unconvertCurrent() {
+        guard let idx = activeIndex else { return }
+        send("unconvert", ["indices": [idx]])
+    }
+
+    func unconvert() {
+        unconvertCurrent()
+    }
+
+    func continueExposureVariance() {
+        send("continue_exposure_variance")
+    }
+
+    func dismissExposurePrompt() {
+        send("dismiss_exposure_prompt")
+    }
+
+    // MARK: Export
+
+    func exportTargets() -> [Int] {
+        if let targets = roll?.export_targets { return targets }
+        if let idx = editor?.index { return [idx] }
+        if let selected = roll?.selected, !selected.isEmpty { return selected }
+        return (roll?.shown ?? []).filter { idx in
+            roll?.frames.indices.contains(idx) != true || roll!.frames[idx].flag != .reject
+        }
+    }
+
+    func openExportDialog() {
+        let targets = exportTargets()
+        guard !targets.isEmpty else { return }
+        send("open_export_dialog", ["targets": targets])
+    }
+
+    func confirmExport(_ settings: WireExportSettings) {
+        guard let dict = bridge.jsonObject(settings) else { return }
+        send("confirm_export", ["targets": exportTargets(), "settings": dict])
+    }
+
+    func dismissExportDialog() {
+        send("dismiss_export_dialog")
+    }
+
+    func updateExportDefaults(_ settings: WireExportSettings, presets: [WireExportPreset]) {
+        guard let dict = bridge.jsonObject(settings) else { return }
+        send("update_export_defaults", [
+            "settings": dict,
+            "presets": presets.map { ["name": $0.name, "export": bridge.jsonObject($0.export) ?? [:]] },
+        ])
+    }
+
+    func exportPreviewName(for settings: WireExportSettings) -> (fileName: String, outputDir: String)? {
+        guard let idx = activeIndex else { return nil }
+        return bridge.exportPreviewName(index: idx, settings: settings)
+    }
+
+    // MARK: Film metadata / roll
+
+    func updateMetadata(_ meta: WireFilmMetadata) {
+        guard let idx = activeIndex, let dict = bridge.jsonObject(meta) else { return }
+        send("update_frame_metadata", ["index": idx, "metadata": dict])
+    }
+
+    func applyMetadataToRoll() {
+        guard let idx = activeIndex else { return }
+        send("apply_metadata_to_roll", ["index": idx])
+    }
+
+    func openRollDialog() {
+        guard let folder = roll?.folder else { return }
+        send("open_roll_dialog", ["dir": folder, "new": false])
+    }
+}

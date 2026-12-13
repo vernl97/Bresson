@@ -136,6 +136,24 @@ pub struct EditorSnapshot {
     pub hist_frozen: bool,
     pub curves: Vec<[f32; 4]>,
     pub preview_size: Option<[usize; 2]>,
+    #[serde(default)]
+    pub source_size: Option<[usize; 2]>,
+    #[serde(default)]
+    pub full_size: Option<[usize; 2]>,
+    #[serde(default)]
+    pub analysis_stale: bool,
+    #[serde(default)]
+    pub has_roll: bool,
+    #[serde(default)]
+    pub editor_loading: bool,
+    #[serde(default)]
+    pub editor_error: Option<String>,
+    #[serde(default)]
+    pub can_reset: bool,
+    #[serde(default)]
+    pub can_undo: bool,
+    #[serde(default)]
+    pub can_redo: bool,
     pub gpu_neg_id: Option<u64>,
     pub gpu_view_id: Option<u64>,
     pub gpu_before_id: Option<u64>,
@@ -278,8 +296,37 @@ impl Session {
         let index = self.editor_index()?;
         let frame = self.frame_summary(index)?;
         let baseline = self.baseline_settings(index, &self.frames[index].sc.settings);
+        let f_ref = &self.frames[index];
+        let analysis_stale = f_ref
+            .sc
+            .analysis
+            .as_ref()
+            .is_some_and(|a| a.key != f_ref.sc.settings.analysis_key());
+        let has_roll = f_ref.sc.roll.is_some();
+        let (source_size, full_size, editor_loading, editor_error) = match &self.editor_image {
+            ProxyState::Ready(src) => (
+                Some([src.width, src.height]),
+                Some([src.info.full_width, src.info.full_height]),
+                false,
+                None,
+            ),
+            ProxyState::Loading => (None, None, true, None),
+            ProxyState::Failed(msg) => (None, None, false, Some(msg.clone())),
+            ProxyState::NotLoaded => (None, None, false, None),
+        };
+        let mut defaults = f_ref.sc.settings.clone();
+        self.reset_edits(index, &mut defaults);
+        if defaults.wb_mode == f_ref.sc.settings.wb_mode {
+            defaults.wb_temp = f_ref.sc.settings.wb_temp;
+            defaults.wb_tint = f_ref.sc.settings.wb_tint;
+        }
+        let can_reset = defaults != f_ref.sc.settings;
+        let can_undo = self.history.can_undo_for(&f_ref.path);
+        let can_redo = self.history.can_redo_for(&f_ref.path);
         let sections = [
             EditSection::Basic,
+            EditSection::Tone,
+            EditSection::WhiteBalance,
             EditSection::Colour,
             EditSection::PrintCharacter,
         ]
@@ -299,6 +346,15 @@ impl Session {
             hist_frozen: preview.hist_frozen,
             curves: preview.curves.clone(),
             preview_size: preview.size,
+            source_size,
+            full_size,
+            analysis_stale,
+            has_roll,
+            editor_loading,
+            editor_error,
+            can_reset,
+            can_undo,
+            can_redo,
             gpu_neg_id: preview.gpu_neg.as_ref().map(|d| d.id),
             gpu_view_id: preview.gpu_view.as_ref().map(|d| d.id),
             gpu_before_id: preview.gpu_before.as_ref().map(|d| d.id),
