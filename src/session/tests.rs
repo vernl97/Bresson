@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use super::jobs;
 use super::types::{ConvertTicket, THUMB_SIZE};
@@ -9,6 +10,7 @@ use super::{
     Action, AutoConvert, ConvertDialog, Frame, GridFilter, ProxyState, RollDialog, RollPass,
     RollSummary, Screen, Session, SessionEvent, View, pick_cover, pick_leads, row_meta, time_ago,
 };
+use super::{JobResult, RenderedImage};
 use crate::engine::curve::ChannelLevels;
 use crate::engine::decode::SourceImage;
 use crate::engine::pipeline::{Analysis, AutoWb};
@@ -1043,4 +1045,156 @@ fn on_converted_mixed_valid_stale_and_error_tickets() {
             .any(|t| !t.error && t.text == "Converted 2 frame(s)")
     );
     cleanup(&dir);
+}
+
+#[test]
+fn projects_snapshot_carries_summaries_and_covers() {
+    let mut session = Session::headless();
+    let a = PathBuf::from("/tmp/wire/projects/a");
+    let b = PathBuf::from("/tmp/wire/projects/b");
+    session.defaults.projects = vec![a.clone(), b.clone()];
+    session
+        .roll
+        .summaries
+        .insert(a.clone(), RollSummary::default());
+    session.roll.set_summary(&a, true, None, 4, Some(7));
+    let cover = session
+        .images
+        .insert_rgb(RenderedImage::from_linear_rgb(&[[1.0, 0.0, 0.0]], 1, 1));
+    session.set_covers(&a, vec![cover]);
+
+    let snap = session.roll_snapshot();
+    assert_eq!(snap.projects.len(), 2, "saved order is preserved");
+    assert_eq!(snap.projects[0].dir, a);
+    let summary = snap.projects[0].summary.as_ref().expect("summary loaded");
+    assert_eq!(
+        (summary.count, summary.edited, summary.loaded),
+        (4, Some(7), true)
+    );
+    assert_eq!(snap.projects[0].cover_ids, vec![cover]);
+    assert!(snap.projects[1].summary.is_none(), "unloaded row");
+    assert!(snap.projects[1].cover_ids.is_empty());
+    assert_eq!(
+        snap.defaults,
+        session.defaults_summary(),
+        "dialogs get the persisted defaults"
+    );
+}
+
+#[test]
+fn replaced_thumbnails_release_their_predecessors() {
+    let mut session = Session::headless();
+    let path = PathBuf::from("/tmp/wire/roll/thumb.tif");
+    let frame = session.new_frame(path.clone());
+    session.frames.push(frame);
+    let tx = session.jobs.sender();
+
+    for level in [0.5f32, 0.25] {
+        tx.send(JobResult::ThumbRendered {
+            path: path.clone(),
+            negative: false,
+            image: RenderedImage::from_linear_rgb(&[[level, level, level]], 1, 1),
+        })
+        .unwrap();
+        session.tick(&[0], false);
+    }
+
+    let live = session.frames[0].thumb_id.expect("second thumb installed");
+    assert!(
+        session.images.get_rgb(live).is_some(),
+        "the installed thumb stays"
+    );
+    let reported = session.frame_summary(0).unwrap().thumb_id.unwrap();
+    assert_eq!(reported, live);
+    assert!(
+        session.images.get_rgb(reported).is_some(),
+        "a snapshot's thumb id is always fetchable"
+    );
+    assert_eq!(
+        session.images.len(),
+        1,
+        "the thumb it replaced was released"
+    );
+
+    // Showing the negative thumb, then clearing it, releases the print thumb's
+    // negative too.
+    tx.send(JobResult::ThumbRendered {
+        path: path.clone(),
+        negative: true,
+        image: RenderedImage::from_linear_rgb(&[[0.0, 0.0, 0.5]], 1, 1),
+    })
+    .unwrap();
+    session.tick(&[0], true);
+    let negative = session.frames[0].thumb_neg_id.expect("negative installed");
+    assert!(session.images.get_rgb(negative).is_some());
+    assert_eq!(session.images.len(), 2);
+}
+
+#[test]
+fn cover_sets_release_their_predecessors() {
+    let mut session = Session::headless();
+    let dir = PathBuf::from("/tmp/wire/covers");
+    let a = session
+        .images
+        .insert_rgb(RenderedImage::from_linear_rgb(&[[1.0, 0.0, 0.0]], 1, 1));
+    let b = session
+        .images
+        .insert_rgb(RenderedImage::from_linear_rgb(&[[0.0, 1.0, 0.0]], 1, 1));
+    session.set_covers(&dir, vec![a]);
+    session.set_covers(&dir, vec![b]);
+    assert!(session.images.get_rgb(a).is_none(), "old cover released");
+    assert!(session.images.get_rgb(b).is_some());
+    session.clear_covers(&dir);
+    assert!(
+        session.images.get_rgb(b).is_none(),
+        "cleared cover released"
+    );
+    assert!(session.covers.is_empty());
+
+    let c = session
+        .images
+        .insert_rgb(RenderedImage::from_linear_rgb(&[[0.0, 0.0, 1.0]], 1, 1));
+    session.set_covers(&dir, vec![c]);
+    session.clear_all_covers();
+    assert!(session.images.get_rgb(c).is_none());
+    assert!(session.covers.is_empty());
+}
+
+#[test]
+fn tick_bumps_revision_while_work_is_pending() {
+    let mut session = Session::headless();
+    let idle = session.revision();
+    session.tick(&[], false);
+    assert_eq!(session.revision(), idle, "an idle tick changes nothing");
+    // A job in flight is the state that emits no event yet changes the
+    // snapshot (`busy`, a proxy switching to Loading).
+    session.jobs.active.fetch_add(1, Ordering::Relaxed);
+    session.tick(&[], false);
+    session.jobs.active.fetch_sub(1, Ordering::Relaxed);
+    assert!(
+        session.revision() > idle,
+        "a busy tick bumps the revision, event or not"
+    );
+}
+
+/// A front end other than the desktop app (a SwiftUI shell behind an FFI
+/// boundary) owns the session inside a mutex and calls it from a job thread.
+#[test]
+fn session_is_send_and_static() {
+    fn assert_send_static<T: Send + 'static>() {}
+    assert_send_static::<Session>();
+    assert_send_static::<super::Action>();
+    assert_send_static::<super::SessionEvent>();
+}
+
+#[test]
+fn quicklook_renders_only_from_a_loaded_proxy() {
+    let mut session = Session::headless();
+    let path = fake_dir("quicklook").join("a.tif");
+    session.frames.push(session.new_frame(path));
+    assert!(session.quicklook_image(0).is_none(), "no proxy yet");
+    session.frames[0].proxy = ProxyState::Ready(Arc::new(src_image(4)));
+    let img = session.quicklook_image(0).expect("proxy loaded");
+    assert_eq!((img.width, img.height, img.rgb.len()), (4, 1, 12));
+    assert!(session.quicklook_image(9).is_none(), "no such frame");
 }

@@ -77,7 +77,6 @@ impl NlpApp {
                 } => {
                     if let Some(img) = self.session.images.get_rgb(image_id) {
                         self.textures.queue_thumb(path, negative, (*img).clone());
-                        self.session.release_image(image_id);
                     }
                 }
                 SessionEvent::ClearNegativeThumb { path } => {
@@ -88,7 +87,6 @@ impl NlpApp {
                     for id in image_ids {
                         if let Some(img) = self.session.images.get_rgb(id) {
                             frames.push((*img).clone());
-                            self.session.release_image(id);
                         }
                     }
                     self.textures.queue_roll_cover(dir, frames);

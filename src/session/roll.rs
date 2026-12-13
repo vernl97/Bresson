@@ -145,6 +145,7 @@ impl Session {
     /// Back to the Projects list, dropping every cached row.
     pub fn show_projects(&mut self) {
         self.roll.summaries.clear();
+        self.clear_all_covers();
         self.push_event(SessionEvent::ClearAllRollCovers);
         self.roll.projects_open = true;
     }
@@ -296,6 +297,7 @@ impl Session {
             self.push_event(SessionEvent::InvalidateEditor);
         }
         self.roll.summaries.remove(dir);
+        self.clear_covers(dir);
         self.push_event(SessionEvent::ClearRollCover {
             dir: dir.to_path_buf(),
         });
@@ -329,6 +331,7 @@ impl Session {
             .map_or_else(|| folder_name(dir), |i| roll_name(dir, Some(i)));
         sidecar::forget_project(&mut self.defaults, dir);
         self.roll.summaries.remove(dir);
+        self.clear_covers(dir);
         self.push_event(SessionEvent::ClearRollCover {
             dir: dir.to_path_buf(),
         });
@@ -341,6 +344,8 @@ impl Session {
         sidecar::relocate_project(&mut self.defaults, old, new);
         self.roll.summaries.remove(old);
         self.roll.summaries.remove(new);
+        self.clear_covers(old);
+        self.clear_covers(new);
         self.push_event(SessionEvent::ClearRollCover {
             dir: old.to_path_buf(),
         });

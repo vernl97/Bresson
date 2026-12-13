@@ -154,6 +154,17 @@ details.
   Runs all background work (proxy decoding, conversion, export, thumbnails)
   on the `rayon` pool in `src/session/jobs/`; the UI thread only dispatches
   actions and ticks the session.
+- **UI contract:** the session is driven by serializable [`Action`] values
+  (`dispatch`) and reports back as serializable [`SessionEvent`]s
+  (`take_events`); a UI renders from `roll_snapshot`, `editor_snapshot` and
+  the Projects rows (each stamps the session `revision`, which changes on
+  every dispatch and on every busy tick), so a front end never reads
+  `Session` fields directly. Finished pixels live in the session
+  `ImageRegistry` and travel by id: thumbnails, covers and overlays are
+  replaced as a set, releasing the images they replace; the UI copies
+  pixels into its own textures and calls `release_image` for anything it
+  consumes outside a snapshot slot. This keeps a second front end (for
+  example SwiftUI over a staticlib) on the same state machine as the CLI.
 
 ### 3.3. Engine — `src/engine/`
 

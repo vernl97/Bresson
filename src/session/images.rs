@@ -1,8 +1,11 @@
 //! Session-owned image storage keyed by image id.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::Session;
 
 static NEXT_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -107,5 +110,47 @@ impl ImageRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+impl Session {
+    /// Install a project's cover images, releasing the ones they replace.
+    pub fn set_covers(&mut self, dir: &Path, ids: Vec<u64>) {
+        let old = self.covers.insert(dir.to_path_buf(), ids);
+        for id in old.into_iter().flatten() {
+            self.images.release(id);
+        }
+    }
+
+    /// Drop a project's cover images, releasing them.
+    pub fn clear_covers(&mut self, dir: &Path) {
+        for id in self.covers.remove(dir).into_iter().flatten() {
+            self.images.release(id);
+        }
+    }
+
+    /// Drop every project's cover images, releasing them.
+    pub fn clear_all_covers(&mut self) {
+        for (_, ids) in self.covers.drain() {
+            for id in ids {
+                self.images.release(id);
+            }
+        }
+    }
+
+    /// A frame's thumbnail finished: store it and release the one it replaces.
+    pub fn set_thumb(&mut self, i: usize, negative: bool, image_id: u64) {
+        let f = &mut self.frames[i];
+        let slot = if negative {
+            f.thumb_neg_rendering = false;
+            f.thumb_neg_ready = true;
+            &mut f.thumb_neg_id
+        } else {
+            f.thumb_rendering = false;
+            &mut f.thumb_id
+        };
+        if let Some(old) = slot.replace(image_id) {
+            self.images.release(old);
+        }
     }
 }

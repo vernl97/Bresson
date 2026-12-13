@@ -139,6 +139,7 @@ impl Session {
         self.edit_tx = None;
         self.editor_image = ProxyState::NotLoaded;
         self.images.clear();
+        self.covers.clear();
         self.auto = Default::default();
         self.history = Default::default();
         // The old roll's images and editor belong to the frames just dropped.
@@ -171,6 +172,7 @@ impl Session {
         self.edit_tx = None;
         self.editor_image = ProxyState::NotLoaded;
         self.images.clear();
+        self.covers.clear();
         // No dangling undo/auto state points at the closed roll's frames.
         self.history = Default::default();
         self.auto = Default::default();
@@ -192,10 +194,16 @@ impl Session {
 
     pub fn save_frame(&mut self, i: usize) {
         let f = &mut self.frames[i];
-        f.dirty_since = None;
+        let was_dirty = f.dirty_since.take().is_some();
         if let Err(e) = sidecar::save_queued(&f.path, &f.sc) {
             let msg = format!("Could not save settings for {}: {e:#}", f.name);
             self.toast(msg, true);
+        }
+        // Clearing the dirty mark changes what a snapshot reports, and
+        // autosave clears it without emitting an event. Saving a clean frame
+        // changes nothing, so it must not bump again.
+        if was_dirty {
+            self.bump_revision();
         }
     }
 

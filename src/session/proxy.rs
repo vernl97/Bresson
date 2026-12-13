@@ -127,7 +127,7 @@ impl Session {
             f.thumb_dirty = false;
             f.thumb_rendering = true;
             f.thumb_neg_ready = false;
-            cleared.push(f.path.clone());
+            cleared.push((f.path.clone(), f.thumb_neg_id.take()));
             jobs.push((
                 f.path.clone(),
                 src.clone(),
@@ -138,7 +138,10 @@ impl Session {
             ));
             in_flight += 1;
         }
-        for path in cleared {
+        for (path, id) in cleared {
+            if let Some(id) = id {
+                self.images.release(id);
+            }
             self.push_event(SessionEvent::ClearNegativeThumb { path });
         }
         for (path, src, settings, analysis, roll, base) in jobs {
@@ -200,4 +203,16 @@ pub fn render_frame_preview(frame: &Frame, src: &SourceImage) -> RenderedImage {
     let levels = pipeline::levels_for(s, frame.sc.analysis.as_ref(), frame.sc.roll.as_ref());
     let r = Renderer::new(s, levels.as_ref(), OutputSpace::Srgb);
     RenderedImage::from_linear_rgb(&r.render(&neg, 0.0), neg.width, neg.height)
+}
+
+impl Session {
+    /// The grid's quick-look image: the frame rendered from its loaded
+    /// 1024 px proxy, or `None` while the proxy is still loading. The cost is
+    /// the same as the desktop app's inline render, so a UI calls it only
+    /// when its cached copy is stale (the frame or its settings changed).
+    pub fn quicklook_image(&self, i: usize) -> Option<RenderedImage> {
+        let f = self.frames.get(i)?;
+        let src = f.proxy()?;
+        Some(render_frame_preview(f, &src))
+    }
 }

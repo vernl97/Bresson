@@ -1,8 +1,8 @@
 //! Lightweight serializable read models of the session: enough for a UI
-//! (local or remote) to render the roll grid and the editor without
-//! touching pixel buffers. Images travel by id through the session's
-//! image registry; the GPU buffer ids here say which buffers a frame
-//! of the preview currently needs.
+//! (local or remote) to render the Projects list, the roll grid and the
+//! editor without touching pixel buffers. Images travel by id through the
+//! session's image registry; the GPU buffer ids here say which buffers a
+//! frame of the preview currently needs.
 
 use std::path::PathBuf;
 
@@ -12,9 +12,9 @@ use super::Session;
 use super::preview::PreviewEngine;
 use super::types::{
     AutoConvert, ConvertDialog, EditSection, GridFilter, Progress, ProxyState, RollDialog,
-    RollPass, Screen, Toast, View,
+    RollPass, RollSummary, Screen, Toast, View,
 };
-use crate::engine::settings::{FilmMetadata, Settings};
+use crate::engine::settings::{ExportPreset, ExportSettings, FilmMetadata, Settings};
 use crate::engine::sidecar::{Flag, RollInfo};
 
 /// A frame proxy's load state, without the proxy pixels.
@@ -53,9 +53,31 @@ pub struct ExposurePromptSummary {
     pub spread: f64,
 }
 
-/// Everything the roll grid, top bar and dialogs render from, in one
-/// clone. `revision` changes whenever the session does, so a UI can skip
-/// re-rendering an unchanged snapshot.
+/// One row of the Projects list: the folder, its loaded details and the
+/// ids of its cover images (see [`Session::covers`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRow {
+    pub dir: PathBuf,
+    /// The roll's details, once the pool has loaded them.
+    pub summary: Option<RollSummary>,
+    pub cover_ids: Vec<u64>,
+}
+
+/// Persisted defaults a UI needs to seed its dialogs and "reset" actions.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DefaultsSummary {
+    /// The settings a frame starts from, and "reset all" returns to.
+    pub settings: Settings,
+    /// The last export options, and the user's own export presets.
+    pub export: ExportSettings,
+    pub presets: Vec<ExportPreset>,
+    /// The folder the native open panel should start in.
+    pub last_folder: Option<PathBuf>,
+}
+
+/// Everything the Projects list, the roll grid, the top bar and the dialogs
+/// render from, in one clone. `revision` changes whenever the session does,
+/// so a UI can skip re-rendering an unchanged snapshot.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RollSnapshot {
     pub revision: u64,
@@ -88,7 +110,8 @@ pub struct RollSnapshot {
     pub roll_info: Option<RollInfo>,
     pub roll_dialog: Option<RollDialog>,
     pub roll_banner: Option<RollDialog>,
-    pub projects: Vec<PathBuf>,
+    pub projects: Vec<ProjectRow>,
+    pub defaults: DefaultsSummary,
     pub has_modal: bool,
 }
 
@@ -118,6 +141,7 @@ pub struct EditorSnapshot {
     pub gpu_before_id: Option<u64>,
     pub gpu_local_id: Option<u64>,
     pub can_paste_prev: bool,
+    pub defaults: DefaultsSummary,
 }
 
 /// `[[u32; 256]; 3]` as nested sequences: serde's array impls stop at 32
@@ -217,8 +241,33 @@ impl Session {
             roll_info: self.roll.info.clone(),
             roll_dialog: self.roll.dialog.clone(),
             roll_banner: self.roll.banner.clone(),
-            projects: self.defaults.projects.clone(),
+            projects: self.project_rows(),
+            defaults: self.defaults_summary(),
             has_modal: self.has_modal(),
+        }
+    }
+
+    /// The Projects list in its saved order, with each row's loaded details
+    /// and cover image ids.
+    pub fn project_rows(&self) -> Vec<ProjectRow> {
+        self.defaults
+            .projects
+            .iter()
+            .map(|dir| ProjectRow {
+                dir: dir.clone(),
+                summary: self.roll.summaries.get(dir).cloned(),
+                cover_ids: self.covers.get(dir).cloned().unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// Persisted defaults a UI seeds its dialogs and "reset" actions with.
+    pub fn defaults_summary(&self) -> DefaultsSummary {
+        DefaultsSummary {
+            settings: self.defaults.settings.clone(),
+            export: self.defaults.export.clone(),
+            presets: self.defaults.export_presets.clone(),
+            last_folder: self.defaults.last_folder.clone(),
         }
     }
 
@@ -259,6 +308,7 @@ impl Session {
                 .and_then(|v| v.local.as_ref())
                 .map(|d| d.id),
             can_paste_prev: self.prev_edit.is_some(),
+            defaults: self.defaults_summary(),
         })
     }
 }

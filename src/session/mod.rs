@@ -32,7 +32,7 @@ mod tests;
 #[cfg(test)]
 mod wire_tests;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 
 use crate::engine::settings::{ExportSettings, Settings};
@@ -50,7 +50,8 @@ pub use roll::{COVER_FRAMES, roll_name, row_meta};
 #[cfg(test)]
 pub use roll::{pick_cover, pick_leads, time_ago};
 pub use snapshot::{
-    EditorSnapshot, ExposurePromptSummary, FrameSummary, ProxyKind, RollSnapshot, SectionState,
+    DefaultsSummary, EditorSnapshot, ExposurePromptSummary, FrameSummary, ProjectRow, ProxyKind,
+    RollSnapshot, SectionState,
 };
 pub use types::{
     AutoConvert, AutoState, ConvertDialog, EditSection, Frame, GridFilter, Progress, ProxyState,
@@ -106,10 +107,14 @@ pub struct Session {
     /// Session-owned images (thumbnails and overlays) by id; the UI holds
     /// textures, never pixels, and releases ids when it drops them.
     pub images: ImageRegistry,
+    /// Each project's cover images by id (see [`Session::images`]). Covers
+    /// are replaced as a set, releasing the images they replace.
+    pub covers: HashMap<PathBuf, Vec<u64>>,
     /// The open editor's decoded preview image, while it is loaded.
     pub editor_image: ProxyState,
     /// Bumped whenever the session changes in a way a snapshot consumer
-    /// must re-read (currently: a tick that produced events).
+    /// must re-read: every dispatched action, and every tick that either
+    /// produced events or still has work running.
     revision: u64,
     /// The config directory defaults were loaded from, when explicit.
     pub(crate) config_dir: Option<PathBuf>,
@@ -212,6 +217,7 @@ impl Session {
             last_edit: None,
             prev_edit: None,
             images: ImageRegistry::default(),
+            covers: HashMap::default(),
             editor_image: ProxyState::NotLoaded,
             revision: 0,
             config_dir: None,
@@ -260,13 +266,14 @@ impl Session {
         self.render_thumbs();
         self.render_negative_thumbs(negatives_shown);
         self.autosave();
-        if self.events.len() > events_before {
+        if self.events.len() > events_before || self.needs_repaint() {
             self.bump_revision();
         }
     }
 
     /// The session revision snapshot consumers compare against: it changes
-    /// whenever a tick produced events.
+    /// whenever the session changed, including busy transitions that emit no
+    /// event (a proxy starting to load, say).
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -276,7 +283,9 @@ impl Session {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Drop the image stored under `id`, once the UI has its texture.
+    /// Drop the image stored under `id`, once a UI that fetched it outside a
+    /// snapshot slot has its own copy. Thumbnails and covers are session
+    /// managed: they are released when replaced or cleared, never here.
     pub fn release_image(&mut self, id: u64) -> bool {
         self.images.release(id)
     }

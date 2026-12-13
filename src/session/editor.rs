@@ -183,6 +183,8 @@ impl Session {
             self.editor_path = None;
             self.editor_committed = None;
             self.editor_image = ProxyState::NotLoaded;
+            self.images.clear();
+            self.covers.clear();
             self.push_event(SessionEvent::ClearAllFrameTextures);
             self.push_event(SessionEvent::EditorClosed { reset: true });
         } else {

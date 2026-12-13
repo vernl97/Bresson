@@ -124,10 +124,11 @@ impl Session {
                 } => self.roll.set_summary(&dir, exists, info, count, edited),
                 JobResult::RollCover { dir, frames } => {
                     if self.roll.summaries.contains_key(&dir) {
-                        let mut image_ids = Vec::new();
-                        for img in frames {
-                            image_ids.push(self.images.insert_rgb(img));
-                        }
+                        let image_ids: Vec<u64> = frames
+                            .into_iter()
+                            .map(|img| self.images.insert_rgb(img))
+                            .collect();
+                        self.set_covers(&dir, image_ids.clone());
                         self.push_event(SessionEvent::RollCoverRendered { dir, image_ids });
                     }
                 }
@@ -151,14 +152,7 @@ impl Session {
                     };
                     let (width, height) = (image.width, image.height);
                     let image_id = self.images.insert_rgb(image);
-                    if negative {
-                        self.frames[i].thumb_neg_rendering = false;
-                        self.frames[i].thumb_neg_ready = true;
-                        self.frames[i].thumb_neg_id = Some(image_id);
-                    } else {
-                        self.frames[i].thumb_rendering = false;
-                        self.frames[i].thumb_id = Some(image_id);
-                    }
+                    self.set_thumb(i, negative, image_id);
                     self.push_event(SessionEvent::ThumbRendered {
                         path,
                         negative,

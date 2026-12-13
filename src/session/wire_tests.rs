@@ -309,8 +309,18 @@ fn json_replay_open_convert_export() {
     let image_id = thumb_id.expect("thumb_rendered carried an image_id");
     let pixels = session.images.get_rgb(image_id).expect("thumb pixels");
     assert!(pixels.width > 0 && pixels.height > 0 && !pixels.rgb.is_empty());
-    assert!(session.release_image(image_id));
-    assert!(session.images.get_rgb(image_id).is_none());
+    assert_eq!(
+        session.roll_snapshot().frames[0].thumb_id,
+        Some(image_id),
+        "the snapshot's thumb id is live until it is replaced"
+    );
+    // `release_image` is for ids a UI fetched outside a snapshot slot.
+    let scratch =
+        session
+            .images
+            .insert_rgb(RenderedImage::from_linear_rgb(&[[0.0, 0.0, 0.0]], 1, 1));
+    assert!(session.release_image(scratch));
+    assert!(session.images.get_rgb(scratch).is_none());
 
     let rev_before = session.revision();
     dispatch_json(
