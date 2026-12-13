@@ -73,3 +73,6 @@ lcov.info
 
 # Lock file for libraries (uncomment for library crates, keep committed for binaries)
 # Cargo.lock
+
+.agent/
+tmp/
