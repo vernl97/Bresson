@@ -29,5 +29,4 @@ mod scan_check;
 pub mod settings;
 pub mod sidecar;
 pub mod skin;
-#[cfg_attr(not(test), allow(dead_code))]
 pub mod testchart;
