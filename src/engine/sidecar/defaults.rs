@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::super::settings::{
     ExportPreset, ExportSettings, FilmMetadata, Settings, fold_point_sliders,
 };
-use super::config_dir;
+use super::{config_dir, write_atomic};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -134,7 +134,10 @@ pub(super) fn parse_defaults(s: &str) -> Option<Defaults> {
 
 pub fn save_defaults(d: &Defaults) -> Result<()> {
     if let Some(dir) = config_dir() {
-        std::fs::write(dir.join("defaults.json"), serde_json::to_string_pretty(d)?)?;
+        write_atomic(
+            &dir.join("defaults.json"),
+            &serde_json::to_string_pretty(d)?,
+        )?;
     }
     Ok(())
 }

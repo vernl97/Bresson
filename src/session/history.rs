@@ -77,10 +77,24 @@ impl Session {
         let Some(step) = popped else {
             return false;
         };
+        // A frame of the step may have left with its roll (e.g. a lone image
+        // closed from the editor): then there is nothing to restore.
+        let all_gone = step.iter().all(|(p, _)| self.index_of(p).is_none());
         let inverse: Step = step
             .into_iter()
             .filter_map(|(path, s)| self.restore(&path, s).map(|cur| (path, cur)))
             .collect();
+        debug_assert!(
+            !inverse.is_empty() || all_gone,
+            "history_step: popped step restored nothing, but its frames are still present"
+        );
+        if inverse.is_empty() {
+            return false;
+        }
+        debug_assert!(
+            !inverse.is_empty(),
+            "history_step: not pushing an empty inverse step"
+        );
         if undo {
             self.history.redo.push(inverse);
         } else {
@@ -109,6 +123,12 @@ impl Session {
             stack.remove(si);
         }
         let Some(cur) = self.restore(&p, s) else {
+            // The frame left with its roll: its entry is already out of
+            // `stack`, and no inverse belongs on the other stack.
+            debug_assert!(
+                self.index_of(&p).is_none(),
+                "history_step_for: restore failed for a frame that is present"
+            );
             return false;
         };
         let other = if undo {

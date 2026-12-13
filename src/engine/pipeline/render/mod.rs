@@ -163,6 +163,29 @@ impl Renderer {
     /// On aarch64 four pixels go through the print, the look and the output
     /// stage at once in NEON anyway (see [`Self::render_neon_rows`]).
     pub fn render(&self, neg: &Negative, sharpen_scale: f32) -> Vec<[f32; 3]> {
+        let expected = neg
+            .width
+            .checked_mul(neg.height)
+            .expect("Renderer::render: width * height overflows usize");
+        assert_eq!(
+            neg.data.len(),
+            expected,
+            "Renderer::render: {}x{} negative needs {expected} pixels, got {}",
+            neg.width,
+            neg.height,
+            neg.data.len()
+        );
+        if let Some(local) = &neg.local {
+            assert_eq!(
+                local.len(),
+                expected,
+                "Renderer::render: dodge & burn map has {} entries for a {}x{} negative \
+                 needing {expected}",
+                local.len(),
+                neg.width,
+                neg.height
+            );
+        }
         let local = if self.converted && self.local {
             neg.local.as_deref().filter(|l| l.len() == neg.data.len())
         } else {

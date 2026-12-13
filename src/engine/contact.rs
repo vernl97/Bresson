@@ -151,7 +151,32 @@ pub fn write_sheet(path: &Path, tiles: &[Tile]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
+
+    /// A uniquely named temp file (PID + atomic counter) removed on drop,
+    /// so parallel or repeated tests never share a path and a failure
+    /// still leaves nothing behind.
+    struct TempFile(std::path::PathBuf);
+
+    impl TempFile {
+        fn new(tag: &str, ext: &str) -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            Self(std::env::temp_dir().join(format!("{tag}-{}-{n}.{ext}", std::process::id())))
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
 
     #[test]
     fn writes_a_sheet() {
@@ -161,14 +186,10 @@ mod tests {
             h,
             px: vec![[0.5; 3]; w * h],
         };
-        let p = std::env::temp_dir().join("nlp_contact_test.jpg");
-        write_sheet(&p, &[tile(30, 20), tile(20, 30), tile(10, 10)]).unwrap();
-        assert!(std::fs::metadata(&p).unwrap().len() > 0);
-        let _ = std::fs::remove_file(p);
-        assert!(write_sheet(&p_none(), &[]).is_err());
-    }
-
-    fn p_none() -> std::path::PathBuf {
-        std::env::temp_dir().join("nlp_contact_none.jpg")
+        let p = TempFile::new("nlp_contact_test", "jpg");
+        write_sheet(p.path(), &[tile(30, 20), tile(20, 30), tile(10, 10)]).unwrap();
+        assert!(std::fs::metadata(p.path()).unwrap().len() > 0);
+        let p_none = TempFile::new("nlp_contact_none", "jpg");
+        assert!(write_sheet(p_none.path(), &[]).is_err());
     }
 }

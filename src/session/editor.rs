@@ -108,6 +108,7 @@ impl Session {
             self.frames.clear();
             self.selected.clear();
             self.active = None;
+            self.anchor = None;
             self.single_mode = false;
             self.editor_path = None;
             self.editor_committed = None;

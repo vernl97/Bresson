@@ -150,6 +150,12 @@ impl Session {
     /// Save and close the open folder, then show the Projects (rolls) list.
     pub fn close_to_projects(&mut self) {
         self.save_all();
+        // Exports waiting for their conversion go with the roll; count them
+        // out so the progress bar ends, as `load_frames` does.
+        let dropped = self.auto.export_waiting.len();
+        if dropped > 0 {
+            self.export_progress.finish(dropped);
+        }
         self.frames.clear();
         self.selected.clear();
         self.active = None;
@@ -157,6 +163,9 @@ impl Session {
         self.single_mode = false;
         self.editor_path = None;
         self.editor_committed = None;
+        // No dangling undo/auto state points at the closed roll's frames.
+        self.history = Default::default();
+        self.auto = Default::default();
         self.push_event(SessionEvent::ClearAllFrameTextures);
         self.push_event(SessionEvent::EditorClosed { reset: true });
         self.show_projects();

@@ -72,6 +72,30 @@ mod ui_tests {
     use super::*;
     use egui_kittest::Harness;
 
+    /// A uniquely named temp file (PID + atomic counter) removed on drop,
+    /// so parallel or repeated tests never share a path and a failure
+    /// still leaves nothing behind.
+    struct TempFile(PathBuf);
+
+    impl TempFile {
+        fn new(tag: &str, ext: &str) -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            Self(std::env::temp_dir().join(format!("{tag}-{}-{n}.{ext}", std::process::id())))
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     fn settle(h: &mut Harness<'_, NlpApp>, secs: f32) {
         let t0 = std::time::Instant::now();
         loop {
@@ -1290,25 +1314,22 @@ mod ui_tests {
     fn single_image_open_routes_to_editor() {
         let mut app = bare_app();
 
-        let tmp = std::env::temp_dir().join("test_picker_single.tif");
+        let tmp = TempFile::new("test_picker_single", "tif");
         let img = image::RgbImage::new(10, 10);
-        let _ = img.save(&tmp);
+        img.save(tmp.path()).expect("save test image");
 
-        if tmp.exists() {
-            app.session.open_files(vec![tmp.clone()]);
-            app.sync_events();
-            assert!(
-                app.session.single_mode,
-                "single image should set single_mode"
-            );
-            assert_eq!(
-                app.session.view,
-                View::Editor,
-                "single image should immediately open editor"
-            );
-            assert_eq!(app.session.frames.len(), 1);
-            let _ = std::fs::remove_file(tmp);
-        }
+        app.session.open_files(vec![tmp.path().to_path_buf()]);
+        app.sync_events();
+        assert!(
+            app.session.single_mode,
+            "single image should set single_mode"
+        );
+        assert_eq!(
+            app.session.view,
+            View::Editor,
+            "single image should immediately open editor"
+        );
+        assert_eq!(app.session.frames.len(), 1);
     }
 
     #[test]
@@ -1358,6 +1379,7 @@ mod ui_tests {
 
     /// Run a conversion to the end and hand its result to the app.
     fn finish_convert(app: &mut NlpApp, items: Vec<jobs::ConvertItem>) {
+        app.session.auto.progress.start(items.len());
         match jobs::convert(items, false, true) {
             JobResult::Converted {
                 frames,

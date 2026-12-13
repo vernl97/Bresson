@@ -163,6 +163,32 @@ impl Session {
         }
     }
 
+    /// State-transition invariants, checked in debug builds at the exit of
+    /// every dispatched action: selection indices must point at live frames.
+    pub fn debug_assert_invariants(&self) {
+        for &i in &self.selected {
+            debug_assert!(
+                i < self.frames.len(),
+                "selected frame index {i} out of range ({} frames)",
+                self.frames.len()
+            );
+        }
+        if let Some(i) = self.active {
+            debug_assert!(
+                i < self.frames.len(),
+                "active frame index {i} out of range ({} frames)",
+                self.frames.len()
+            );
+        }
+        if let Some(i) = self.anchor {
+            debug_assert!(
+                i < self.frames.len(),
+                "anchor frame index {i} out of range ({} frames)",
+                self.frames.len()
+            );
+        }
+    }
+
     pub fn set_time(&mut self, time: f64) {
         self.time = time;
     }

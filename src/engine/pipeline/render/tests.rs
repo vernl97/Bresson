@@ -143,6 +143,55 @@ fn render_without_local_matches_a_bare_frame() {
     assert_eq!(raw, bare_raw);
 }
 
+// ---- module-boundary contract tests -----------------------------------
+
+#[test]
+#[should_panic(expected = "Negative::new")]
+fn negative_new_rejects_mismatched_data() {
+    let _ = Negative::new(2, 2, vec![[0.0; 3]; 3]);
+}
+
+#[test]
+fn negative_new_accepts_zero_size_edges() {
+    assert_eq!(Negative::new(0, 0, Vec::new()).data.len(), 0);
+    assert_eq!(Negative::new(0, 5, Vec::new()).data.len(), 0);
+    assert_eq!(Negative::new(5, 0, Vec::new()).data.len(), 0);
+}
+
+#[test]
+#[should_panic(expected = "overflows")]
+fn negative_new_rejects_overflowing_dimensions() {
+    let _ = Negative::new(usize::MAX, 2, Vec::new());
+}
+
+#[test]
+#[should_panic(expected = "Renderer::render")]
+fn render_rejects_mismatched_data() {
+    let neg = Negative {
+        width: 2,
+        height: 2,
+        data: vec![[0.0; 3]; 3],
+        local: None,
+    };
+    let _ = Renderer::new(&Settings::default(), None, OutputSpace::Srgb).render(&neg, 0.0);
+}
+
+#[test]
+#[should_panic(expected = "dodge & burn")]
+fn render_rejects_mismatched_local() {
+    let mut neg = Negative::new(2, 2, vec![[0.0; 3]; 4]);
+    neg.local = Some(vec![0.0; 3]);
+    let _ =
+        Renderer::new(&Settings::default(), Some(&levels()), OutputSpace::Srgb).render(&neg, 0.0);
+}
+
+#[test]
+fn render_accepts_zero_size_negative() {
+    let neg = Negative::new(0, 0, Vec::new());
+    let out = Renderer::new(&Settings::default(), None, OutputSpace::Srgb).render(&neg, 0.0);
+    assert!(out.is_empty());
+}
+
 // ---- four-wide output (aarch64 NEON) tests ----------------------------
 
 #[cfg(target_arch = "aarch64")]

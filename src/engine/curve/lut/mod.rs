@@ -158,6 +158,25 @@ impl CurveLut {
     }
 
     fn with(tone: [Vec<f32>; 3], profile: Vec<f32>, view: (f64, f64)) -> Self {
+        for (c, t) in tone.iter().enumerate() {
+            assert_eq!(
+                t.len(),
+                LUT_SIZE,
+                "CurveLut::with: tone channel {c} has {} entries, needs {LUT_SIZE}",
+                t.len()
+            );
+        }
+        assert_eq!(
+            profile.len(),
+            LUT_SIZE,
+            "CurveLut::with: profile has {} entries, needs {LUT_SIZE}",
+            profile.len()
+        );
+        assert!(
+            view.0 < view.1,
+            "CurveLut::with: view {:?} must satisfy lo < hi",
+            view
+        );
         let lut = std::array::from_fn(|c| {
             tone[c]
                 .iter()
@@ -233,6 +252,7 @@ impl CurveLut {
     /// Curves sampled for display: x 0..1 across the analysed density span
     /// (thin to dense), y per channel.
     pub fn sample(&self, n: usize) -> Vec<[f32; 4]> {
+        assert!(n >= 2, "CurveLut::sample: n must be at least 2, got {n}");
         (0..n)
             .map(|i| {
                 let t = i as f64 / (n - 1) as f64;

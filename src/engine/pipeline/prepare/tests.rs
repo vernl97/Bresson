@@ -147,3 +147,67 @@ fn neon_log10_is_accurate_and_monotone() {
     eprintln!("neon log10: max error {worst:e} at {at:e}");
     assert!(worst < 1e-6, "max error {worst:e} at {at:e}");
 }
+
+// ---- module-boundary contract tests -----------------------------------
+
+fn density_with_base(base: [f32; 3]) -> crate::engine::pipeline::Negative {
+    let src = image(vec![[0.5, 0.4, 0.3]], 1);
+    super::prepare_density(&src, &Settings::default(), base)
+}
+
+#[test]
+#[should_panic(expected = "film base")]
+fn density_rejects_nan_base() {
+    let _ = density_with_base([f32::NAN, 0.7, 0.5]);
+}
+
+#[test]
+#[should_panic(expected = "film base")]
+fn density_rejects_zero_base() {
+    let _ = density_with_base([0.9, 0.0, 0.5]);
+}
+
+#[test]
+#[should_panic(expected = "film base")]
+fn density_rejects_negative_base() {
+    let _ = density_with_base([0.9, 0.7, -0.5]);
+}
+
+#[test]
+#[should_panic(expected = "film base")]
+fn density_rejects_infinite_base() {
+    let _ = density_with_base([0.9, 0.7, f32::INFINITY]);
+}
+
+#[test]
+fn zero_size_source_prepares_to_empty_negative() {
+    let src = SourceImage {
+        width: 0,
+        height: 0,
+        data: Vec::new(),
+        to_melissa: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        as_shot_wb: [1.0; 3],
+        is_raw: false,
+        info: Default::default(),
+    };
+    let neg = super::prepare_density(&src, &Settings::default(), [0.9, 0.7, 0.5]);
+    assert_eq!((neg.width, neg.height), (0, 0));
+    assert!(neg.data.is_empty());
+}
+
+#[test]
+fn nan_pixel_produces_finite_density() {
+    let src = image(vec![[f32::NAN, 0.5, 0.5], [0.1, 0.5, 0.9]], 2);
+    let neg = super::prepare_density(&src, &Settings::default(), [0.9, 0.7, 0.5]);
+    assert_eq!(neg.data.len(), 2);
+    assert!(
+        neg.data.iter().flatten().all(|v| v.is_finite()),
+        "{:?}",
+        neg.data
+    );
+}
+
+#[test]
+fn roll_base_of_no_frames_is_white() {
+    assert_eq!(super::roll_base(&[]), [1.0; 3]);
+}

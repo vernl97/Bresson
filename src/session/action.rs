@@ -196,5 +196,6 @@ impl Session {
             Action::ApplyMetadataToRoll(i) => self.apply_metadata_to_roll(i),
             Action::SaveAll => self.save_all(),
         }
+        self.debug_assert_invariants();
     }
 }

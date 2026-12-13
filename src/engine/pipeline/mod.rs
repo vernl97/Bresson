@@ -42,6 +42,17 @@ pub struct Negative {
 
 impl Negative {
     pub fn new(width: usize, height: usize, data: Vec<[f32; 3]>) -> Self {
+        let expected = width
+            .checked_mul(height)
+            .expect("Negative::new: width * height overflows usize");
+        assert_eq!(
+            data.len(),
+            expected,
+            "Negative::new: {}x{} frame needs {expected} pixels, got {}",
+            width,
+            height,
+            data.len()
+        );
         Self {
             width,
             height,

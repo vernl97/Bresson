@@ -78,6 +78,12 @@ impl Progress {
 
     pub fn finish(&mut self, n: usize) {
         self.done += n;
+        debug_assert!(
+            self.done <= self.total,
+            "Progress::finish: done ({}) exceeds total ({})",
+            self.done,
+            self.total
+        );
     }
 
     pub fn running(&self) -> bool {

@@ -227,13 +227,20 @@ fn writer() -> &'static std::sync::mpsc::Sender<SaveMsg> {
     })
 }
 
+static WRITE_ATOMIC_COUNTER: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// Write beside and rename, so a reader never sees a half-written sidecar.
-fn write_atomic(path: &Path, content: &str) -> Result<()> {
+/// The temp name carries the PID and an atomic counter so concurrent
+/// writes (or writers in different processes) never clobber one another's
+/// `.tmp` file.
+pub(super) fn write_atomic(path: &Path, content: &str) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let tmp = path.with_file_name(format!("{name}.tmp"));
+    let seq = WRITE_ATOMIC_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_file_name(format!("{name}.tmp-{}-{seq}", std::process::id()));
     std::fs::write(&tmp, content)?;
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
@@ -242,14 +249,16 @@ fn write_atomic(path: &Path, content: &str) -> Result<()> {
     Ok(())
 }
 
-/// `$NLP_CONFIG_DIR`, else the platform config folder. Test builds default
-/// to a per-process temp folder so they never touch the user's defaults.
+/// `$NLP_CONFIG_DIR`, else the platform config folder. Test builds always
+/// use a per-process temp folder — host `$NLP_CONFIG_DIR` is deliberately
+/// not read under `cfg(test)`, so a test run can never redirect its writes
+/// to the user's real config.
 pub(super) fn config_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    let d = std::env::temp_dir().join(format!("nlp-studio-test-{}", std::process::id()));
+    #[cfg(not(test))]
     let d = match std::env::var_os("NLP_CONFIG_DIR") {
         Some(d) => PathBuf::from(d),
-        None if cfg!(test) => {
-            std::env::temp_dir().join(format!("nlp-studio-test-{}", std::process::id()))
-        }
         None => dirs::config_dir()?.join("nlp-studio"),
     };
     std::fs::create_dir_all(&d).ok()?;

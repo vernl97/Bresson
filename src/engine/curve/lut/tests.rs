@@ -219,3 +219,55 @@ fn x4_bench_print() {
     }
     println!("speedup x{:.2}", dt_old / dt_new);
 }
+
+// ---- module-boundary contract tests -----------------------------------
+
+fn tone_tables() -> [Vec<f32>; 3] {
+    std::array::from_fn(|_| vec![0.0; LUT_SIZE])
+}
+
+#[test]
+#[should_panic(expected = "tone channel 1")]
+fn with_rejects_short_tone_channel() {
+    let mut tone = tone_tables();
+    tone[1] = vec![0.0; LUT_SIZE - 1];
+    let _ = CurveLut::with(tone, vec![0.0; LUT_SIZE], (0.0, 2.5));
+}
+
+#[test]
+#[should_panic(expected = "profile has 1 entries")]
+fn with_rejects_short_profile() {
+    let _ = CurveLut::with(tone_tables(), vec![0.0], (0.0, 2.5));
+}
+
+#[test]
+#[should_panic(expected = "lo < hi")]
+fn with_rejects_empty_view() {
+    let _ = CurveLut::with(tone_tables(), vec![0.0; LUT_SIZE], (1.0, 1.0));
+}
+
+#[test]
+#[should_panic(expected = "lo < hi")]
+fn with_rejects_reversed_view() {
+    let _ = CurveLut::with(tone_tables(), vec![0.0; LUT_SIZE], (2.5, 0.0));
+}
+
+#[test]
+#[should_panic(expected = "at least 2")]
+fn sample_rejects_no_points() {
+    let _ = CurveLut::negative_view().sample(0);
+}
+
+#[test]
+#[should_panic(expected = "at least 2")]
+fn sample_rejects_a_single_point() {
+    let _ = CurveLut::negative_view().sample(1);
+}
+
+#[test]
+fn sample_two_points_spans_the_view() {
+    let s = CurveLut::negative_view().sample(2);
+    assert_eq!(s.len(), 2);
+    assert_eq!(s[0][0], 0.0);
+    assert_eq!(s[1][0], 1.0);
+}

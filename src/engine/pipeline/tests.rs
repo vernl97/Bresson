@@ -9,6 +9,32 @@ use crate::engine::presets;
 use crate::engine::settings::{ImageType, OutputSpace, RollMode, Settings, WbMode};
 use crate::engine::sidecar::RollData;
 
+/// A uniquely named temp directory (tag + PID + atomic counter) removed
+/// on drop, so parallel or repeated tests never share a path and a
+/// failure still leaves zero temp files behind.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("{tag}_{}_{n}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn crosstalk_strength_blends_towards_identity() {
     let mut s = Settings::default();
@@ -408,10 +434,9 @@ fn gradients_stay_smooth_in_16_bit() {
 #[test]
 fn tagged_scans_read_in_their_profile() {
     let chart = crate::engine::testchart::negative(0.0);
-    let dir = std::env::temp_dir().join(format!("nlp_icc_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir::new("nlp_icc");
     let write = |name: &str, space: OutputSpace| {
-        let p = dir.join(name);
+        let p = dir.path().join(name);
         let (m, enc) = color::output_transform(space);
         let px: Vec<[f32; 3]> = chart
             .src
@@ -436,7 +461,6 @@ fn tagged_scans_read_in_their_profile() {
     };
     let adobe = write("adobe.tif", OutputSpace::AdobeRgb);
     let pro = write("prophoto.tif", OutputSpace::ProPhoto);
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(adobe.info.icc_trc && pro.info.icc_trc);
     let s = Settings::default();
     let density = |src: &SourceImage| prepare_negative(src, &s, resolve_base(src, &s, None));
@@ -478,10 +502,9 @@ fn tagged_scans_read_in_their_profile() {
 fn linear_scans_read_as_linear() {
     use crate::engine::settings::Source;
     let chart = crate::engine::testchart::negative(0.0);
-    let dir = std::env::temp_dir().join(format!("nlp_linear_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir::new("nlp_linear");
     let write = |name: &str, f: fn(f32) -> f32| {
-        let p = dir.join(name);
+        let p = dir.path().join(name);
         let px: Vec<[f32; 3]> = chart
             .src
             .data
@@ -505,7 +528,6 @@ fn linear_scans_read_as_linear() {
     };
     let encoded = write("encoded.tif", color::srgb_encode);
     let linear = write("linear.tif", |v| v);
-    let _ = std::fs::remove_dir_all(&dir);
     let density = |src: &SourceImage, source: Source| {
         let s = Settings {
             source,
@@ -807,9 +829,8 @@ fn hdr_gain_lifts_light_sources_only() {
 #[test]
 fn flat_field_removes_uneven_light() {
     use crate::engine::testchart::{flat_frame, measure, negative, vignette};
-    let dir = std::env::temp_dir().join(format!("nlp_flat_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let flat_path = dir.join("flat.tif");
+    let dir = TempDir::new("nlp_flat");
+    let flat_path = dir.path().join("flat.tif");
     let flat = flat_frame(0.35);
     let px: Vec<[f32; 3]> = flat
         .data
@@ -844,7 +865,6 @@ fn flat_field_removes_uneven_light() {
         measure(&chart, &convert_chart(&chart, s, &a, None))
     };
     let (m0, m1) = (run(&without), run(&with));
-    let _ = std::fs::remove_dir_all(&dir);
     eprintln!(
         "uneven light: tone-matched {:.2} -> {:.2}, neutral C* {:.2} -> {:.2} (max {:.2} -> {:.2})",
         m0.tone_matched_de,

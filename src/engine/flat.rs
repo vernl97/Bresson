@@ -77,6 +77,17 @@ impl FlatField {
 
     /// Apply to a source-sized buffer.
     pub fn apply(&self, data: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
+        let expected = w
+            .checked_mul(h)
+            .expect("FlatField::apply: width * height overflows usize");
+        assert_eq!(
+            data.len(),
+            expected,
+            "FlatField::apply: {}x{} buffer needs {expected} pixels, got {}",
+            w,
+            h,
+            data.len()
+        );
         if w == 0 || h == 0 || self.w == 0 || self.h == 0 {
             return data.to_vec();
         }
@@ -169,5 +180,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn unit_flat() -> FlatField {
+        FlatField {
+            w: 1,
+            h: 1,
+            gain: vec![[1.0; 3]],
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "FlatField::apply")]
+    fn apply_rejects_mismatched_buffer() {
+        let _ = unit_flat().apply(&[[0.0; 3]; 3], 2, 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "FlatField::apply")]
+    fn apply_rejects_nonempty_buffer_for_zero_size() {
+        let _ = unit_flat().apply(&[[0.0; 3]], 0, 5);
+    }
+
+    #[test]
+    #[should_panic(expected = "overflows")]
+    fn apply_rejects_overflowing_dimensions() {
+        let _ = unit_flat().apply(&[], usize::MAX, 2);
+    }
+
+    #[test]
+    fn apply_accepts_zero_size_edges() {
+        let empty = FlatField {
+            w: 0,
+            h: 0,
+            gain: Vec::new(),
+        };
+        assert!(empty.apply(&[], 0, 0).is_empty());
+        assert!(empty.apply(&[], 0, 5).is_empty());
+        assert!(unit_flat().apply(&[], 4, 0).is_empty());
     }
 }

@@ -9,7 +9,10 @@ use super::{
     Action, AutoConvert, ConvertDialog, Frame, GridFilter, ProxyState, RollDialog, RollPass,
     RollSummary, Screen, Session, SessionEvent, View, pick_cover, pick_leads, row_meta, time_ago,
 };
-use crate::engine::settings::{FilmMetadata, Source};
+use crate::engine::curve::ChannelLevels;
+use crate::engine::decode::SourceImage;
+use crate::engine::pipeline::{Analysis, AutoWb};
+use crate::engine::settings::{ExportSettings, FilmMetadata, Settings, Source};
 use crate::engine::sidecar::{Flag, RollInfo};
 
 fn fake_dir(tag: &str) -> PathBuf {
@@ -40,6 +43,51 @@ fn has_invalidate(ev: &[SessionEvent]) -> bool {
 fn has_committed(ev: &[SessionEvent], path: &Path) -> bool {
     ev.iter()
         .any(|e| matches!(e, SessionEvent::EditorCommitted { path: p } if p.as_path() == path))
+}
+fn synthetic_analysis() -> Analysis {
+    Analysis {
+        levels: [ChannelLevels {
+            lo: 0.1,
+            hi: 1.2,
+            mid: 0.6,
+            bow: 0.0,
+        }; 3],
+        auto_wb: AutoWb::default(),
+        base: [0.85, 0.60, 0.40],
+        key: Settings::default().analysis_key(),
+        ev: None,
+        axis: None,
+        skin: None,
+    }
+}
+fn src_image(width: usize) -> SourceImage {
+    SourceImage {
+        width,
+        height: 1,
+        data: vec![[0.0; 3]; width],
+        to_melissa: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        as_shot_wb: [1.0; 3],
+        is_raw: false,
+        info: Default::default(),
+    }
+}
+fn ticket(id: u64) -> ConvertTicket {
+    ConvertTicket {
+        id,
+        crop: [0.0; 4],
+        straighten: 0.0,
+        auto: false,
+    }
+}
+fn converted_frame(path: &Path, ticket_id: u64, width: usize) -> jobs::ConvertedFrame {
+    jobs::ConvertedFrame {
+        path: path.to_path_buf(),
+        ticket: ticket_id,
+        src: Arc::new(src_image(width)),
+        thumb: src_image(2),
+        analysis: synthetic_analysis(),
+        detected: None,
+    }
 }
 
 #[test]
@@ -365,6 +413,7 @@ fn conversion_tickets_and_source_change_headless() {
     assert_eq!(frames.len(), 1);
     assert!(frames[0].thumb.width <= THUMB_SIZE && frames[0].thumb.height <= THUMB_SIZE);
     s.frames[0].convert_ticket = None; // ticket moved on: result is stale
+    s.auto.progress.start(1); // the conversion was counted when it started
     s.on_converted(frames, roll, errors, auto);
     assert!(!s.frames[0].sc.is_converted());
     assert_eq!(s.frames[0].auto, AutoConvert::Queued);
@@ -455,4 +504,478 @@ fn pick_cover_and_row_meta() {
         ),
         "36 frames"
     );
+}
+
+#[test]
+fn history_limit_evicts_oldest_and_empty_stacks_are_noops() {
+    let dir = fake_dir("history-limit");
+    let mut s = session(&dir, &["a.tif"]);
+    let path_a = s.frames[0].path.clone();
+    // Empty stacks: every step is a quiet no-op returning false.
+    assert!(!s.history_step(true) && !s.history_step(false));
+    assert!(!s.history_step_for(&path_a, true));
+    assert!(!s.history_step_for(&path_a, false));
+    s.record(&[]); // an empty step is not recorded
+    assert!(!s.history_step(true));
+    s.dispatch(Action::Undo);
+    s.dispatch(Action::Redo);
+    assert_eq!(s.frames[0].sc.settings.brightness, 0.0);
+    // 205 recorded edits: only the newest 200 steps survive (LIMIT).
+    for _ in 0..205 {
+        s.record(&[0]);
+        s.frames[0].sc.settings.brightness += 1.0;
+    }
+    assert_eq!(s.frames[0].sc.settings.brightness, 205.0);
+    let mut undos = 0;
+    while s.history_step(true) {
+        undos += 1;
+    }
+    assert_eq!(undos, 200);
+    assert_eq!(s.frames[0].sc.settings.brightness, 5.0); // oldest 5 evicted
+    assert!(!s.history_step(true));
+    let mut redos = 0;
+    while s.history_step(false) {
+        redos += 1;
+    }
+    assert_eq!(redos, 200);
+    assert_eq!(s.frames[0].sc.settings.brightness, 205.0);
+    assert!(!s.history_step(false));
+}
+
+#[test]
+fn history_steps_for_gone_frames_are_clean_noops() {
+    let dir = fake_dir("history-gone");
+    // Per-frame step whose frame left: entry consumed, no inverse pushed.
+    let mut s = session(&dir, &["a.tif"]);
+    let path = s.frames[0].path.clone();
+    s.record(&[0]);
+    s.frames[0].sc.settings.brightness = 9.0;
+    s.frames.pop();
+    assert!(!s.history_step_for(&path, true));
+    assert!(!s.history_step(true) && !s.history_step(false));
+    // Whole step whose frames left: nothing restored, nothing re-queued.
+    let mut s = session(&dir, &["a.tif"]);
+    s.record(&[0]);
+    s.frames[0].sc.settings.brightness = 9.0;
+    s.frames.pop();
+    assert!(!s.history_step(true));
+    assert!(!s.history_step(false) && !s.history_step(true));
+}
+
+#[test]
+fn load_frames_and_close_to_projects_reset_frame_bound_state() {
+    let dir = make_dir("load-reset");
+    let dir2 = make_dir("load-reset-2");
+    let mut s = session(&dir, &["a.tif", "b.tif"]);
+    let paths: Vec<PathBuf> = s.frames.iter().map(|f| f.path.clone()).collect();
+    s.selected.insert(0);
+    s.selected.insert(1);
+    s.active = Some(1);
+    s.anchor = Some(0);
+    s.editor_path = Some(paths[1].clone());
+    s.editor_committed = Some(s.frames[1].sc.settings.clone());
+    s.view = View::Editor;
+    s.filter = GridFilter::Picks;
+    s.convert_dialog = Some(ConvertDialog {
+        targets: vec![0],
+        as_roll: false,
+        settings: Default::default(),
+    });
+    s.exposure_prompt = Some((Vec::new(), 1.5));
+    s.export_targets = Some(vec![0]);
+    s.roll.dialog = Some(RollDialog {
+        dir: dir.clone(),
+        info: RollInfo::default(),
+        new: false,
+        source: None,
+    });
+    s.record(&[0]);
+    s.frames[0].dirty_since = Some(s.time);
+    s.auto.queued_since = Some(1.0);
+    s.auto.roll_pass = RollPass::Running;
+    s.auto.exposure_note = Some(2.0);
+    s.auto.progress.start(2);
+    s.auto.read_failures.push("a.tif".into());
+    s.auto.export_waiting.push((
+        paths[0].clone(),
+        dir.join("out.jpg"),
+        ExportSettings::default(),
+    ));
+    s.export_progress.start(1);
+    let _ = s.take_events();
+    s.load_frames(vec![dir2.join("x.tif"), dir2.join("y.tif")], &dir2);
+    assert_eq!(s.frames.len(), 2);
+    assert_eq!(s.frames[0].path, dir2.join("x.tif"));
+    assert_eq!(s.frames[1].path, dir2.join("y.tif"));
+    assert!(s.selected.is_empty() && s.active.is_none() && s.anchor.is_none());
+    assert!(s.editor_path.is_none() && s.editor_committed.is_none());
+    assert_eq!(s.view, View::Folder);
+    assert_eq!(s.filter, GridFilter::All);
+    assert!(s.convert_dialog.is_none() && s.exposure_prompt.is_none());
+    assert!(s.export_targets.is_none() && s.roll.dialog.is_none());
+    assert!(!s.history_step(true) && !s.history_step(false));
+    assert!(s.auto.queued_since.is_none());
+    assert_eq!(s.auto.roll_pass, RollPass::Waiting);
+    assert!(s.auto.exposure_note.is_none() && s.auto.read_failures.is_empty());
+    assert!(s.auto.export_waiting.is_empty());
+    assert_eq!((s.auto.progress.total, s.auto.progress.done), (0, 0));
+    // The waiting export was counted out, so its bar has ended.
+    assert_eq!((s.export_progress.total, s.export_progress.done), (1, 1));
+    assert!(!s.export_progress.running());
+    let ev = s.take_events();
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SessionEvent::ClearAllFrameTextures))
+    );
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SessionEvent::EditorClosed { reset: true }))
+    );
+    // Closing to Projects makes the same reset, history and auto included.
+    let path_x = s.frames[0].path.clone();
+    s.selected.insert(0);
+    s.active = Some(0);
+    s.anchor = Some(0);
+    s.editor_path = Some(path_x.clone());
+    s.editor_committed = Some(s.frames[0].sc.settings.clone());
+    s.record(&[0]);
+    s.auto.queued_since = Some(3.0);
+    s.auto.roll_pass = RollPass::Running;
+    s.auto.exposure_note = Some(1.0);
+    s.auto.read_failures.push("x.tif".into());
+    s.auto
+        .export_waiting
+        .push((path_x, dir2.join("out.jpg"), ExportSettings::default()));
+    s.export_progress.start(1);
+    s.defaults.projects.push(dir2.clone());
+    s.single_mode = true;
+    let _ = s.take_events();
+    s.dispatch(Action::CloseToProjects);
+    assert!(s.frames.is_empty());
+    assert!(s.selected.is_empty() && s.active.is_none() && s.anchor.is_none());
+    assert!(s.editor_path.is_none() && s.editor_committed.is_none());
+    assert!(!s.single_mode);
+    assert!(!s.history_step(true) && !s.history_step(false));
+    assert!(s.auto.queued_since.is_none());
+    assert_eq!(s.auto.roll_pass, RollPass::Waiting);
+    assert!(s.auto.exposure_note.is_none() && s.auto.read_failures.is_empty());
+    assert!(s.auto.export_waiting.is_empty());
+    assert_eq!((s.auto.progress.total, s.auto.progress.done), (0, 0));
+    // The finished load batch was reset by `start`, then counted out again.
+    assert_eq!((s.export_progress.total, s.export_progress.done), (1, 1));
+    assert_eq!(s.screen(), Screen::Projects);
+    let ev = s.take_events();
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SessionEvent::EditorClosed { reset: true }))
+    );
+    cleanup(&dir);
+    cleanup(&dir2);
+}
+
+#[test]
+fn leave_editor_single_mode_clears_anchor() {
+    let dir = make_dir("leave-single");
+    let mut s = session(&dir, &["a.tif", "b.tif"]);
+    s.single_mode = true;
+    s.selected.insert(0);
+    s.active = Some(0);
+    s.anchor = Some(0);
+    s.editor_path = Some(s.frames[0].path.clone());
+    s.editor_committed = Some(s.frames[0].sc.settings.clone());
+    s.view = View::Editor;
+    let _ = s.take_events();
+    s.dispatch(Action::LeaveEditor);
+    assert!(s.frames.is_empty());
+    assert!(s.selected.is_empty() && s.active.is_none() && s.anchor.is_none());
+    assert!(!s.single_mode);
+    assert!(s.editor_path.is_none() && s.editor_committed.is_none());
+    assert_eq!(s.screen(), Screen::Welcome);
+    let ev = s.take_events();
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, SessionEvent::EditorClosed { reset: true }))
+    );
+    cleanup(&dir);
+}
+
+#[test]
+fn open_editor_retry_reloads_only_when_asked() {
+    let dir = fake_dir("editor-retry");
+    let mut s = session(&dir, &["a.tif", "b.tif"]);
+    let paths: Vec<PathBuf> = s.frames.iter().map(|f| f.path.clone()).collect();
+    let committed0 = s.frames[0].sc.settings.clone();
+    s.open_editor(0, false);
+    let ev = s.take_events();
+    assert!(ev.iter().any(
+        |e| matches!(e, SessionEvent::EditorOpened { path, retry_load: false } if path == &paths[0])
+    ));
+    s.open_editor(0, false); // same frame, no retry asked: no reopen
+    let ev = s.take_events();
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, SessionEvent::EditorOpened { .. }))
+    );
+    s.open_editor(0, true); // same frame, retry asked: reload the preview
+    let ev = s.take_events();
+    assert!(ev.iter().any(
+        |e| matches!(e, SessionEvent::EditorOpened { path, retry_load: true } if path == &paths[0])
+    ));
+    assert_eq!(s.editor_committed, Some(committed0));
+    assert_eq!(s.active, Some(0));
+    assert_eq!(s.sel_vec(), vec![0]);
+    s.open_editor(1, true); // a different frame opens fresh, not as a retry
+    let ev = s.take_events();
+    assert!(ev.iter().any(
+        |e| matches!(e, SessionEvent::EditorOpened { path, retry_load: false } if path == &paths[1])
+    ));
+    assert_eq!(s.editor_path.as_deref(), Some(paths[1].as_path()));
+    s.debug_assert_invariants();
+}
+
+#[test]
+fn goto_frame_with_fewer_than_two_frames_is_a_noop() {
+    let mut empty = Session::headless();
+    empty.dispatch(Action::GotoFrame {
+        current: 0,
+        delta: 1,
+    });
+    empty.dispatch(Action::GotoFrame {
+        current: 5,
+        delta: -1,
+    });
+    assert!(empty.frames.is_empty() && empty.editor_path.is_none());
+    empty.debug_assert_invariants();
+    let dir2 = make_dir("goto-one");
+    let mut s = session(&dir2, &["a.tif"]);
+    let path = s.frames[0].path.clone();
+    s.view = View::Editor;
+    s.editor_path = Some(path.clone());
+    s.editor_committed = Some(s.frames[0].sc.settings.clone());
+    s.selected.insert(0);
+    s.active = Some(0);
+    s.anchor = Some(0);
+    for delta in [1, -1, 0, 7] {
+        s.dispatch(Action::GotoFrame { current: 0, delta });
+        assert_eq!(s.editor_path.as_deref(), Some(path.as_path()));
+        assert_eq!(s.sel_vec(), vec![0]);
+        assert_eq!(s.active, Some(0));
+        assert_eq!(s.view, View::Editor);
+    }
+    // With a second frame the same dispatch does move (and wraps).
+    s.frames.push(frame(&dir2, "b.tif"));
+    s.dispatch(Action::GotoFrame {
+        current: 0,
+        delta: 1,
+    });
+    assert_eq!(s.editor_path.as_deref(), Some(s.frames[1].path.as_path()));
+    assert_eq!(s.sel_vec(), vec![1]);
+    cleanup(&dir2);
+}
+
+#[test]
+fn export_dialog_empty_is_noop_and_duplicate_exporting_is_skipped() {
+    let dir = make_dir("export-dup");
+    let mut s = session(&dir, &["a.tif", "b.tif"]);
+    for f in &mut s.frames {
+        f.sc.analysis = Some(synthetic_analysis());
+    }
+    s.dispatch(Action::OpenExportDialog(Vec::new()));
+    assert!(s.export_targets.is_none());
+    s.dispatch(Action::OpenExportDialog(vec![0]));
+    assert_eq!(s.export_targets, Some(vec![0]));
+    s.dispatch(Action::OpenExportDialog(Vec::new())); // empty never clears
+    assert_eq!(s.export_targets, Some(vec![0]));
+    s.dispatch(Action::ConfirmExport {
+        targets: vec![0, 0],
+        settings: ExportSettings::default(),
+    });
+    assert!(s.export_targets.is_none());
+    assert!(s.frames[0].exporting && !s.frames[1].exporting);
+    assert_eq!((s.export_progress.total, s.export_progress.done), (1, 0));
+    assert_eq!(s.exports_running, 1);
+    assert!(s.export_queue.is_empty());
+    s.dispatch(Action::ConfirmExport {
+        targets: vec![0],
+        settings: ExportSettings::default(),
+    }); // already exporting: skipped, not counted again
+    assert_eq!((s.export_progress.total, s.export_progress.done), (1, 0));
+    assert_eq!(s.exports_running, 1);
+    cleanup(&dir);
+}
+
+#[test]
+fn pump_exports_counts_out_gone_frames() {
+    let dir = fake_dir("export-pump");
+    let mut s = session(&dir, &["a.tif"]);
+    let present = s.frames[0].path.clone();
+    s.export_progress.start(2);
+    s.export_queue.push_back((
+        dir.join("gone.tif"),
+        dir.join("gone.jpg"),
+        ExportSettings::default(),
+    ));
+    s.export_queue
+        .push_back((present, dir.join("a.jpg"), ExportSettings::default()));
+    s.pump_exports();
+    assert!(s.export_queue.is_empty());
+    assert_eq!((s.export_progress.total, s.export_progress.done), (2, 1));
+    assert!(s.export_progress.running());
+    assert_eq!(s.exports_running, 1);
+    let mut s = session(&dir, &["a.tif"]);
+    s.export_progress.start(1);
+    s.export_queue.push_back((
+        dir.join("gone.tif"),
+        dir.join("gone.jpg"),
+        ExportSettings::default(),
+    ));
+    s.pump_exports();
+    assert!(s.export_queue.is_empty());
+    assert_eq!((s.export_progress.total, s.export_progress.done), (1, 1));
+    assert!(!s.export_progress.running());
+    assert_eq!(s.exports_running, 0);
+}
+
+#[test]
+fn flush_waiting_exports_routes_by_frame_state() {
+    let dir = fake_dir("export-flush");
+    let mut s = session(&dir, &["conv.tif", "failed.tif", "pending.tif"]);
+    let paths: Vec<PathBuf> = s.frames.iter().map(|f| f.path.clone()).collect();
+    s.frames[0].sc.analysis = Some(synthetic_analysis());
+    s.frames[0].exporting = true;
+    s.frames[1].proxy = ProxyState::Failed("boom".into());
+    s.frames[1].exporting = true;
+    s.frames[2].proxy = ProxyState::Ready(Arc::new(src_image(2)));
+    s.frames[2].exporting = true;
+    let ex = ExportSettings::default();
+    s.auto
+        .export_waiting
+        .push((paths[0].clone(), dir.join("conv.jpg"), ex.clone()));
+    s.auto
+        .export_waiting
+        .push((paths[1].clone(), dir.join("failed.jpg"), ex.clone()));
+    s.auto
+        .export_waiting
+        .push((paths[2].clone(), dir.join("pending.jpg"), ex.clone()));
+    s.auto
+        .export_waiting
+        .push((dir.join("gone.tif"), dir.join("gone.jpg"), ex));
+    s.export_progress.start(4);
+    s.flush_waiting_exports();
+    // Only the still-unconverted frame keeps waiting.
+    assert_eq!(s.auto.export_waiting.len(), 1);
+    assert_eq!(s.auto.export_waiting[0].0, paths[2]);
+    assert!(s.frames[0].exporting); // converted: handed to the pool
+    assert_eq!(s.exports_running, 1);
+    assert!(s.export_queue.is_empty());
+    assert!(!s.frames[1].exporting); // failed read: counted out
+    assert!(s.frames[2].exporting);
+    // Failed + gone counted out; converted still in flight; pending waiting.
+    assert_eq!((s.export_progress.total, s.export_progress.done), (4, 2));
+}
+
+#[test]
+fn stale_conversion_cancels_waiting_exports_unless_requeued() {
+    let dir = fake_dir("export-stale");
+    let mut s = session(&dir, &["a.tif"]);
+    let path = s.frames[0].path.clone();
+    s.frames[0].auto = AutoConvert::Off;
+    s.frames[0].exporting = true;
+    s.auto
+        .export_waiting
+        .push((path.clone(), dir.join("a.jpg"), ExportSettings::default()));
+    s.export_progress.start(1);
+    s.frames[0].convert_ticket = Some(ticket(42)); // newer work in flight
+    s.stale_conversion(0);
+    assert_eq!(s.auto.export_waiting.len(), 1);
+    assert!(s.frames[0].exporting);
+    assert_eq!(s.export_progress.done, 0);
+    s.frames[0].convert_ticket = None;
+    s.stale_conversion(0);
+    assert!(s.auto.export_waiting.is_empty());
+    assert!(!s.frames[0].exporting);
+    assert_eq!((s.export_progress.total, s.export_progress.done), (1, 1));
+    assert!(
+        s.toasts
+            .iter()
+            .any(|t| t.error && t.text.contains("Cancelled the export"))
+    );
+    // An automatically-converting frame re-queues instead of cancelling.
+    let mut s = session(&dir, &["b.tif"]);
+    let path = s.frames[0].path.clone();
+    assert_eq!(s.frames[0].auto, AutoConvert::On);
+    s.frames[0].proxy = ProxyState::Ready(Arc::new(src_image(2)));
+    s.frames[0].exporting = true;
+    s.auto
+        .export_waiting
+        .push((path, dir.join("b.jpg"), ExportSettings::default()));
+    s.export_progress.start(1);
+    s.stale_conversion(0);
+    assert_eq!(s.frames[0].auto, AutoConvert::Queued);
+    assert_eq!(s.auto.export_waiting.len(), 1);
+    assert!(s.frames[0].exporting);
+    assert_eq!(s.export_progress.done, 0);
+}
+
+#[test]
+fn on_converted_mixed_valid_stale_and_error_tickets() {
+    let dir = make_dir("converted-mixed");
+    let mut s = session(&dir, &["a.tif", "b.tif", "c.tif", "d.tif", "e.tif"]);
+    let paths: Vec<PathBuf> = s.frames.iter().map(|f| f.path.clone()).collect();
+    s.frames[0].convert_ticket = Some(ticket(101)); // valid
+    s.frames[1].convert_ticket = Some(ticket(999)); // newer ticket: stale result
+    s.frames[2].convert_ticket = Some(ticket(201)); // error for old ticket 200
+    s.frames[3].convert_ticket = Some(ticket(300)); // error, proxy already Ready
+    s.frames[3].proxy = ProxyState::Ready(Arc::new(src_image(7)));
+    s.frames[4].convert_ticket = Some(ticket(400)); // valid, proxy already Ready
+    s.frames[4].proxy = ProxyState::Ready(Arc::new(src_image(7)));
+    let frames = vec![
+        converted_frame(&paths[0], 101, 3),
+        converted_frame(&paths[1], 102, 4),
+        converted_frame(&paths[4], 400, 9),
+    ];
+    let errors = vec![
+        jobs::ConvertError {
+            path: paths[2].clone(),
+            ticket: 200,
+            message: "boom c".into(),
+        },
+        jobs::ConvertError {
+            path: paths[3].clone(),
+            ticket: 300,
+            message: "boom d".into(),
+        },
+    ];
+    s.auto.progress.start(5);
+    s.on_converted(frames, None, errors, false);
+    assert_eq!((s.auto.progress.total, s.auto.progress.done), (5, 5));
+    // Valid ticket: applied, ticket consumed, proxy refreshed.
+    assert!(s.frames[0].sc.analysis.is_some());
+    assert!(s.frames[0].convert_ticket.is_none());
+    assert_eq!(s.frames[0].proxy().map(|p| p.width), Some(3));
+    // Stale ticket: analysis not applied and the newer ticket survives;
+    // the returned proxy image is still adopted.
+    assert!(s.frames[1].sc.analysis.is_none());
+    assert_eq!(s.frames[1].convert_ticket.map(|t| t.id), Some(999));
+    assert_eq!(s.frames[1].proxy().map(|p| p.width), Some(4));
+    // Error for an old ticket: newer ticket kept, proxy marked failed.
+    assert_eq!(s.frames[2].convert_ticket.map(|t| t.id), Some(201));
+    assert!(matches!(&s.frames[2].proxy, ProxyState::Failed(m) if m == "boom c"));
+    assert!(s.frames[2].sc.analysis.is_none());
+    // Error for the live ticket: ticket consumed, Ready proxy untouched.
+    assert!(s.frames[3].convert_ticket.is_none());
+    assert_eq!(s.frames[3].proxy().map(|p| p.width), Some(7));
+    assert!(s.frames[3].sc.analysis.is_none());
+    // Valid ticket with a Ready proxy: analysis applied, proxy untouched.
+    assert!(s.frames[4].sc.analysis.is_some());
+    assert!(s.frames[4].convert_ticket.is_none());
+    assert_eq!(s.frames[4].proxy().map(|p| p.width), Some(7));
+    assert!(s.toasts.iter().any(|t| t.error && t.text == "boom c"));
+    assert!(s.toasts.iter().any(|t| t.error && t.text == "boom d"));
+    assert!(
+        s.toasts
+            .iter()
+            .any(|t| !t.error && t.text == "Converted 2 frame(s)")
+    );
+    cleanup(&dir);
 }

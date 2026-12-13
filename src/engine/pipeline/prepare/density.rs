@@ -135,6 +135,12 @@ fn density_transform<const EDIT: bool, const MONO: bool>(
 /// when geometry already copied it, and four pixels are `log10`ed at a time on
 /// NEON; the arithmetic matches the scalar form up to float rounding.
 pub fn prepare_density(src: &SourceImage, s: &Settings, base: [f32; 3]) -> Negative {
+    for (c, &v) in base.iter().enumerate() {
+        assert!(
+            v.is_finite() && v > 0.0,
+            "prepare_density: film base channel {c} must be finite and > 0, got {v:?}"
+        );
+    }
     let mut buf: Cow<'_, [[f32; 3]]> = Cow::Borrowed(&src.data[..]);
     if let Some(f) = s.flat_field.as_deref().and_then(crate::engine::flat::get) {
         buf = Cow::Owned(f.apply(&buf, src.width, src.height));
@@ -198,6 +204,21 @@ pub fn prepare_density(src: &SourceImage, s: &Settings, base: [f32; 3]) -> Negat
         m,
         mono: std::array::from_fn(|c| yw[0] * m[0][c] + yw[1] * m[1][c] + yw[2] * m[2][c]),
     };
+    assert!(
+        k.log_level.is_finite()
+            && k.to_lin
+                .iter()
+                .flatten()
+                .chain(k.m.iter().flatten())
+                .chain(k.mono.iter())
+                .all(|v| v.is_finite()),
+        "prepare_density: folded density transform must be finite, \
+         got to_lin {:?}, m {:?}, mono {:?}, log_level {:?}",
+        k.to_lin,
+        k.m,
+        k.mono,
+        k.log_level
+    );
     let data = match (edit_only, s.is_monochrome()) {
         (true, _) => density_transform::<true, false>(&k, d),
         (false, true) => density_transform::<false, true>(&k, d),
