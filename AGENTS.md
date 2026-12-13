@@ -3,7 +3,8 @@
 Rust egui GUI + headless CLI for converting/editing film negatives.
 Single binary crate. Read `ARCHITECTURE.md` for the canonical system
 structure and `docs/conversion-engine.md` before engine changes; keep
-both in step with them.
+both in step with them. `ARCHITECTURE.md` §7 covers security/trust
+boundaries; the hard constraints below are the operational rulebook.
 
 ## Directory map
 
