@@ -34,6 +34,14 @@ impl RenderedImage {
     }
 }
 
+/// Unmultiplied RGBA8 pixel buffer (overlays such as clipping or dodge/burn).
+#[derive(Clone, Debug)]
+pub struct RgbaImage {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
     Folder,

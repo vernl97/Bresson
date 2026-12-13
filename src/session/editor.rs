@@ -95,9 +95,78 @@ impl Session {
         }
     }
 
+    /// Begin an interactive edit transaction on frame `i` (e.g. slider drag
+    /// start or modal edit). Captures the baseline settings so subsequent
+    /// [`Self::preview_edit`] calls update live without recording history, and
+    /// [`Self::commit_edit`] records a single undo step.
+    pub fn begin_edit(&mut self, i: usize) {
+        if let Some(f) = self.frames.get(i) {
+            self.edit_tx = Some((f.path.clone(), f.sc.settings.clone()));
+        }
+    }
+
+    /// Apply a live preview settings update during an edit gesture without
+    /// pushing an undo step. Returns whether the settings changed.
+    pub fn preview_edit(&mut self, i: usize, s: Settings) -> bool {
+        let Some(f) = self.frames.get(i) else {
+            return false;
+        };
+        let before = f.sc.settings.clone();
+        self.apply_editor_change(i, &before, s)
+    }
+
+    /// Commit an edit on frame `i` and record a single undo step from the
+    /// active transaction baseline (or `editor_committed` / current settings).
+    /// Returns whether the frame changed.
+    pub fn commit_edit(&mut self, i: usize, s: Settings) -> bool {
+        let Some(f) = self.frames.get(i) else {
+            return false;
+        };
+        let path = f.path.clone();
+        let baseline = self
+            .edit_tx
+            .take()
+            .filter(|(p, _)| *p == path)
+            .map(|(_, b)| b)
+            .or_else(|| {
+                (self.editor_path.as_ref() == Some(&path))
+                    .then(|| self.editor_committed.clone())
+                    .flatten()
+            })
+            .unwrap_or_else(|| f.sc.settings.clone());
+        let changed = self.apply_editor_change(i, &f.sc.settings.clone(), s);
+        let cur = self.frames[i].sc.settings.clone();
+        if baseline != cur {
+            self.history.push(vec![(path.clone(), baseline)]);
+            if self.editor_path.as_ref() == Some(&path) {
+                self.editor_committed = Some(cur);
+            }
+            self.push_event(SessionEvent::InvalidateEditor);
+            true
+        } else {
+            changed
+        }
+    }
+
+    /// Cancel an active edit transaction, restoring the baseline settings.
+    pub fn cancel_edit(&mut self) {
+        let Some((path, baseline)) = self.edit_tx.take() else {
+            return;
+        };
+        if let Some(i) = self.index_of(&path) {
+            self.frames[i].sc.settings = baseline.clone();
+            self.mark_changed(i);
+            if self.editor_path.as_ref() == Some(&path) {
+                self.editor_committed = Some(baseline);
+            }
+            self.push_event(SessionEvent::InvalidateEditor);
+        }
+    }
+
     /// Save the open editor frame and return to the folder (or, for a lone
     /// image, to the welcome screen).
     pub fn leave_editor(&mut self) {
+        self.edit_tx = None;
         if let Some(i) = self.editor_index() {
             self.save_frame(i);
         }

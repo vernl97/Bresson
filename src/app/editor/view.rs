@@ -21,7 +21,7 @@ impl NlpApp {
         }
         self.session.track_editor_history(i, pointer_down);
         self.update_preview(&ctx, i, pointer_down);
-        if self.editor.preview.dirty {
+        if self.editor.preview.engine.dirty {
             ctx.request_repaint();
         }
 
@@ -104,7 +104,7 @@ impl NlpApp {
 
         if self.session.editor_index() == Some(i) && self.editor.crop().is_none() {
             if self.session.apply_editor_change(i, &before, s) {
-                self.editor.preview.dirty = true;
+                self.editor.preview.engine.dirty = true;
             }
         } else if self.session.editor_index() == Some(i) {
             // In crop mode only geometry-independent edits apply directly.
@@ -112,7 +112,7 @@ impl NlpApp {
             s2.crop = before.crop;
             s2.straighten = before.straighten;
             if self.session.apply_editor_change(i, &before, s2) {
-                self.editor.preview.dirty = true;
+                self.editor.preview.engine.dirty = true;
             }
         }
 

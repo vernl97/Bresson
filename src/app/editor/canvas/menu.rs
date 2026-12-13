@@ -35,7 +35,7 @@ impl NlpApp {
                 index: i,
                 clockwise: false,
             });
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
             ui.close();
         }
         if ui.button("Rotate right").clicked() {
@@ -43,12 +43,12 @@ impl NlpApp {
                 index: i,
                 clockwise: true,
             });
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
             ui.close();
         }
         if ui.button("Flip horizontally").clicked() {
             self.dispatch(Action::FlipFrameHorizontal(i));
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
             ui.close();
         }
         ui.separator();
@@ -64,20 +64,20 @@ impl NlpApp {
         if widgets::checkbox(ui, &mut self.editor.before.clone(), "Before / after").clicked() {
             self.editor.before = !self.editor.before;
             self.editor.split = false;
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
             ui.close();
         }
         if widgets::checkbox(ui, &mut self.editor.split.clone(), "Split view").clicked() {
             self.editor.split = !self.editor.split;
             self.editor.before = false;
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
             ui.close();
         }
         if converted
             && widgets::checkbox(ui, &mut self.editor.clip_view.clone(), "Show clipping").clicked()
         {
             self.editor.clip_view = !self.editor.clip_view;
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
             ui.close();
         }
         if ui
@@ -97,12 +97,13 @@ impl NlpApp {
         }
         ui.separator();
         if ui.button("Reset edits").clicked() {
-            let before = self.session.frames[i].sc.settings.clone();
-            let mut s = before.clone();
+            let mut s = self.session.frames[i].sc.settings.clone();
             self.session.reset_edits(i, &mut s);
-            if self.session.apply_editor_change(i, &before, s) {
-                self.editor.preview.dirty = true;
-            }
+            self.dispatch(Action::CommitEdit {
+                index: i,
+                settings: s,
+            });
+            self.editor.preview.engine.dirty = true;
             ui.close();
         }
     }
@@ -112,7 +113,7 @@ impl NlpApp {
         let mut s = before.clone();
         match pick {
             Pick::WhiteBalance => {
-                let Some(neg) = &self.editor.preview.neg else {
+                let Some(neg) = &self.editor.preview.engine.neg else {
                     return;
                 };
                 let f = &self.session.frames[i];
@@ -152,7 +153,7 @@ impl NlpApp {
             }
         }
         if self.session.apply_editor_change(i, &before, s) {
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
         }
     }
 }

@@ -507,6 +507,51 @@ fn pick_cover_and_row_meta() {
 }
 
 #[test]
+fn edit_transactions_preview_commit_and_cancel() {
+    let dir = fake_dir("edit-tx");
+    let mut s = session(&dir, &["a.tif"]);
+    let path = s.frames[0].path.clone();
+    s.open_editor(0, false);
+    let _ = s.take_events();
+
+    // Begin -> multiple live previews -> Commit records a single undo step from baseline.
+    s.dispatch(Action::BeginEdit { index: 0 });
+    let mut mid = s.frames[0].sc.settings.clone();
+    mid.brightness = 10.0;
+    s.dispatch(Action::PreviewEdit {
+        index: 0,
+        settings: mid.clone(),
+    });
+    assert_eq!(s.frames[0].sc.settings.brightness, 10.0);
+    // PreviewEdit does not push an undo step yet.
+    assert!(!s.history_step(true));
+
+    mid.brightness = 25.0;
+    s.dispatch(Action::CommitEdit {
+        index: 0,
+        settings: mid,
+    });
+    assert_eq!(s.frames[0].sc.settings.brightness, 25.0);
+    assert!(has_invalidate(&s.take_events()));
+    // One undo returns straight to baseline (0.0), skipping the 10.0 preview.
+    assert!(s.history_step_for(&path, true));
+    assert_eq!(s.frames[0].sc.settings.brightness, 0.0);
+
+    // Begin -> PreviewEdit -> CancelEdit restores baseline without recording undo.
+    s.dispatch(Action::BeginEdit { index: 0 });
+    let mut draft = s.frames[0].sc.settings.clone();
+    draft.contrast = 33.0;
+    s.dispatch(Action::PreviewEdit {
+        index: 0,
+        settings: draft,
+    });
+    assert_eq!(s.frames[0].sc.settings.contrast, 33.0);
+    s.dispatch(Action::CancelEdit);
+    assert_eq!(s.frames[0].sc.settings.contrast, 0.0);
+    assert!(has_invalidate(&s.take_events()));
+}
+
+#[test]
 fn history_limit_evicts_oldest_and_empty_stacks_are_noops() {
     let dir = fake_dir("history-limit");
     let mut s = session(&dir, &["a.tif"]);

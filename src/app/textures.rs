@@ -113,3 +113,7 @@ impl TextureStore {
 pub fn from_rendered_image(img: RenderedImage) -> egui::ColorImage {
     egui::ColorImage::from_rgb([img.width, img.height], &img.rgb)
 }
+
+pub fn from_rgba_image(img: crate::session::RgbaImage) -> egui::ColorImage {
+    egui::ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.rgba)
+}

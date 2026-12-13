@@ -22,7 +22,7 @@ impl NlpApp {
         if self.editor.before || self.editor.split {
             self.editor.before = false;
             self.editor.split = false;
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
         }
         self.editor.set_tool(Tool::Heal(HealEdit::default()));
     }
@@ -32,9 +32,8 @@ impl NlpApp {
         let Some(h) = self.editor.heal_mut() else {
             return;
         };
-        let k = if larger { SIZE_STEP } else { 1.0 / SIZE_STEP };
-        h.radius = (h.radius * k).clamp(MIN_RADIUS, MAX_RADIUS);
-        let (radius, selected) = (h.radius, h.selected);
+        let radius = h.step_size(larger);
+        let selected = h.selected;
         if let Some(n) = selected {
             self.edit_spots(i, |spots| {
                 if let Some(spot) = spots.get_mut(n) {

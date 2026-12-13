@@ -28,8 +28,8 @@ impl NlpApp {
         );
         let full_uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         match (
-            &self.editor.preview.gpu_neg,
-            &self.editor.preview.gpu_view,
+            &self.editor.preview.engine.gpu_neg,
+            &self.editor.preview.engine.gpu_view,
             &self.editor.preview.tex,
         ) {
             (Some(n), Some(v), _) if self.gpu => {
@@ -45,14 +45,14 @@ impl NlpApp {
         }
         let split = !cropping
             && (self.editor.preview.before_tex.is_some()
-                || self.editor.preview.gpu_before.is_some());
+                || self.editor.preview.engine.gpu_before.is_some());
         if split {
             let k = self.editor.split_pos;
             let x = rect.left() + rect.width() * k;
             let left = Rect::from_min_max(rect.min, pos2(x, rect.bottom()));
             match (
-                &self.editor.preview.gpu_neg,
-                &self.editor.preview.gpu_before,
+                &self.editor.preview.engine.gpu_neg,
+                &self.editor.preview.engine.gpu_before,
                 &self.editor.preview.before_tex,
             ) {
                 (Some(n), Some(b), _) => {
@@ -99,14 +99,14 @@ impl NlpApp {
 
     /// "RGB 231 220 198 · D 0.42 0.51 0.63" at (u, v) of the preview.
     pub(super) fn readout(&self, u: f32, v: f32) -> Option<String> {
-        let [w, h] = self.editor.preview.px_size;
-        if self.editor.preview.px.len() != w * h || w == 0 {
+        let [w, h] = self.editor.preview.engine.px_size;
+        if self.editor.preview.engine.px.len() != w * h || w == 0 {
             return None;
         }
-        let rgb = sample(&self.editor.preview.px, w, h, u, v, 1)
+        let rgb = sample(&self.editor.preview.engine.px, w, h, u, v, 1)
             .map(|c| (c.clamp(0.0, 1.0) * 255.0).round());
         let mut text = format!("RGB {} {} {}", rgb[0], rgb[1], rgb[2]);
-        if let Some(neg) = &self.editor.preview.neg {
+        if let Some(neg) = &self.editor.preview.engine.neg {
             let d = sample(&neg.data, neg.width, neg.height, u, v, 1);
             text += &format!("  ·  D {:.2} {:.2} {:.2}", d[0], d[1], d[2]);
         }

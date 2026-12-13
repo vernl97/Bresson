@@ -56,10 +56,12 @@ impl NlpApp {
     /// triangles toggle the clipping view.
     fn histogram_panel(&mut self, ui: &mut egui::Ui, i: usize, s: &mut Settings) {
         ui.add_space(10.0);
-        if self.editor.hist_view == HistView::Curves && !self.editor.preview.curves.is_empty() {
+        if self.editor.hist_view == HistView::Curves
+            && !self.editor.preview.engine.curves.is_empty()
+        {
             widgets::curves_plot(
                 ui,
-                &self.editor.preview.curves,
+                &self.editor.preview.engine.curves,
                 vec2(ui.available_width(), 96.0),
             );
             ui.add_space(2.0);
@@ -85,15 +87,15 @@ impl NlpApp {
         });
         let ev = widgets::histogram(
             ui,
-            &self.editor.preview.hist,
+            &self.editor.preview.engine.hist,
             vec2(ui.available_width(), 96.0),
-            self.editor.preview.hist_frozen,
+            self.editor.preview.engine.hist_frozen,
             self.editor.clip_view,
             values,
         );
         if ev.clip_toggle {
             self.editor.clip_view = !self.editor.clip_view;
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
         }
         // Points of drag per full slider range, and the field each region owns.
         fn field(s: &mut Settings, r: R) -> (&mut f32, f32, f32) {

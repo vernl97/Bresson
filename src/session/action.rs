@@ -118,6 +118,21 @@ pub enum Action {
     },
     FrameMetadataChanged(usize),
     ApplyMetadataToRoll(usize),
+    #[allow(dead_code)]
+    BeginEdit {
+        index: usize,
+    },
+    #[allow(dead_code)]
+    PreviewEdit {
+        index: usize,
+        settings: Settings,
+    },
+    CommitEdit {
+        index: usize,
+        settings: Settings,
+    },
+    #[allow(dead_code)]
+    CancelEdit,
     SaveAll,
 }
 
@@ -194,6 +209,14 @@ impl Session {
             Action::FlagFrame { index, flag } => self.flag_frame_with_toast(index, flag),
             Action::FrameMetadataChanged(i) => self.on_frame_metadata_changed(i),
             Action::ApplyMetadataToRoll(i) => self.apply_metadata_to_roll(i),
+            Action::BeginEdit { index } => self.begin_edit(index),
+            Action::PreviewEdit { index, settings } => {
+                self.preview_edit(index, settings);
+            }
+            Action::CommitEdit { index, settings } => {
+                self.commit_edit(index, settings);
+            }
+            Action::CancelEdit => self.cancel_edit(),
             Action::SaveAll => self.save_all(),
         }
         self.debug_assert_invariants();

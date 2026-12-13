@@ -134,6 +134,7 @@ impl Session {
         self.view = View::Folder;
         self.editor_path = None;
         self.editor_committed = None;
+        self.edit_tx = None;
         self.auto = Default::default();
         self.history = Default::default();
         // The old roll's images and editor belong to the frames just dropped.
@@ -163,6 +164,7 @@ impl Session {
         self.single_mode = false;
         self.editor_path = None;
         self.editor_committed = None;
+        self.edit_tx = None;
         // No dangling undo/auto state points at the closed roll's frames.
         self.history = Default::default();
         self.auto = Default::default();

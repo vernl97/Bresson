@@ -23,7 +23,7 @@ impl NlpApp {
 
         if c.level.on() {
             if handle_level_drag(ui, resp, &mut c) {
-                self.editor.preview.dirty = true;
+                self.editor.preview.engine.dirty = true;
             }
         } else {
             if resp.drag_started() {
@@ -55,7 +55,7 @@ impl NlpApp {
             .unwrap_or(false);
         self.editor.put_back(Tool::Crop(c), true);
         if angle_changed {
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
         }
 
         paint_crop_overlay(ui, img, avail, &c, self.editor.crop_grid);
@@ -103,19 +103,19 @@ fn handle_level_drag(ui: &egui::Ui, resp: &egui::Response, c: &mut CropEdit) -> 
     let mut dirty = false;
     if let Some(pos) = resp.interact_pointer_pos() {
         if resp.drag_started() {
-            c.level = Level::Drawing([pos, pos]);
+            c.level = Level::Drawing([[pos.x, pos.y], [pos.x, pos.y]]);
         } else if resp.dragged()
             && let Level::Drawing(line) = &mut c.level
         {
-            line[1] = pos;
+            line[1] = [pos.x, pos.y];
         }
     }
     if resp.drag_stopped() {
         if let Level::Drawing([a, b]) = c.level {
-            let d = b - a;
-            if d.length() > 24.0 {
+            let d = [b[0] - a[0], b[1] - a[1]];
+            if (d[0] * d[0] + d[1] * d[1]).sqrt() > 24.0 {
                 // Tilt from the nearest axis, so a vertical edge levels as well.
-                let mut tilt = d.y.atan2(d.x).to_degrees();
+                let mut tilt = d[1].atan2(d[0]).to_degrees();
                 tilt -= (tilt / 90.0).round() * 90.0;
                 // Content turns clockwise with a positive angle, so undo the tilt.
                 c.angle = ((c.angle - tilt).clamp(-45.0, 45.0) * 10.0).round() / 10.0;
@@ -231,6 +231,7 @@ fn paint_crop_overlay(ui: &egui::Ui, img: Rect, avail: Rect, c: &CropEdit, crop_
     }
     // The level line being drawn.
     if let Level::Drawing([a, b]) = c.level {
+        let (a, b) = (pos2(a[0], a[1]), pos2(b[0], b[1]));
         p.line_segment([a, b], Stroke::new(3.5, ink));
         p.line_segment([a, b], Stroke::new(1.5, theme::ACCENT));
         for e in [a, b] {

@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, Rect, Stroke, pos2};
 
-use super::place::SpotMap;
+use super::place::{SpotMap, to_pos2};
 use super::*;
 use crate::app::NlpApp;
 use crate::app::widgets::pill;
@@ -18,7 +18,7 @@ impl NlpApp {
         rect: Rect,
         level: f32,
     ) {
-        let Some(neg) = &self.editor.preview.neg else {
+        let Some(neg) = &self.editor.preview.engine.neg else {
             return;
         };
         let (w, h) = (neg.width, neg.height);
@@ -75,7 +75,10 @@ impl NlpApp {
             let pts = spot_on_screen(canvas, spot);
             let r = canvas.screen_radius(spot.radius);
             if h.selected == Some(n) {
-                let (c, from) = (canvas.to_screen(spot.at), canvas.to_screen(spot.from));
+                let (c, from) = (
+                    to_pos2(canvas.to_screen(spot.at)),
+                    to_pos2(canvas.to_screen(spot.from)),
+                );
                 if spot.path.len() > 1 {
                     arrow(&p, c, from, 0.0, 0.0);
                 } else {
@@ -93,7 +96,7 @@ impl NlpApp {
             let pts: Vec<egui::Pos2> = paint
                 .points
                 .iter()
-                .map(|uv| canvas.to_screen(*uv))
+                .map(|uv| to_pos2(canvas.to_screen(*uv)))
                 .collect();
             outline(&p, &pts, brush, Color32::WHITE, 1.5);
         }
@@ -245,7 +248,7 @@ pub(super) fn spot_shown(
 pub(super) fn spot_on_screen(canvas: &CanvasMap, spot: &HealSpot) -> Vec<egui::Pos2> {
     spot.points()
         .iter()
-        .map(|uv| canvas.to_screen(*uv))
+        .map(|uv| to_pos2(canvas.to_screen(*uv)))
         .collect()
 }
 
@@ -254,7 +257,7 @@ pub(super) fn source_on_screen(canvas: &CanvasMap, spot: &HealSpot) -> Vec<egui:
     let d = [spot.from[0] - spot.at[0], spot.from[1] - spot.at[1]];
     spot.points()
         .iter()
-        .map(|uv| canvas.to_screen([uv[0] + d[0], uv[1] + d[1]]))
+        .map(|uv| to_pos2(canvas.to_screen([uv[0] + d[0], uv[1] + d[1]])))
         .collect()
 }
 

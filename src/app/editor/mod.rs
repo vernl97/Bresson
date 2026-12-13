@@ -107,7 +107,7 @@ impl Editor {
         if let Some(c) = self.crop_mut() {
             c.insets = insets;
             c.angle = angle;
-            self.preview.dirty = true;
+            self.preview.engine.dirty = true;
         }
     }
 
@@ -183,7 +183,7 @@ impl Editor {
     /// its stroke in progress.
     pub(in crate::app) fn set_tool(&mut self, tool: Tool) {
         if matches!(self.tool, Tool::Burn(_)) {
-            self.preview.dirty = true;
+            self.preview.engine.dirty = true;
         }
         self.tool = tool;
     }
@@ -278,7 +278,7 @@ impl Editor {
     /// The largest and smallest stop of the shown negative's dodge & burn map.
     #[cfg(test)]
     pub(crate) fn local_range(&self) -> Option<(f32, f32)> {
-        let m = self.preview.neg.as_ref()?.local.as_ref()?;
+        let m = self.preview.engine.neg.as_ref()?.local.as_ref()?;
         Some(
             m.iter()
                 .fold((f32::MIN, f32::MAX), |(hi, lo), &v| (hi.max(v), lo.min(v))),

@@ -6,30 +6,19 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor, wgpu};
 
 use crate::engine::curve::{LUT_DMAX, LUT_DMIN, LUT_SIZE};
-use crate::engine::look::LOOK_GRID;
 
 mod data;
 #[cfg(test)]
 mod tests;
 
-pub use data::{LocalData, NegData, ViewData};
+#[allow(unused_imports)]
+pub use data::{GREY_KNOTS, LocalData, NegData, TABLE_LEN, ViewData};
 use data::{Params, Slot};
-
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-fn next_id() -> u64 {
-    NEXT_ID.fetch_add(1, Ordering::Relaxed)
-}
-
-/// Grey-curve entries after the look map in the tables buffer.
-const GREY_KNOTS: usize = 11;
-const TABLE_LEN: usize = LUT_SIZE + LOOK_GRID[0] * LOOK_GRID[1] * LOOK_GRID[2] + GREY_KNOTS;
 
 /// GPU state kept in egui's callback resources.
 struct GpuPreview {

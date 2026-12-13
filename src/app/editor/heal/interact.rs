@@ -5,10 +5,11 @@ use eframe::egui::{self, Rect};
 
 use super::Tool;
 use super::overlay::{HealPaintState, shape_dist, source_on_screen, spot_on_screen, spot_shown};
-use super::place::CanvasMap;
+use super::place::{from_pos2, rect2, to_pos2};
 use super::*;
 use crate::app::NlpApp;
 use crate::engine::settings::HealSpot;
+use crate::session::tools::heal::{MAX_RADIUS, MIN_RADIUS};
 
 impl NlpApp {
     pub(crate) fn heal_overlay(
@@ -26,7 +27,7 @@ impl NlpApp {
             return;
         };
         let s = &self.session.frames[i].sc.settings;
-        let canvas = CanvasMap::new(&src, s, rect);
+        let canvas = CanvasMap::new(&src, s, rect2(rect));
         let mut spots = s.heal.clone();
         // An undo can take the selected spot away.
         h.selected = h.selected.filter(|n| *n < spots.len());
@@ -54,15 +55,15 @@ impl NlpApp {
                     index: n,
                     grab,
                     spot: spots[n].clone(),
-                    offset: c - origin,
+                    offset: [c.x - origin.x, c.y - origin.y],
                 });
             } else if rect.contains(origin) {
                 // A drag away from the spots paints a stroke.
                 h.selected = None;
                 h.paint = Some(HealPaint {
-                    points: vec![canvas.to_uv(origin)],
-                    start: origin,
-                    last: origin,
+                    points: vec![canvas.to_uv(from_pos2(origin))],
+                    start: from_pos2(origin),
+                    last: from_pos2(origin),
                     moved: false,
                 });
             }
@@ -70,10 +71,16 @@ impl NlpApp {
         if resp.dragged() {
             match (&mut h.drag, &mut h.paint, resp.interact_pointer_pos()) {
                 (Some(d), _, Some(pos)) => match d.grab {
-                    Grab::Spot => d.spot.at = canvas.to_uv(pos + d.offset),
-                    Grab::Source => d.spot.from = canvas.to_uv(pos + d.offset),
+                    Grab::Spot => {
+                        d.spot.at =
+                            canvas.to_uv(from_pos2(pos + egui::vec2(d.offset[0], d.offset[1])))
+                    }
+                    Grab::Source => {
+                        d.spot.from =
+                            canvas.to_uv(from_pos2(pos + egui::vec2(d.offset[0], d.offset[1])))
+                    }
                     Grab::Rim => {
-                        let c = canvas.to_screen(d.spot.at);
+                        let c = to_pos2(canvas.to_screen(d.spot.at));
                         let unit = canvas.screen_radius(1.0).max(1e-6);
                         d.spot.radius = ((pos - c).length() / unit).clamp(MIN_RADIUS, MAX_RADIUS);
                         h.radius = d.spot.radius;
@@ -81,10 +88,10 @@ impl NlpApp {
                 },
                 (None, Some(paint), Some(pos)) => {
                     let pos = pos.clamp(rect.min, rect.max);
-                    paint.moved |= (pos - paint.start).length() > CLICK_SLOP;
-                    if (pos - paint.last).length() >= (brush / 3.0).max(2.0) {
-                        paint.points.push(canvas.to_uv(pos));
-                        paint.last = pos;
+                    paint.moved |= (pos - to_pos2(paint.start)).length() > CLICK_SLOP;
+                    if (pos - to_pos2(paint.last)).length() >= (brush / 3.0).max(2.0) {
+                        paint.points.push(canvas.to_uv(from_pos2(pos)));
+                        paint.last = from_pos2(pos);
                     }
                 }
                 _ if panning => {
@@ -151,7 +158,7 @@ impl NlpApp {
             });
         }
         if let (Some(pos), None) = (clicked, click_hit) {
-            self.place_spot(i, &[canvas.to_uv(pos)], &h, &canvas);
+            self.place_spot(i, &[canvas.to_uv(from_pos2(pos))], &h, &canvas);
         }
         if let Some(paint) = painted {
             if paint.moved && paint.points.len() > 1 {
@@ -175,7 +182,7 @@ fn hit_spot(
         let spot = &spots[n];
         let r = canvas.screen_radius(spot.radius);
         if shape_dist(&source_on_screen(canvas, spot), pos) <= r.max(6.0) {
-            return Some((n, Grab::Source, canvas.to_screen(spot.from)));
+            return Some((n, Grab::Source, to_pos2(canvas.to_screen(spot.from))));
         }
     }
     // The latest spot lies on top.
@@ -184,7 +191,7 @@ fn hit_spot(
             return None;
         }
         let r = canvas.screen_radius(spot.radius);
-        let c = canvas.to_screen(spot.at);
+        let c = to_pos2(canvas.to_screen(spot.at));
         if spot.path.len() > 1 {
             let d = shape_dist(&spot_on_screen(canvas, spot), pos);
             return (d < r.max(4.0)).then_some((n, Grab::Spot, c));

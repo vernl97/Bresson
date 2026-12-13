@@ -6,109 +6,25 @@
 use eframe::egui::{self, Color32, Rect, pos2};
 
 use super::Tool;
-use super::heal::{CanvasMap, brush_radius_of, brush_size_of, ring};
+use super::heal::ring;
 use crate::app::NlpApp;
+use crate::app::editor::heal::place::{from_pos2, rect2, to_pos2};
 use crate::app::widgets::{self, pill, theme};
-use crate::engine::settings::{BurnStroke, Settings};
+use crate::engine::settings::Settings;
+use crate::session::Action;
+use crate::session::tools::CanvasMap;
+use crate::session::tools::burn::{POINT_STEP, burn_overlay_image, radius_of, size_of};
 
-/// Brush radius as a fraction of the source's long edge: the range.
-const MIN_RADIUS: f32 = 0.004;
-const MAX_RADIUS: f32 = 0.3;
-/// A `[` or `]` press changes the size by this factor.
-const SIZE_STEP: f32 = 1.2;
-/// Screen points the pointer moves before the stroke gets a new point.
-const POINT_STEP: f32 = 2.0;
-
-/// Size as the panel shows it: 1..=100, even steps being even ratios of the radius.
-fn size_of(radius: f32) -> f32 {
-    brush_size_of(radius, MIN_RADIUS, MAX_RADIUS)
-}
-
-fn radius_of(size: f32) -> f32 {
-    brush_radius_of(size, MIN_RADIUS, MAX_RADIUS)
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum BurnMode {
-    Dodge,
-    Burn,
-    Erase,
-}
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct BurnEdit {
-    pub(crate) mode: BurnMode,
-    /// Stops at full coverage, 0.05..=2.
-    pub(crate) ev: f32,
-    pub(crate) radius: f32,
-    pub(crate) feather: f32,
-    pub(crate) flow: f32,
-    /// The stroke being painted, and the screen point it last grew at.
-    stroke: Option<(BurnStroke, egui::Pos2)>,
-    pub(crate) overlay: bool,
-}
-
-impl Default for BurnEdit {
-    fn default() -> Self {
-        let s = BurnStroke::default();
-        Self {
-            mode: BurnMode::Dodge,
-            ev: s.ev,
-            radius: s.radius,
-            feather: s.feather,
-            flow: s.flow,
-            stroke: None,
-            overlay: false,
-        }
-    }
-}
-
-impl BurnEdit {
-    /// The tool on the next frame: same brush, nothing being painted.
-    pub(super) fn for_next_frame(self) -> Self {
-        Self {
-            stroke: None,
-            ..self
-        }
-    }
-
-    /// The stroke being painted, while it is.
-    pub(super) fn pending(&self) -> Option<&BurnStroke> {
-        self.stroke.as_ref().map(|(s, _)| s)
-    }
-
-    /// A new stroke at `at` in `mode` (the panel's, or its opposite with Alt).
-    fn start(&self, at: [f32; 2], mode: BurnMode) -> BurnStroke {
-        BurnStroke {
-            points: vec![at],
-            radius: self.radius,
-            feather: self.feather,
-            flow: self.flow,
-            ev: match mode {
-                BurnMode::Dodge => self.ev,
-                BurnMode::Burn => -self.ev,
-                BurnMode::Erase => 0.0,
-            },
-            erase: mode == BurnMode::Erase,
-        }
-    }
-}
+pub(super) use crate::session::tools::burn::BurnEdit;
+#[cfg(test)]
+pub(crate) use crate::session::tools::burn::BurnMode;
+#[cfg(not(test))]
+use crate::session::tools::burn::BurnMode;
 
 /// The overlay's picture of a dodge & burn map: warm where it dodges, blue where it
 /// burns, stronger with more stops.
 pub(super) fn overlay_image(map: &[f32], w: usize, h: usize) -> egui::ColorImage {
-    let px = map
-        .iter()
-        .map(|&v| {
-            let a = ((v.abs() / 1.0).min(1.0) * 150.0) as u8;
-            if v >= 0.0 {
-                Color32::from_rgba_unmultiplied(255, 170, 60, a)
-            } else {
-                Color32::from_rgba_unmultiplied(70, 140, 255, a)
-            }
-        })
-        .collect();
-    egui::ColorImage::new([w, h], px)
+    crate::app::textures::from_rgba_image(burn_overlay_image(map, w, h))
 }
 
 impl NlpApp {
@@ -123,7 +39,7 @@ impl NlpApp {
         if self.editor.before || self.editor.split {
             self.editor.before = false;
             self.editor.split = false;
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
         }
         self.editor.set_tool(Tool::Burn(BurnEdit::default()));
     }
@@ -131,8 +47,7 @@ impl NlpApp {
     /// `[` and `]`: the brush size.
     pub(super) fn step_burn_size(&mut self, larger: bool) {
         if let Some(b) = self.editor.burn_mut() {
-            let k = if larger { SIZE_STEP } else { 1.0 / SIZE_STEP };
-            b.radius = (b.radius * k).clamp(MIN_RADIUS, MAX_RADIUS);
+            b.step_size(larger);
         }
     }
 
@@ -233,7 +148,7 @@ impl NlpApp {
 
     /// The strokes' tint over the picture, made again whenever the map changes.
     fn paint_burn_overlay(&mut self, ctx: &egui::Context, p: &egui::Painter, rect: Rect) {
-        let Some(neg) = &self.editor.preview.neg else {
+        let Some(neg) = &self.editor.preview.engine.neg else {
             return;
         };
         let Some(map) = neg.local.as_ref() else {
@@ -264,7 +179,7 @@ impl NlpApp {
         let Some(mut b) = self.editor.burn().cloned() else {
             return;
         };
-        let canvas = CanvasMap::new(&src, &self.session.frames[i].sc.settings, rect);
+        let canvas = CanvasMap::new(&src, &self.session.frames[i].sc.settings, rect2(rect));
         let (alt, space) = ui.input(|inp| (inp.modifiers.alt, inp.key_down(egui::Key::Space)));
         let mode = match (b.mode, alt) {
             (BurnMode::Dodge, true) => BurnMode::Burn,
@@ -288,17 +203,20 @@ impl NlpApp {
                 && let Some(origin) = ui.input(|inp| inp.pointer.press_origin())
                 && rect.contains(origin)
             {
-                b.stroke = Some((b.start(canvas.to_uv(origin), mode), origin));
-                self.editor.preview.dirty = true;
+                b.stroke = Some((
+                    b.start(canvas.to_uv(from_pos2(origin)), mode),
+                    from_pos2(origin),
+                ));
+                self.editor.preview.engine.dirty = true;
             }
             if resp.dragged()
                 && let (Some((stroke, last)), Some(pos)) =
                     (b.stroke.as_mut(), resp.interact_pointer_pos())
-                && (pos - *last).length() >= POINT_STEP
+                && (pos - to_pos2(*last)).length() >= POINT_STEP
             {
-                stroke.points.push(canvas.to_uv(pos));
-                *last = pos;
-                self.editor.preview.dirty = true;
+                stroke.points.push(canvas.to_uv(from_pos2(pos)));
+                *last = from_pos2(pos);
+                self.editor.preview.engine.dirty = true;
             }
             if resp.drag_stopped() {
                 commit = b.stroke.take().map(|(s, _)| s);
@@ -307,7 +225,7 @@ impl NlpApp {
             if resp.clicked()
                 && let Some(pos) = resp.interact_pointer_pos().filter(|p| rect.contains(*p))
             {
-                commit = Some(b.start(canvas.to_uv(pos), mode));
+                commit = Some(b.start(canvas.to_uv(from_pos2(pos)), mode));
             }
         }
 
@@ -352,12 +270,13 @@ impl NlpApp {
         }
         self.editor.put_back(Tool::Burn(b), true);
         if let Some(stroke) = commit {
-            let before = self.session.frames[i].sc.settings.clone();
-            let mut s = before.clone();
+            let mut s = self.session.frames[i].sc.settings.clone();
             s.burn.push(stroke);
-            if self.session.apply_editor_change(i, &before, s) {
-                self.editor.preview.dirty = true;
-            }
+            self.dispatch(Action::CommitEdit {
+                index: i,
+                settings: s,
+            });
+            self.editor.preview.engine.dirty = true;
         }
     }
 }

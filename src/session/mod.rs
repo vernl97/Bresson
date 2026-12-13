@@ -14,12 +14,15 @@ pub mod convert;
 pub mod editor;
 pub mod events;
 pub mod export;
+pub mod gpu_data;
 pub mod history;
 pub mod jobs;
 pub mod library;
+pub mod preview;
 pub mod proxy;
 pub mod results;
 pub mod roll;
+pub mod tools;
 pub mod types;
 
 #[cfg(test)]
@@ -43,8 +46,8 @@ pub use roll::{COVER_FRAMES, roll_name, row_meta};
 pub use roll::{pick_cover, pick_leads, time_ago};
 pub use types::{
     AutoConvert, AutoState, ConvertDialog, EditSection, Frame, GridFilter, Progress, ProxyState,
-    RenderedImage, RollDialog, RollPass, RollState, RollSummary, Screen, Toast, View,
-    rotate_insets, source_instructions, source_short,
+    RenderedImage, RgbaImage, RollDialog, RollPass, RollState, RollSummary, Screen, Toast, View,
+    source_instructions, source_short,
 };
 
 pub struct Session {
@@ -85,6 +88,9 @@ pub struct Session {
     pub editor_path: Option<PathBuf>,
     /// Last committed editor settings (baseline for the next undo step).
     pub editor_committed: Option<Settings>,
+    /// Active edit transaction `(frame_path, settings_before)` started by
+    /// `BeginEdit` and closed by `CommitEdit` / `CancelEdit`.
+    pub edit_tx: Option<(PathBuf, Settings)>,
     /// The frame edited last and its settings, and the edit before that on a
     /// different frame (what "Previous" applies). Kept across frames.
     pub last_edit: Option<(PathBuf, Settings)>,
@@ -157,6 +163,7 @@ impl Session {
             history: History::default(),
             editor_path: None,
             editor_committed: None,
+            edit_tx: None,
             last_edit: None,
             prev_edit: None,
             events: Vec::new(),

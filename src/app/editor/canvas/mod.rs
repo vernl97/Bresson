@@ -41,7 +41,7 @@ pub(super) struct ZoomAnim {
 impl NlpApp {
     pub(super) fn canvas(&mut self, ui: &mut egui::Ui, i: usize) {
         let avail = ui.max_rect();
-        let Some([tw, th]) = self.editor.preview.size else {
+        let Some([tw, th]) = self.editor.preview.engine.size else {
             if let Some(e) = self.editor.load_error().map(str::to_owned) {
                 let mut retry = false;
                 ui.vertical_centered(|ui| {

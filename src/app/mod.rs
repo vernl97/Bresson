@@ -273,16 +273,6 @@ impl NlpApp {
     }
 }
 
-pub fn to_color_image(px: &[[f32; 3]], w: usize, h: usize) -> egui::ColorImage {
-    let mut rgb = Vec::with_capacity(px.len() * 3);
-    for p in px {
-        for v in p {
-            rgb.push((v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
-        }
-    }
-    egui::ColorImage::from_rgb([w, h], &rgb)
-}
-
 impl eframe::App for NlpApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.session.set_time(ctx.input(|i| i.time));

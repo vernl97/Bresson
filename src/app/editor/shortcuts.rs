@@ -63,7 +63,7 @@ impl NlpApp {
                     clockwise: false,
                 });
             }
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
         }
         if export {
             self.dispatch(Action::OpenExportDialog(vec![i]));
@@ -103,16 +103,16 @@ impl NlpApp {
         if b {
             self.editor.before = !self.editor.before;
             self.editor.split = false;
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
         }
         if shift_b {
             self.editor.split = !self.editor.split;
             self.editor.before = false;
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
         }
         if j {
             self.editor.clip_view = !self.editor.clip_view;
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
         }
         if plus {
             self.editor.zoom_req = Some(ZoomReq::Factor(1.5));

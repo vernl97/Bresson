@@ -136,7 +136,7 @@ impl NlpApp {
         self.editor.put_back(Tool::Crop(c), true);
         if changed {
             self.fit_pending_crop();
-            self.editor.preview.dirty = true;
+            self.editor.preview.engine.dirty = true;
         }
         if let Some(t) = turn {
             self.crop_transform(t);

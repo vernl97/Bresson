@@ -74,7 +74,7 @@ impl NlpApp {
             ) {
                 self.editor.before = !self.editor.before;
                 self.editor.split = false;
-                self.editor.preview.dirty = true;
+                self.editor.preview.engine.dirty = true;
             }
             if ib(
                 ui,
@@ -84,7 +84,7 @@ impl NlpApp {
             ) {
                 self.editor.split = !self.editor.split;
                 self.editor.before = false;
-                self.editor.preview.dirty = true;
+                self.editor.preview.engine.dirty = true;
             }
             divider(ui);
             // Flags: a click sets, a second click clears (P / X / U).
@@ -116,14 +116,14 @@ impl NlpApp {
                     index: i,
                     clockwise: false,
                 });
-                self.editor.preview.dirty = true;
+                self.editor.preview.engine.dirty = true;
             }
             if ib(ui, Icon::RotateRight, &right, false) {
                 self.dispatch(Action::RotateFrame {
                     index: i,
                     clockwise: true,
                 });
-                self.editor.preview.dirty = true;
+                self.editor.preview.engine.dirty = true;
             }
             // Zoom presets in the same button style, right-aligned (laid out
             // right to left, so listed from the last).
