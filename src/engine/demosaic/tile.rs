@@ -1,0 +1,212 @@
+use super::border_pixel;
+use super::passes::{cardinal_at, diag_at, fill_ratio, green_at, refined, tile_lpf};
+use super::{BORDER, HALO, MAX_N, Rect};
+
+/// Per-thread working set for one padded tile; reused across tiles.
+pub(super) struct TileScratch {
+    m: Vec<f32>,
+    act_a: Vec<f32>,
+    act_b: Vec<f32>,
+    vh: Vec<f32>,
+    pq: Vec<f32>,
+    lpf: Vec<f32>,
+    green: Vec<f32>,
+    red: Vec<f32>,
+    blue: Vec<f32>,
+}
+
+impl TileScratch {
+    pub(super) fn new() -> Self {
+        Self {
+            m: vec![0.0; MAX_N],
+            act_a: vec![0.0; MAX_N],
+            act_b: vec![0.0; MAX_N],
+            vh: vec![0.0; MAX_N],
+            pq: vec![0.0; MAX_N],
+            lpf: vec![0.0; MAX_N],
+            green: vec![0.0; MAX_N],
+            red: vec![0.0; MAX_N],
+            blue: vec![0.0; MAX_N],
+        }
+    }
+}
+
+/// Run all five stages over one padded tile, writing its `x0..x1` × `y0..y1`
+/// output block into `band_out` (which starts at row `y0`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn demosaic_tile(
+    m: &[f32],
+    w: usize,
+    h: usize,
+    pat: [[u8; 2]; 2],
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+    band_out: &mut [[f32; 3]],
+    sc: &mut TileScratch,
+) {
+    let py0 = y0.saturating_sub(HALO);
+    let py1 = (y1 + HALO).min(h);
+    let px0 = x0.saturating_sub(HALO);
+    let px1 = (x1 + HALO).min(w);
+    let tw = px1 - px0;
+    let th = py1 - py0;
+    let tn = tw * th;
+    debug_assert!(tn <= MAX_N);
+    let twi = tw as isize;
+    // Column parity of the tile's left edge; turns a local column parity into
+    // the image-wide one used by `pat`.
+    let px_par = px0 & 1;
+    // The tile's output block; each stage fills a grown copy of it.
+    let out = Rect {
+        y0: y0 - py0,
+        y1: y1 - py0,
+        x0: x0 - px0,
+        x1: x1 - px0,
+    };
+
+    for (tr, dst) in sc.m[..tn].chunks_mut(tw).enumerate() {
+        let src = (py0 + tr) * w + px0;
+        dst.copy_from_slice(&m[src..src + tw]);
+    }
+
+    // 1. Direction: vertical vs horizontal activity, 3×3 box-summed. Green
+    //    reads `vh` one pixel diagonally outside its own 5-pixel box.
+    let act_box = out.grown(7, 2, tw, th);
+    let vh_box = out.grown(6, 3, tw, th);
+    fill_ratio(
+        &sc.m[..tn],
+        tw,
+        twi,
+        1,
+        &mut sc.act_a[..tn],
+        &mut sc.act_b[..tn],
+        &mut sc.vh[..tn],
+        act_box,
+        vh_box,
+    );
+
+    // 2. Low-pass (luminance-like) image of the mosaic.
+    let lpf_box = out.grown(7, 1, tw, th);
+    tile_lpf(&sc.m[..tn], tw, &mut sc.lpf[..tn], lpf_box);
+
+    // 3. Green at red / blue sites, over the margin stage 4 reads.
+    let green_box = out.grown(5, 0, tw, th);
+    for tr in green_box.y0..green_box.y1 {
+        let gr = py0 + tr;
+        let row = tr * tw;
+        // Local column parity of the non-green sites on this row (each Bayer
+        // row alternates between green and one colour).
+        let ngp = usize::from(pat[gr & 1][px_par] == 1);
+        let border_row = gr < BORDER || gr >= h - BORDER;
+        // Green sites keep their own sample everywhere.
+        let mut tc = first_with_parity(green_box.x0, ngp ^ 1);
+        while tc < green_box.x1 {
+            sc.green[row + tc] = sc.m[row + tc];
+            tc += 2;
+        }
+        // Image border sites are averaged like the whole border; interior
+        // ones use the directional ratio estimate.
+        let mut tc = first_with_parity(green_box.x0, ngp);
+        while tc < green_box.x1 {
+            let gc = px0 + tc;
+            let idx = row + tc;
+            sc.green[idx] = if border_row || gc < BORDER || gc >= w - BORDER {
+                border_pixel(m, w, h, pat, gr, gc)[1]
+            } else {
+                green_at(&sc.m[..tn], &sc.lpf[..tn], &sc.vh[..tn], tw, idx)
+            };
+            tc += 2;
+        }
+    }
+
+    // 4. Blue at red sites and red at blue sites, along the diagonals.
+    let dact_box = out.grown(5, 2, tw, th);
+    let pq_box = out.grown(4, 3, tw, th);
+    fill_ratio(
+        &sc.m[..tn],
+        tw,
+        twi + 1,
+        twi - 1,
+        &mut sc.act_a[..tn],
+        &mut sc.act_b[..tn],
+        &mut sc.pq[..tn],
+        dact_box,
+        pq_box,
+    );
+    // Only rows and columns that stage 5 will read need red / blue.
+    let rb_box = out.grown(3, 0, tw, th);
+    for tr in rb_box.y0..rb_box.y1 {
+        let gr = py0 + tr;
+        let row = tr * tw;
+        let ngp = usize::from(pat[gr & 1][px_par] == 1);
+        let border_row = gr < BORDER || gr >= h - BORDER;
+        let mut tc = first_with_parity(rb_box.x0, ngp);
+        while tc < rb_box.x1 {
+            let gc = px0 + tc;
+            let idx = row + tc;
+            if border_row || gc < BORDER || gc >= w - BORDER {
+                let bp = border_pixel(m, w, h, pat, gr, gc);
+                sc.red[idx] = bp[0];
+                sc.blue[idx] = bp[2];
+            } else if pat[gr & 1][gc & 1] == 0 {
+                sc.red[idx] = sc.m[idx];
+                sc.blue[idx] = diag_at(&sc.m[..tn], &sc.green[..tn], &sc.pq[..tn], tw, idx);
+            } else {
+                sc.blue[idx] = sc.m[idx];
+                sc.red[idx] = diag_at(&sc.m[..tn], &sc.green[..tn], &sc.pq[..tn], tw, idx);
+            }
+            tc += 2;
+        }
+    }
+
+    // 5. Red and blue at green sites, along the cardinals (every cardinal
+    //    neighbour of a green site now has all three colours).
+    for gr in y0..y1 {
+        let tr = gr - py0;
+        let row = tr * tw;
+        let orow = (gr - y0) * w;
+        let out_row = &mut band_out[orow + x0..orow + x1];
+        if gr < BORDER || gr >= h - BORDER {
+            for (o, gc) in out_row.iter_mut().zip(x0..x1) {
+                *o = border_pixel(m, w, h, pat, gr, gc);
+            }
+            continue;
+        }
+        // Image-wide column parity of this row's green sites.
+        let gpar = usize::from(pat[gr & 1][0] != 1);
+        // Non-green sites already have all three colours.
+        let mut gc = first_with_parity(x0, gpar ^ 1);
+        while gc < x1 {
+            let o = &mut out_row[gc - x0];
+            *o = if gc < BORDER || gc >= w - BORDER {
+                border_pixel(m, w, h, pat, gr, gc)
+            } else {
+                let idx = row + gc - px0;
+                [sc.red[idx], sc.green[idx], sc.blue[idx]]
+            };
+            gc += 2;
+        }
+        // Green sites interpolate the other two from the cardinals.
+        let mut gc = first_with_parity(x0, gpar);
+        while gc < x1 {
+            let o = &mut out_row[gc - x0];
+            *o = if gc < BORDER || gc >= w - BORDER {
+                border_pixel(m, w, h, pat, gr, gc)
+            } else {
+                let idx = row + gc - px0;
+                let k = refined(&sc.vh[..tn], tw, idx);
+                let r_val = cardinal_at(&sc.green[..tn], &sc.red[..tn], k, tw, idx);
+                let b_val = cardinal_at(&sc.green[..tn], &sc.blue[..tn], k, tw, idx);
+                [r_val, sc.green[idx], b_val]
+            };
+            gc += 2;
+        }
+    }
+}
+
+/// Local column index at or after `from` with the given parity.
+fn first_with_parity(from: usize, par: usize) -> usize {
+    if from & 1 == par { from } else { from + 1 }
+}
