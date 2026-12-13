@@ -176,6 +176,8 @@ extension EditorStore {
         }
         guard let idx = activeIndex else { return }
         send("rotate_frame", ["index": idx, "clockwise": clockwise])
+        bridge.invalidatePreview()
+        refreshPreviewIfNeeded(force: true)
     }
 
     func flipHorizontal() {
@@ -185,6 +187,8 @@ extension EditorStore {
         }
         guard let idx = activeIndex else { return }
         send("flip_frame_horizontal", ["index": idx])
+        bridge.invalidatePreview()
+        refreshPreviewIfNeeded(force: true)
     }
 
     // MARK: Convert

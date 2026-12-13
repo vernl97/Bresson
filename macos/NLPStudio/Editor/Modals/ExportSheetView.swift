@@ -2,19 +2,18 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Native macOS sheet for exporting `store.roll.export_targets`, mirroring
-/// `src/app/export_dialog/`: format/colour fields, destination with a live
-/// output-path preview, and the collapsible size / file-name / presets
-/// section. Edits a draft copy of the export defaults and writes changes
-/// back through `store.updateExportDefaults(_:presets:)`.
+/// Native macOS 26 export sheet matching Pixelmator Pro's clean two-column
+/// form layout (right-aligned labels, full-width controls, coral-pink quality
+/// slider with rounded % pill, muted summary line, and Cancel / coral-pink
+/// Export footer) while keeping all Bresson export features.
 struct ExportSheetView: View {
     @Bindable var store: EditorStore
     @State private var draft: WireExportSettings
     @State private var targets: [Int]
     @State private var customPresets: [WireExportPreset]
     @State private var presetDraftName: String?
-    @State private var showAdvanced = false
-    private let labelWidth: CGFloat = 118
+    @State private var showPresetsAndTokens = false
+    private let labelWidth: CGFloat = 96
 
     init(store: EditorStore) {
         self.store = store
@@ -24,61 +23,224 @@ struct ExportSheetView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.l) {
-            Text(title).appText(.panelTitle).foregroundStyle(EditorColor.foregroundPrimary)
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: Spacing.m) {
-                    formatSection; destinationSection; advancedDisclosure
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            destinationSection
+                .padding(.horizontal, Spacing.xl)
+                .padding(.top, Spacing.xl)
+                .padding(.bottom, Spacing.l)
+
+            Divider().overlay(EditorColor.cardHairline)
+
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                formatSection
+                summaryLine
+                presetsDisclosure
             }
-            .frame(maxHeight: 560)
+            .padding(.horizontal, Spacing.xl)
+            .padding(.vertical, Spacing.l)
+
+            Divider().overlay(EditorColor.cardHairline)
+
             footer
+                .padding(.horizontal, Spacing.xl)
+                .padding(.vertical, Spacing.m)
         }
-        .padding(Spacing.xl).frame(width: 480)
+        .frame(width: 440)
         .onChange(of: draft) { _, newValue in
             store.updateExportDefaults(newValue, presets: customPresets)
         }
         .accessibilityIdentifier("export-sheet")
     }
 
-    private var title: String { targets.count == 1 ? "Export 1 image" : "Export \(targets.count) images" }
     private func previewOutputDir() -> String { store.exportPreviewName(for: draft)?.outputDir ?? "" }
     private func previewFileName() -> String { store.exportPreviewName(for: draft)?.fileName ?? "" }
 
-    @ViewBuilder private var formatSection: some View {
-        formRow("Format") { PixelmatorPicker(selection: $draft.format, options: Self.formats) }
-        formRow("Colour space") { PixelmatorPicker(selection: $draft.space, options: Self.spaces) }
-        if draft.format == "Jpeg" {
-            PrecisionSlider(title: "Quality", value: jpegQualityBinding, in: 1...100, defaultValue: 95)
-                .help("JPEG compression quality (1-100)").padding(.leading, labelWidth + Spacing.m)
-            PixelmatorToggle("HDR (gain map)", isOn: $draft.hdr)
-                .help("Up to two stops of extra highlight on HDR screens; other viewers show the standard image")
-                .padding(.leading, labelWidth + Spacing.m)
+    private var dimensionsText: String? {
+        guard let full = store.editor?.full_size, full.count >= 2, full[0] > 0, full[1] > 0 else { return nil }
+        let (fw, fh) = (Double(full[0]), Double(full[1]))
+        if draft.long_edge == 0 || max(fw, fh) <= Double(draft.long_edge) {
+            return "\(Int(fw)) × \(Int(fh)) px"
         }
-        if draft.format == "Tiff" {
-            PixelmatorToggle("16-bit", isOn: $draft.sixteen_bit).padding(.leading, labelWidth + Spacing.m)
-            PixelmatorToggle("ZIP compression", isOn: $draft.zip_compression).padding(.leading, labelWidth + Spacing.m)
-        }
-        formRow("Sharpening") {
-            PixelmatorPicker(selection: $draft.sharpening, options: Self.sharpenings)
-                .help("Applied to the exported file only. Leave As Set uses the frame's own setting.")
+        let scale = Double(draft.long_edge) / max(fw, fh)
+        return "\(Int((fw * scale).rounded())) × \(Int((fh * scale).rounded())) px"
+    }
+
+    // MARK: - Top section (Save As / Where)
+
+    private var destinationSection: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            formRow("Save As:") {
+                TextField("{name}{suffix}", text: $draft.name_template)
+                    .textFieldStyle(.roundedBorder)
+                    .tint(EditorColor.accent)
+            }
+
+            formRow("Where:") {
+                HStack(spacing: Spacing.s) {
+                    PixelmatorPicker(selection: destinationBinding, options: Self.destinations)
+                    if draft.output_dir == nil && draft.placement == "Subfolder" {
+                        TextField("Positives", text: $draft.subfolder)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 112)
+                            .help("Subfolder name")
+                    } else if draft.output_dir != nil {
+                        Button("Choose…") { pickCustomFolder() }
+                            .buttonStyle(.bordered)
+                    }
+                }
+            }
         }
     }
 
-    @ViewBuilder private var destinationSection: some View {
-        formRow("Destination") {
-            PixelmatorPicker(selection: destinationBinding, options: Self.destinations)
-            if draft.output_dir == nil && draft.placement == "Subfolder" {
-                TextField("Positives", text: $draft.subfolder).textFieldStyle(.roundedBorder).help("Subfolder name")
+    // MARK: - Middle section (Format / Color Profile / Quality / Size)
+
+    @ViewBuilder
+    private var formatSection: some View {
+        formRow("Format:") {
+            PixelmatorPicker(selection: $draft.format, options: Self.formats)
+        }
+
+        formRow("Color Profile:") {
+            PixelmatorPicker(selection: $draft.space, options: Self.spaces)
+        }
+
+        if draft.format == "Jpeg" {
+            formRow("Quality:") {
+                HStack(spacing: Spacing.s) {
+                    Slider(value: jpegQualityBinding, in: 1...100, step: 1)
+                        .tint(EditorColor.accent)
+                        .controlSize(.small)
+                    Text("\(draft.jpeg_quality) %")
+                        .appText(.tabularValue)
+                        .foregroundStyle(EditorColor.foregroundPrimary)
+                        .frame(width: 48, height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
+                                .fill(EditorColor.controlSurface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
+                                .strokeBorder(EditorColor.controlHairline, lineWidth: EditorMetrics.hairlineWidth)
+                        )
+                }
+            }
+
+            formRow("HDR:") {
+                HStack(spacing: Spacing.s) {
+                    PixelmatorToggle(isOn: $draft.hdr)
+                    Text("Gain map (ISO 21496-1)")
+                        .appText(.caption)
+                        .foregroundStyle(EditorColor.foregroundSecondary)
+                }
             }
         }
-        Text(previewOutputDir()).appText(.caption).foregroundStyle(EditorColor.foregroundSecondary)
-            .lineLimit(1).truncationMode(.middle).padding(.leading, labelWidth + Spacing.m)
+
+        if draft.format == "Tiff" {
+            formRow("Options:") {
+                HStack(spacing: Spacing.l) {
+                    PixelmatorToggle("16-bit", isOn: $draft.sixteen_bit)
+                    PixelmatorToggle("ZIP", isOn: $draft.zip_compression)
+                }
+            }
+        }
+
+        formRow("Size:") {
+            PixelmatorPicker(selection: longEdgeBinding, options: Self.longEdges)
+        }
+
+        formRow("Sharpening:") {
+            PixelmatorPicker(selection: $draft.sharpening, options: Self.sharpenings)
+        }
+    }
+
+    private var summaryLine: some View {
+        let file = previewFileName()
+        let folder = URL(fileURLWithPath: previewOutputDir()).lastPathComponent
+        let parts = [
+            file.isEmpty ? nil : (targets.count > 1 ? "\(file) (+\(targets.count - 1))" : file),
+            folder.isEmpty ? nil : folder,
+            dimensionsText,
+        ].compactMap { $0 }
+
+        return Text(parts.joined(separator: "  ·  "))
+            .appText(.caption)
+            .foregroundStyle(EditorColor.foregroundTertiary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, Spacing.xs)
             .help(previewOutputDir())
     }
 
-    /// "Custom" is a sentinel: choosing it opens the folder panel; the
-    /// placement pickers clear any custom folder (egui behaviour).
+    // MARK: - Presets & Tokens disclosure
+
+    private var presetsDisclosure: some View {
+        DisclosureGroup(isExpanded: $showPresetsAndTokens) {
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                HStack(spacing: Spacing.s) {
+                    PixelmatorPicker(
+                        selection: presetBinding,
+                        options: allPresets.map { (value: $0.name, label: $0.name) } + [(value: "", label: "Custom")]
+                    )
+                    if presetDraftName == nil {
+                        if isCurrentCustom {
+                            Button("Delete") { deleteCurrentPreset() }.buttonStyle(.bordered)
+                        } else {
+                            Button("Save As…") { presetDraftName = "" }.buttonStyle(.bordered)
+                        }
+                    }
+                }
+
+                if presetDraftName != nil {
+                    HStack(spacing: Spacing.s) {
+                        TextField("Preset name", text: Binding(get: { presetDraftName ?? "" }, set: { presetDraftName = $0 }))
+                            .textFieldStyle(.roundedBorder)
+                        Button("Save") { savePresetDraft() }
+                            .buttonStyle(.borderedProminent)
+                            .tint(EditorColor.accent)
+                            .disabled(presetDraftName?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+                        Button("Cancel") { presetDraftName = nil }.buttonStyle(.bordered)
+                    }
+                }
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), alignment: .leading)], alignment: .leading, spacing: Spacing.xs) {
+                    ForEach(Array(Self.tokens.enumerated()), id: \.offset) { _, token in
+                        Button(token.token) { draft.name_template += token.token }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help(token.tip)
+                    }
+                }
+            }
+            .padding(.top, Spacing.s)
+        } label: {
+            Text("Presets & File Name Tokens")
+                .appText(.caption)
+                .foregroundStyle(EditorColor.foregroundSecondary)
+        }
+    }
+
+    // MARK: - Footer (Cancel + coral-pink Export)
+
+    private var footer: some View {
+        HStack(spacing: Spacing.s) {
+            Spacer(minLength: 0)
+            Button("Cancel") { store.dismissExportDialog() }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .keyboardShortcut(.cancelAction)
+            Button(targets.count > 1 ? "Export \(targets.count)" : "Export") {
+                store.confirmExport(draft)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(EditorColor.accent)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    // MARK: - Bindings & Helpers
+
     private var destinationBinding: Binding<String> {
         Binding(get: { draft.output_dir != nil ? "Custom" : draft.placement }, set: { newValue in
             switch newValue {
@@ -98,80 +260,6 @@ struct ExportSheetView: View {
         if panel.runModal() == .OK, let url = panel.url { draft.output_dir = url.path }
     }
 
-    @ViewBuilder private var advancedDisclosure: some View {
-        DisclosureGroup(isExpanded: $showAdvanced) {
-            VStack(alignment: .leading, spacing: Spacing.m) {
-                presetSection
-                if presetDraftName != nil { presetDraftSection }
-                HStack(alignment: .top, spacing: Spacing.l) {
-                    VStack(alignment: .leading, spacing: Spacing.xxs) {
-                        Text("Size").appText(.caption).foregroundStyle(EditorColor.foregroundSecondary)
-                        PixelmatorPicker(selection: longEdgeBinding, options: Self.longEdges)
-                            .help("Long edge of the exported image")
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: Spacing.xxs) {
-                        Text("File name").appText(.caption).foregroundStyle(EditorColor.foregroundSecondary)
-                        TextField("", text: $draft.name_template).textFieldStyle(.roundedBorder)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                tokenPills
-                Text(previewFileName() + (targets.count > 1 ? ", …" : "")).appText(.caption)
-                    .foregroundStyle(EditorColor.foregroundTertiary).lineLimit(1).truncationMode(.middle)
-            }
-            .padding(.top, Spacing.s)
-        } label: {
-            Text("Size, file name and presets").appText(.cardTitle)
-                .foregroundStyle(EditorColor.foregroundSecondary)
-        }
-    }
-
-    @ViewBuilder private var presetSection: some View {
-        Text("Preset").appText(.caption).foregroundStyle(EditorColor.foregroundSecondary)
-        HStack(spacing: Spacing.m) {
-            PixelmatorPicker(selection: presetBinding, options: allPresets.map { (value: $0.name, label: $0.name) } + [(value: "", label: "Custom")])
-            if presetDraftName == nil {
-                if isCurrentCustom {
-                    Button("Delete") { deleteCurrentPreset() }.buttonStyle(PixelmatorPillButtonStyle(isCompact: true))
-                } else {
-                    Button("Save As…") { presetDraftName = "" }.buttonStyle(PixelmatorPillButtonStyle(isCompact: true))
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var presetDraftSection: some View {
-        HStack(spacing: Spacing.m) {
-            TextField("Preset name", text: Binding(get: { presetDraftName ?? "" }, set: { presetDraftName = $0 }))
-                .textFieldStyle(.roundedBorder)
-            Button("Save") { savePresetDraft() }.buttonStyle(PixelmatorPrimaryButtonStyle(isCompact: true))
-                .disabled(presetDraftName?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
-            Button("Cancel") { presetDraftName = nil }.buttonStyle(PixelmatorPillButtonStyle(isCompact: true))
-        }
-    }
-
-    private var tokenPills: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), alignment: .leading)], alignment: .leading, spacing: Spacing.xs) {
-            ForEach(Array(Self.tokens.enumerated()), id: \.offset) { _, token in
-                Button(token.token) { draft.name_template += token.token }
-                    .buttonStyle(PixelmatorPillButtonStyle(isCompact: true)).help(token.tip)
-            }
-        }
-    }
-
-    private var footer: some View {
-        HStack(spacing: Spacing.m) {
-            Spacer(minLength: 0)
-            Button("Cancel") { store.dismissExportDialog() }
-                .buttonStyle(PixelmatorPillButtonStyle()).keyboardShortcut(.cancelAction)
-            Button("Export") { store.confirmExport(draft) }
-                .buttonStyle(PixelmatorPrimaryButtonStyle()).keyboardShortcut(.defaultAction)
-        }
-    }
-
-    // Presets: the destination (placement/subfolder/output_dir) and the
-    // sharpening override are not part of a preset (Rust `apply_to`).
     private var allPresets: [WireExportPreset] { store.presets.builtin_export_presets + customPresets }
     private var currentPresetName: String? {
         allPresets.first { Self.withoutDestination($0.export) == Self.withoutDestination(draft) }?.name
@@ -183,14 +271,11 @@ struct ExportSheetView: View {
     private var presetBinding: Binding<String> {
         Binding(get: { currentPresetName ?? "" }, set: { name in
             guard let preset = allPresets.first(where: { $0.name == name }) else { return }
-            applyPreset(preset)
+            var ex = preset.export
+            ex.placement = draft.placement; ex.subfolder = draft.subfolder
+            ex.output_dir = draft.output_dir; ex.sharpening = draft.sharpening
+            draft = ex
         })
-    }
-    private func applyPreset(_ preset: WireExportPreset) {
-        var ex = preset.export
-        ex.placement = draft.placement; ex.subfolder = draft.subfolder
-        ex.output_dir = draft.output_dir; ex.sharpening = draft.sharpening
-        draft = ex
     }
     private func savePresetDraft() {
         let name = (presetDraftName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -221,24 +306,25 @@ struct ExportSheetView: View {
     }
     private func formRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .center, spacing: Spacing.m) {
-            Text(label).appText(.controlLabel).foregroundStyle(EditorColor.foregroundSecondary)
-                .frame(width: labelWidth, alignment: .leading)
+            Text(label)
+                .appText(.controlLabel)
+                .foregroundStyle(EditorColor.foregroundSecondary)
+                .frame(width: labelWidth, alignment: .trailing)
             content()
         }
     }
 
-    // Option lists: Wire variant names + labels.
-    private static let formats: [(value: String, label: String)] = [("Jpeg", "JPG"), ("Tiff", "TIF")]
+    private static let formats: [(value: String, label: String)] = [("Jpeg", "JPEG"), ("Tiff", "TIFF")]
     private static let spaces: [(value: String, label: String)] = [
-        ("Srgb", "sRGB"), ("AdobeRgb", "AdobeRGB"), ("ProPhoto", "ProPhoto")]
+        ("Srgb", "sRGB"), ("AdobeRgb", "AdobeRGB"), ("ProPhoto", "ProPhoto RGB")]
     private static let sharpenings: [(value: String, label: String)] = [
         ("LeaveAsSet", "Leave As Set"), ("Off", "Off"), ("Lab", "Lab"), ("Scanner", "Scanner")]
     private static let destinations: [(value: String, label: String)] = [
-        ("Subfolder", "Subfolder"), ("SameFolder", "Same folder (stack)"), ("Custom", "Custom folder…")]
+        ("Subfolder", "Subfolder"), ("SameFolder", "Same Folder (Stack)"), ("Custom", "Custom Folder…")]
     private static let longEdges: [(value: Int, label: String)] = [
-        (0, "Full size"), (2000, "2000 px"), (3000, "3000 px (lab M)"), (4500, "4500 px"), (6000, "6000 px (lab L)")]
+        (0, "Original Size"), (2000, "2000 px"), (3000, "3000 px (Lab M)"), (4500, "4500 px"), (6000, "6000 px (Lab L)")]
     private static let tokens: [(token: String, tip: String)] = [
-        ("{name}", "Source file name"), ("{suffix}", "The suffix, e.g. -positive"),
-        ("{n:03}", "Position in the export: 001, 002, …"), ("{stock}", "Film stock"),
+        ("{name}", "Source file name"), ("{suffix}", "Suffix, e.g. -positive"),
+        ("{n:03}", "Sequence number"), ("{stock}", "Film stock"),
         ("{iso}", "Film ISO"), ("{date}", "Scan date")]
 }

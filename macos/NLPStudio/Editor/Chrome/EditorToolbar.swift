@@ -81,41 +81,6 @@ struct EditorToolbarContent: ToolbarContent {
 
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                withAnimation(EditorAnimation.controlSpring) {
-                    store.showSplit.toggle()
-                    if store.showSplit { store.showBefore = false }
-                }
-            } label: {
-                Label("Split View", systemImage: "rectangle.split.2x1")
-            }
-            .help("Split Before/After (⇧B)")
-
-            Button {
-                store.toggleClipping()
-            } label: {
-                Label("Clipping", systemImage: "exclamationmark.triangle")
-            }
-            .help("Show Clipping (J)")
-
-            Button {
-                store.toggleFlag()
-            } label: {
-                Label("Pick", systemImage: store.editor?.frame.flag == .pick ? "flag.fill" : "flag")
-            }
-            .help("Pick Frame (P)")
-
-            Button {
-                store.openExportDialog()
-            } label: {
-                Label("Export", systemImage: "square.and.arrow.up")
-            }
-            .help("Export (⌘E)")
-        }
-
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button {
                 withAnimation(EditorAnimation.panelSpring) { store.showInspector.toggle() }
             } label: {
                 Label("Inspector", systemImage: "slider.horizontal.3")
@@ -124,6 +89,63 @@ struct EditorToolbarContent: ToolbarContent {
             .tint((store.hasOpenFrame && store.showInspector) ? EditorColor.accent : EditorColor.foregroundSecondary)
             .disabled(!store.hasOpenFrame)
             .help("Toggle Color Adjustments")
+
+            Button {
+                withAnimation(EditorAnimation.controlSpring) {
+                    store.showSplit.toggle()
+                    if store.showSplit { store.showBefore = false }
+                }
+            } label: {
+                Label("Split View", systemImage: "rectangle.split.2x1")
+            }
+            .disabled(!store.hasOpenFrame)
+            .help("Split Before/After (⇧B)")
+
+            Button {
+                store.toggleClipping()
+            } label: {
+                Label("Clipping", systemImage: "exclamationmark.triangle")
+            }
+            .disabled(!store.hasOpenFrame)
+            .help("Show Clipping (J)")
+
+            Button {
+                store.toggleFlag()
+            } label: {
+                Label("Pick", systemImage: store.editor?.frame.flag == .pick ? "flag.fill" : "flag")
+            }
+            .disabled(!store.hasOpenFrame)
+            .help("Pick Frame (P)")
+
+            Button {
+                let clockwise = NSEvent.modifierFlags.contains(.option)
+                store.rotate(clockwise: clockwise)
+            } label: {
+                Label("Rotate Left", systemImage: "rotate.left")
+            }
+            .disabled(!store.hasOpenFrame)
+            .help("Rotate Left (⌘[) · Option-click to Rotate Right (⌘])")
+
+            Menu {
+                Section("Quick Export") {
+                    ForEach(quickExportPresets, id: \.name) { preset in
+                        Button {
+                            runQuickExport(preset)
+                        } label: {
+                            Text("\(presetFormatTag(preset.export))  /  \(preset.name)")
+                        }
+                    }
+                }
+                Divider()
+                Button("Export…") {
+                    store.openExportDialog()
+                }
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up.on.square")
+            }
+            .menuIndicator(.hidden)
+            .disabled(!store.hasOpenFrame)
+            .help("Quick Export or Export… (⌘E)")
 
             Menu {
                 Button("Copy Settings (⌘C)") { store.copySettings() }
@@ -148,7 +170,27 @@ struct EditorToolbarContent: ToolbarContent {
             } label: {
                 Label("More", systemImage: "ellipsis")
             }
+            .menuIndicator(.hidden)
         }
+    }
+
+    private var quickExportPresets: [WireExportPreset] {
+        store.presets.builtin_export_presets + (store.roll?.defaults.presets ?? [])
+    }
+
+    private func presetFormatTag(_ ex: WireExportSettings) -> String {
+        ex.format == "Tiff" ? "tif" : "jpg"
+    }
+
+    private func runQuickExport(_ preset: WireExportPreset) {
+        guard let idx = store.activeIndex else { return }
+        let base = store.roll?.defaults.export ?? store.editor?.defaults.export ?? WireExportSettings()
+        var ex = preset.export
+        ex.placement = base.placement
+        ex.subfolder = base.subfolder
+        ex.output_dir = base.output_dir
+        ex.sharpening = base.sharpening
+        store.confirmExport(targets: [idx], settings: ex)
     }
 
     private func selectTool(_ tool: EditorTool) {
