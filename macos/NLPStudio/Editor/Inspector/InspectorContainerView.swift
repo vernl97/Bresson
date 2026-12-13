@@ -6,27 +6,18 @@ import SwiftUI
 struct InspectorContainerView: View {
     @Bindable var store: EditorStore
 
+    private var isAdjustTool: Bool { store.activeTool == .adjust }
+
     var body: some View {
         VStack(spacing: 0) {
             inspectorHeader
 
             ScrollView(.vertical) {
                 VStack(spacing: Spacing.s) {
-                    activeToolCard
-                    convertOrProfileRow
-                    HistogramCardView(store: store)
-
-                    if store.isConverted {
-                        WhiteBalanceCardView(store: store)
-                        BasicToneCardView(store: store)
-                        ColourLookCardView(store: store)
-                        FinishingCardView(store: store)
+                    if isAdjustTool {
+                        adjustCards
                     } else {
-                        Text("This negative is not converted yet. Convert it to edit tone and colour; film details are preserved either way.")
-                            .appText(.caption)
-                            .foregroundStyle(EditorColor.foregroundTertiary)
-                            .multilineTextAlignment(.center)
-                            .padding(Spacing.m)
+                        activeToolCard
                     }
                 }
                 .padding(.horizontal, Spacing.m)
@@ -36,11 +27,32 @@ struct InspectorContainerView: View {
             .scrollEdgeEffectStyle(.hard, for: .top)
             .scrollEdgeEffectStyle(.hard, for: .bottom)
 
-            inspectorFooter
+            if isAdjustTool {
+                inspectorFooter
+            }
         }
         .frame(width: EditorMetrics.inspectorWidth)
         .inspectorPanel()
         .accessibilityIdentifier("editor-inspector")
+    }
+
+    @ViewBuilder
+    private var adjustCards: some View {
+        convertOrProfileRow
+        HistogramCardView(store: store)
+
+        if store.isConverted {
+            WhiteBalanceCardView(store: store)
+            BasicToneCardView(store: store)
+            ColourLookCardView(store: store)
+            FinishingCardView(store: store)
+        } else {
+            Text("This negative is not converted yet. Convert it to edit tone and colour; film details are preserved either way.")
+                .appText(.caption)
+                .foregroundStyle(EditorColor.foregroundTertiary)
+                .multilineTextAlignment(.center)
+                .padding(Spacing.m)
+        }
     }
 
     private var inspectorHeader: some View {
@@ -52,31 +64,33 @@ struct InspectorContainerView: View {
 
             Spacer()
 
-            Button {
-                withAnimation(EditorAnimation.controlSpring) { store.showPrintCurves.toggle() }
-            } label: {
-                Image(systemName: store.showPrintCurves ? "chart.bar" : "point.topleft.down.to.point.bottomright.curvepath")
-                    .appText(.panelSymbol)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .buttonStyle(PixelmatorIconButtonStyle())
-            .help(store.showPrintCurves ? "Show Histogram" : "Show Print Curves")
-            .accessibilityIdentifier("inspector-histogram-curves-toggle")
+            if isAdjustTool {
+                Button {
+                    withAnimation(EditorAnimation.controlSpring) { store.showPrintCurves.toggle() }
+                } label: {
+                    Image(systemName: store.showPrintCurves ? "chart.bar" : "point.topleft.down.to.point.bottomright.curvepath")
+                        .appText(.panelSymbol)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(PixelmatorIconButtonStyle())
+                .help(store.showPrintCurves ? "Show Histogram" : "Show Print Curves")
+                .accessibilityIdentifier("inspector-histogram-curves-toggle")
 
-            Menu {
-                Button("Re-convert…") { store.openConvertDialog() }
-                Button("Save as Default") { store.saveAsDefault() }
-                Button("Apply Default") { store.applyDefault() }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .appText(.panelSymbol)
-                    .foregroundStyle(EditorColor.foregroundPrimary)
-                    .frame(width: EditorMetrics.iconButtonDiameter, height: EditorMetrics.iconButtonDiameter)
+                Menu {
+                    Button("Re-convert…") { store.openConvertDialog() }
+                    Button("Save as Default") { store.saveAsDefault() }
+                    Button("Apply Default") { store.applyDefault() }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .appText(.panelSymbol)
+                        .foregroundStyle(EditorColor.foregroundPrimary)
+                        .frame(width: EditorMetrics.iconButtonDiameter, height: EditorMetrics.iconButtonDiameter)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: EditorMetrics.iconButtonDiameter, height: EditorMetrics.iconButtonDiameter)
+                .accessibilityLabel("Inspector options")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: EditorMetrics.iconButtonDiameter, height: EditorMetrics.iconButtonDiameter)
-            .accessibilityLabel("Inspector options")
         }
         .padding(.horizontal, Spacing.m)
         .padding(.top, Spacing.m)
@@ -85,7 +99,8 @@ struct InspectorContainerView: View {
 
     private var headerTitle: String {
         switch store.activeTool {
-        case .adjust, .whiteBalance: "Color Adjustments"
+        case .adjust: "Color Adjustments"
+        case .whiteBalance: "White Balance"
         case .crop: "Crop & Straighten"
         case .heal: "Spot Edit"
         case .burn: "Dodge & Burn"
@@ -101,7 +116,13 @@ struct InspectorContainerView: View {
             HealToolCardView(store: store)
         case .burn:
             BurnToolCardView(store: store)
-        case .adjust, .whiteBalance:
+        case .whiteBalance:
+            if store.isConverted {
+                WhiteBalanceCardView(store: store)
+            } else {
+                convertOrProfileRow
+            }
+        case .adjust:
             EmptyView()
         }
     }

@@ -54,9 +54,7 @@ struct WhiteBalanceCardView: View {
                     )
 
                     Button {
-                        withAnimation(EditorAnimation.controlSpring) {
-                            store.activeTool = store.activeTool == .whiteBalance ? .adjust : .whiteBalance
-                        }
+                        store.selectTool(store.activeTool == .whiteBalance ? .adjust : .whiteBalance)
                     } label: {
                         Image(systemName: "eyedropper")
                             .appText(.cardSymbol)

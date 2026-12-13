@@ -194,14 +194,8 @@ struct EditorToolbarContent: ToolbarContent {
     }
 
     private func selectTool(_ tool: EditorTool) {
-        withAnimation(EditorAnimation.controlSpring) {
-            let newTool = (store.activeTool == tool && tool != .adjust) ? EditorTool.adjust : tool
-            store.activeTool = newTool
-            if newTool != .adjust {
-                store.showBefore = false
-                store.showSplit = false
-            }
-        }
+        let newTool = (store.activeTool == tool && tool != .adjust) ? EditorTool.adjust : tool
+        store.selectTool(newTool)
     }
 
     private static func symbol(for tool: EditorTool) -> String {

@@ -58,6 +58,8 @@ public struct MetalPreviewView: NSViewRepresentable {
         mtk.enableSetNeedsDisplay = true
         mtk.autoresizingMask = [.width, .height]
         mtk.wantsLayer = true
+        mtk.layer?.backgroundColor = NSColor(srgbRed: 0x1A / 255, green: 0x1A / 255,
+                                             blue: 0x1C / 255, alpha: 1).cgColor
         return mtk
     }
 

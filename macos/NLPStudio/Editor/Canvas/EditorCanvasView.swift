@@ -62,6 +62,11 @@ struct EditorCanvasView: View {
                         onClick: { point in handlePickClick(at: point, rect: rect) },
                         onCursorMoved: { point in updateCursor(point, rect: rect) }
                     )
+                    .contextMenu {
+                        if store.activeTool == .adjust {
+                            canvasContextMenu(canvasSize: size)
+                        }
+                    }
                     toolOverlay(imageRect: rect)
                     if store.showSplit && store.activeTool == .adjust { splitDivider(rect: rect) }
                     CanvasHudOverlay(store: store)
@@ -78,10 +83,6 @@ struct EditorCanvasView: View {
             } isTargeted: { targeted in
                 isDropTargeted = targeted
             }
-            .modifier(ConditionalCanvasMenu(
-                isEnabled: store.hasOpenFrame && store.activeTool == .adjust,
-                items: canvasMenuItems(canvasSize: size)
-            ))
         }
         .accessibilityIdentifier("editor-canvas")
     }
@@ -215,69 +216,43 @@ struct EditorCanvasView: View {
 
     // Right-click menu (mirrors src/app/editor/canvas/menu.rs)
 
-    private func canvasMenuItems(canvasSize: CGSize) -> [CanvasMenuItem] {
-        [
-            .action("Auto crop") { store.enterCrop(); store.detectCrop() },
-            .action("Crop & straighten…") { store.enterCrop() },
-            .separator,
-            .action("Rotate left") { store.rotate(clockwise: false) },
-            .action("Rotate right") { store.rotate(clockwise: true) },
-            .action("Flip horizontally") { store.flipHorizontal() },
-            .separator,
-            .action("Pick white balance") { store.selectTool(.whiteBalance) },
-            .action("Pick film base") { store.startPickFilmBase() },
-            .separator,
-            .check("Before / after", isOn: store.showBefore) { store.toggleBefore() },
-            .check("Split view", isOn: store.showSplit) { store.toggleSplit() },
-            .action("Show clipping", isEnabled: store.isConverted) { store.toggleClipping() },
-            .action(store.zoom > 1.01 ? "Zoom to fit" : "Zoom in") {
-                if store.zoom > 1.01 {
-                    store.setZoom(1, animated: true)
-                } else {
-                    let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
-                    withAnimation(EditorAnimation.controlSpring) {
-                        applyZoom(factor: 2.0, around: center, canvasSize: canvasSize)
-                    }
-                }
-            },
-            .separator,
-            .action("Reset edits") { store.resetAllEdits() },
-        ]
-    }
-}
-
-/// One right-click menu row, so the menu can be built (or withheld)
-/// without a `@ViewBuilder` context menu.
-private enum CanvasMenuItem {
-    case separator
-    case action(String, isEnabled: Bool = true, perform: () -> Void)
-    case check(String, isOn: Bool, perform: () -> Void)
-}
-
-private struct ConditionalCanvasMenu: ViewModifier {
-    let isEnabled: Bool
-    let items: [CanvasMenuItem]
-
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.contextMenu {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    switch item {
-                    case .separator: Divider()
-                    case .action(let title, let enabled, let perform):
-                        Button(title, action: perform).disabled(!enabled)
-                    case .check(let title, let isOn, let perform):
-                        Button(action: perform) {
-                            HStack(spacing: Spacing.s) {
-                                Text(title); Spacer()
-                                if isOn { Image(systemName: "checkmark") }
-                            }
-                        }
-                    }
+    @ViewBuilder
+    private func canvasContextMenu(canvasSize: CGSize) -> some View {
+        Button("Auto crop") { store.enterCrop(); store.detectCrop() }
+        Button("Crop & straighten…") { store.enterCrop() }
+        Divider()
+        Button("Rotate left") { store.rotate(clockwise: false) }
+        Button("Rotate right") { store.rotate(clockwise: true) }
+        Button("Flip horizontally") { store.flipHorizontal() }
+        Divider()
+        Button("Pick white balance") { store.selectTool(.whiteBalance) }
+        Button("Pick film base") { store.startPickFilmBase() }
+        Divider()
+        Button { store.toggleBefore() } label: {
+            HStack(spacing: Spacing.s) {
+                Text("Before / after"); Spacer()
+                if store.showBefore { Image(systemName: "checkmark") }
+            }
+        }
+        Button { store.toggleSplit() } label: {
+            HStack(spacing: Spacing.s) {
+                Text("Split view"); Spacer()
+                if store.showSplit { Image(systemName: "checkmark") }
+            }
+        }
+        Button("Show clipping") { store.toggleClipping() }
+            .disabled(!store.isConverted)
+        Button(store.zoom > 1.01 ? "Zoom to fit" : "Zoom in") {
+            if store.zoom > 1.01 {
+                store.setZoom(1, animated: true)
+            } else {
+                let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
+                withAnimation(EditorAnimation.controlSpring) {
+                    applyZoom(factor: 2.0, around: center, canvasSize: canvasSize)
                 }
             }
-        } else {
-            content
         }
+        Divider()
+        Button("Reset edits") { store.resetAllEdits() }
     }
 }

@@ -14,13 +14,31 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::{Arc, Mutex};
 
 use crate::engine::decode::SourceImage;
+use crate::engine::settings::Settings;
 use crate::session::preview::PreviewEngine;
 use crate::session::{RenderedImage, RgbaImage, Session, Wake};
+
+/// Inputs that produced the last preview render; any change marks the preview dirty.
+#[derive(PartialEq)]
+pub struct PreviewRenderKey {
+    pub index: usize,
+    pub src_ptr: usize,
+    pub settings: Settings,
+    pub analysis_base: Option<[f32; 3]>,
+    pub roll_base: Option<[f32; 3]>,
+    pub dragging: bool,
+    pub cropping: bool,
+    pub before: bool,
+    pub split: bool,
+    pub clip_view: bool,
+    pub gpu: bool,
+}
 
 /// Owns all state behind one C handle.
 pub struct FfiHandle {
     pub session: Session,
     pub preview: PreviewEngine,
+    pub last_preview_key: Option<PreviewRenderKey>,
     pub wake_cb: Arc<Mutex<Option<(extern "C" fn(*mut c_void), usize)>>>,
     pub clip_id: Option<u64>,
     pub burn_overlay_id: Option<u64>,
@@ -247,6 +265,7 @@ pub unsafe extern "C" fn nlp_session_new(
     Box::into_raw(Box::new(FfiHandle {
         session,
         preview: PreviewEngine::default(),
+        last_preview_key: None,
         wake_cb: stored,
         clip_id: None,
         burn_overlay_id: None,

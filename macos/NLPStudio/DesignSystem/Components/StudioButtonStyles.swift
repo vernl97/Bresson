@@ -76,7 +76,6 @@ private struct ToolButtonLabel: View {
 
     private var fill: Color {
         if isActive { return EditorColor.activeToolBackground }
-        if configuration.isPressed { return EditorColor.controlSurfacePressed }
         return isHovering ? EditorColor.toolHoverBackground : Color.clear
     }
 
@@ -90,8 +89,6 @@ private struct ToolButtonLabel: View {
             .opacity(isEnabled ? 1 : EditorMetrics.disabledOpacity)
             .contentShape(Circle())
             .onHover { isHovering = $0 }
-            .animation(EditorAnimation.controlSpring, value: isActive)
-            .animation(EditorAnimation.controlSpring, value: isHovering)
     }
 }
 

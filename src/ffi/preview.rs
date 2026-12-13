@@ -3,14 +3,15 @@
 //! `rustfmt::skip` instead of the formatter's vertical parameter lists.
 
 use std::ffi::c_char;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::json;
 
 use super::{
     FfiHandle, NlpGpuViewData, NlpLocalDataView, NlpNegDataView, NlpRgbImageView, NlpRgbaImageView,
-    clear_slot, fill_rgb, fill_rgba, from_c_str, handle_mut, handle_ref, out_ref, replace_rgb,
-    replace_rgba, sample_pixels, source_for, to_c_string,
+    PreviewRenderKey, clear_slot, fill_rgb, fill_rgba, from_c_str, handle_mut, handle_ref, out_ref,
+    replace_rgb, replace_rgba, sample_pixels, source_for, to_c_string,
 };
 use crate::engine::curve::{LUT_DMAX, LUT_DMIN, LUT_SIZE};
 use crate::engine::pipeline::{self, Renderer};
@@ -47,6 +48,7 @@ fn gpu_view(h: &FfiHandle, before_slot: bool) -> Option<&ViewData> {
 pub unsafe extern "C" fn nlp_invalidate_preview(h: *mut FfiHandle) {
     if let Some(handle) = unsafe { handle_mut(h) } {
         handle.preview.invalidate();
+        handle.last_preview_key = None;
     }
 }
 
@@ -63,6 +65,26 @@ pub unsafe extern "C" fn nlp_update_preview_json(h: *mut FfiHandle, req_json: *c
         let fs = handle.session.frames.get(index)?.sc.settings.clone();
         let src = source_for(&handle.session, Some(index))?;
         let s = req.override_settings.clone().unwrap_or(fs);
+        let render_key = {
+            let frame = &handle.session.frames[index];
+            PreviewRenderKey {
+                index,
+                src_ptr: Arc::as_ptr(&src) as usize,
+                settings: s.clone(),
+                analysis_base: frame.sc.analysis.as_ref().map(|a| a.base),
+                roll_base: frame.sc.roll.as_ref().map(|r| r.base),
+                dragging: req.dragging,
+                cropping: req.cropping,
+                before: req.before,
+                split: req.split,
+                clip_view: req.clip_view,
+                gpu: req.gpu,
+            }
+        };
+        if handle.last_preview_key.as_ref() != Some(&render_key) {
+            handle.preview.dirty = true;
+            handle.last_preview_key = Some(render_key);
+        }
         let baseline = (req.before || req.split).then(|| handle.session.baseline_settings(index, &s));
         let upd: PreviewUpdate = {
             let frame = &handle.session.frames[index];

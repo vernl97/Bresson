@@ -11,7 +11,13 @@ struct CropToolCardView: View {
     private var isLocked: Bool { store.cropState.aspect != "Free" }
 
     private var angleBinding: Binding<Double> {
-        Binding(get: { Double(store.cropState.angle) }, set: { store.cropState.angle = Float($0) })
+        Binding(
+            get: { Double(store.cropState.angle) },
+            set: {
+                store.cropState.angle = Float($0)
+                store.refreshPreviewIfNeeded(force: false)
+            }
+        )
     }
 
     var body: some View {
@@ -19,8 +25,20 @@ struct CropToolCardView: View {
             VStack(alignment: .leading, spacing: Spacing.s) {
                 aspectRow
                 transformRow
-                PrecisionSlider(title: "Angle", value: angleBinding, in: -45...45, defaultValue: 0,
-                                step: 0.1, unit: "°", accessibilityIdentifier: "crop-angle-slider")
+                PrecisionSlider(
+                    title: "Angle",
+                    value: angleBinding,
+                    in: -45...45,
+                    defaultValue: 0,
+                    step: 0.1,
+                    unit: "°",
+                    onDragBegan: { store.isDraggingEdit = true },
+                    onDragEnded: {
+                        store.isDraggingEdit = false
+                        store.refreshPreviewIfNeeded(force: false)
+                    },
+                    accessibilityIdentifier: "crop-angle-slider"
+                )
                     .help("Straighten; or draw a line with the level tool")
                 HStack(spacing: Spacing.s) {
                     Spacer(minLength: Spacing.s)

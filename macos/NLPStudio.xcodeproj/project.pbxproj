@@ -214,7 +214,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "export PATH=\"$HOME/.cargo/bin:$PATH\"\nprofile=debug\nif [ \"$CONFIGURATION\" = \"Release\" ]; then\n  profile=release\nfi\n\"$PROJECT_DIR/../scripts/build-rust-ffi.sh\" \"$profile\"\n";
+			shellScript = "export PATH=\"$HOME/.cargo/bin:$PATH\"\n\"$PROJECT_DIR/../scripts/build-rust-ffi.sh\" release\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -401,7 +401,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.vernl97.nlpstudio.swiftui;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				RUST_BUILD_DIR = debug;
+				RUST_BUILD_DIR = release;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/NlpStudioFFI/include";
 				SWIFT_VERSION = 6.0;
 			};

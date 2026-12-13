@@ -13,7 +13,7 @@ use crate::engine::settings::{
     ColorModel, CropAspect, ExportFormat, ExportPreset, ExportSettings, FilmBase, ImageType, Lut,
     OutputSpace, Placement, RollMode, Sharpening, Source, ToneProfile, WbMode,
 };
-use crate::session::Action;
+use crate::session::{Action, SessionEvent};
 
 /// # Safety
 /// `h` must be null or a live handle from `nlp_session_new`.
@@ -82,7 +82,21 @@ pub unsafe extern "C" fn nlp_take_events_json(h: *mut FfiHandle) -> *mut c_char 
     let Some(handle) = (unsafe { handle_mut(h) }) else {
         return to_c_string("[]".into());
     };
-    to_c_string(json_or(&handle.session.take_events(), "[]"))
+    let events = handle.session.take_events();
+    for event in &events {
+        match event {
+            SessionEvent::EditorOpened { .. } | SessionEvent::EditorImageLoaded { .. } => {
+                handle.preview.invalidate();
+                handle.last_preview_key = None;
+            }
+            SessionEvent::InvalidateEditor | SessionEvent::EditorCommitted { .. } => {
+                handle.preview.dirty = true;
+                handle.last_preview_key = None;
+            }
+            _ => {}
+        }
+    }
+    to_c_string(json_or(&events, "[]"))
 }
 
 /// The roll/projects snapshot as JSON.
