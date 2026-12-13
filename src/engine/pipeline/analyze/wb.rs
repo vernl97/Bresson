@@ -13,25 +13,46 @@ pub(super) fn normalised(l: &Levels, t: ImageType, c: usize, d: f64) -> f64 {
 /// Mean density of the image pixels (gray world), and of the pixels that
 /// are near-neutral under `l`.
 fn image_means(buf: &Negative, l: &Levels, t: ImageType) -> ([f64; 3], Option<[f64; 3]>) {
-    let (mut all, mut grey) = (([0.0; 3], 0usize), ([0.0; 3], 0usize));
-    for p in &buf.data {
-        let d = p.map(|v| v as f64);
-        let x: [f64; 3] = std::array::from_fn(|c| normalised(l, t, c, d[c]));
-        if !x.iter().all(|v| (0.02..0.98).contains(v)) {
-            continue;
+    use rayon::prelude::*;
+    // (sums, count) for all image pixels and for the near-neutral ones.
+    type Sum = ([f64; 3], usize);
+    let zero = || (([0.0f64; 3], 0usize), ([0.0f64; 3], 0usize));
+    let add = |mut a: (Sum, Sum), b: (Sum, Sum)| {
+        for c in 0..3 {
+            a.0.0[c] += b.0.0[c];
+            a.1.0[c] += b.1.0[c];
         }
-        let spread =
-            x.iter().fold(f64::MIN, |a, &b| a.max(b)) - x.iter().fold(f64::MAX, |a, &b| a.min(b));
-        for (acc, ok) in [(&mut all, true), (&mut grey, spread < 0.1)] {
-            if ok {
-                for c in 0..3 {
-                    acc.0[c] += d[c];
+        a.0.1 += b.0.1;
+        a.1.1 += b.1.1;
+        a
+    };
+    let (all, grey) = buf
+        .data
+        .par_chunks(16384)
+        .fold(zero, |mut acc, chunk| {
+            for p in chunk {
+                let d = p.map(|v| v as f64);
+                let x: [f64; 3] = std::array::from_fn(|c| normalised(l, t, c, d[c]));
+                if !x.iter().all(|v| (0.02..0.98).contains(v)) {
+                    continue;
                 }
-                acc.1 += 1;
+                let spread = x.iter().fold(f64::MIN, |a, &b| a.max(b))
+                    - x.iter().fold(f64::MAX, |a, &b| a.min(b));
+                for c in 0..3 {
+                    acc.0.0[c] += d[c];
+                }
+                acc.0.1 += 1;
+                if spread < 0.1 {
+                    for c in 0..3 {
+                        acc.1.0[c] += d[c];
+                    }
+                    acc.1.1 += 1;
+                }
             }
-        }
-    }
-    let mean = |(v, n): ([f64; 3], usize)| (n > 0).then(|| v.map(|x| x / n as f64));
+            acc
+        })
+        .reduce(zero, add);
+    let mean = |(v, n): Sum| (n > 0).then(|| v.map(|x| x / n as f64));
     let mid = [0, 1, 2].map(|c| l[c].mid);
     (mean(all).unwrap_or(mid), mean(grey))
 }

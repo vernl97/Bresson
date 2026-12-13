@@ -20,9 +20,10 @@
 //! coefficients (`a`, `b`) are computed from the vertically blurred
 //! statistics as that row is consumed, and the smoothed colour is written
 //! back where the row is read. Only the horizontal results for one band (plus
-//! the halo the vertical pass reaches into) are alive at a time, so a 16 MP
-//! frame keeps a few megabytes of scratch instead of six full-frame arrays.
-//! The arithmetic and its per-element order are unchanged.
+//! the halo the vertical pass reaches into) are alive at a time, and the halo
+//! rows a band shares with the next are carried across instead of blurred
+//! twice, so a 16 MP frame keeps a few megabytes of scratch instead of six
+//! full-frame arrays. The arithmetic and its per-element order are unchanged.
 
 use rayon::prelude::*;
 
@@ -42,7 +43,13 @@ const RADIUS_SKIP: f32 = 0.05;
 /// above it the radius grows.
 const FADE_IN: f32 = 25.0;
 /// Scratch the banded passes aim for, in bytes (two multi-channel row bands).
+/// Measured on a 16 MP frame: shrinking this to 4 MiB (the vertical pass's
+/// working set then fits L2) costs 12-30 %, because the extra bands pay for
+/// more halo carry and setup than the cache saves; 16 MiB stays fastest.
 const BAND_BYTES: usize = 16 << 20;
+/// Horizontal strip of the vertical pass, in floats: 4 KiB, so the output
+/// accumulator stays in L1d across every tap of the window.
+const STRIP: usize = 1024;
 /// Fewest rows in a band, however narrow the picture.
 const BAND_MIN: usize = 16;
 /// Most rows in a band: beyond this the halo reload costs more than the
@@ -111,12 +118,37 @@ fn at(i: isize, len: usize) -> usize {
     i.clamp(0, len as isize - 1) as usize
 }
 
+/// One pixel of the horizontal pass where the window reaches past an end of
+/// the row, so its taps are clamped like the whole-frame pass's.
+#[inline]
+fn row_tap<const N: usize>(
+    src: &[[f32; N]],
+    x: usize,
+    w: usize,
+    acc: &mut [f32; N],
+    out: &mut [[f32; N]],
+    b: BoxBlur,
+) {
+    let xi = x as isize;
+    let (ri, ro) = (b.inner as isize, b.outer as isize);
+    let (lo, hi) = (src[at(xi - ro, w)], src[at(xi + ro, w)]);
+    let o = &mut out[x];
+    for c in 0..N {
+        o[c] = (acc[c] + b.frac * (lo[c] + hi[c])) / b.norm;
+    }
+    // The tap added on the right is the same sample as `hi`.
+    let sub = src[at(xi - ri, w)];
+    for c in 0..N {
+        acc[c] += hi[c] - sub[c];
+    }
+}
+
 /// One row of the horizontal pass: the running sum of the whole taps, plus
 /// the fractional pair, divided by the box's weight. The running sum's order
 /// (`acc += add - sub`) is part of the output and must not change.
 fn row_pass<const N: usize>(src: &[[f32; N]], out: &mut [[f32; N]], b: BoxBlur) {
     let w = src.len();
-    let (ri, ro) = (b.inner as isize, b.outer as isize);
+    let ri = b.inner as isize;
     let mut acc = [0.0f32; N];
     for k in -ri..=ri {
         let v = src[at(k, w)];
@@ -124,22 +156,59 @@ fn row_pass<const N: usize>(src: &[[f32; N]], out: &mut [[f32; N]], b: BoxBlur) 
             acc[c] += v[c];
         }
     }
-    for x in 0..w {
-        let xi = x as isize;
-        let (lo, hi) = (src[at(xi - ro, w)], src[at(xi + ro, w)]);
-        for c in 0..N {
-            out[x][c] = (acc[c] + b.frac * (lo[c] + hi[c])) / b.norm;
-        }
-        let (add, sub) = (src[at(xi + ro, w)], src[at(xi - ri, w)]);
-        for c in 0..N {
-            acc[c] += add[c] - sub[c];
+    // The window only reaches past an end of the row on the border, so the
+    // row is walked as three runs and only the borders pay for a clamp.
+    let left_end = b.outer.min(w);
+    let right_start = w.saturating_sub(b.outer).max(left_end);
+    for x in 0..left_end {
+        row_tap(src, x, w, &mut acc, out, b);
+    }
+    if left_end < right_start {
+        let lo_s = &src[left_end - b.outer..right_start - b.outer];
+        let hi_s = &src[left_end + b.outer..right_start + b.outer];
+        let sub_s = &src[left_end - b.inner..right_start - b.inner];
+        let out_s = &mut out[left_end..right_start];
+        let (frac, norm) = (b.frac, b.norm);
+        for (((o, lo), hi), sub) in out_s.iter_mut().zip(lo_s).zip(hi_s).zip(sub_s) {
+            for c in 0..N {
+                o[c] = (acc[c] + frac * (lo[c] + hi[c])) / norm;
+            }
+            for c in 0..N {
+                acc[c] += hi[c] - sub[c];
+            }
         }
     }
+    for x in right_start..w {
+        row_tap(src, x, w, &mut acc, out, b);
+    }
+}
+
+/// One horizontally blurred row of `rows` as a flat run of channels.
+fn flat_row<const N: usize>(rows: &[[f32; N]], local: usize, w: usize) -> &[f32] {
+    bytemuck::cast_slice(&rows[local * w..(local + 1) * w])
+}
+
+/// One horizontal strip of a row of `rows`, as a flat run of channels.
+#[inline]
+fn flat_strip<const N: usize>(
+    rows: &[[f32; N]],
+    local: usize,
+    w: usize,
+    x0: usize,
+    x1: usize,
+) -> &[f32] {
+    &flat_row(rows, local, w)[x0..x1]
 }
 
 /// One row of the vertical pass over `rows`, a band of horizontally blurred
 /// rows whose first one is image row `base`. Rows of the image are clamped at
 /// the edges and summed in the same order as a full-frame pass.
+///
+/// The row is walked flat (channels of one row are summed at once) in strips
+/// small enough that the accumulator stays in L1d, and four interior taps at
+/// a time so its load/store traffic is shared four ways. Both the strip and
+/// the four-way unroll keep the per-element accumulation order of four
+/// sequential `+=` steps, so the bits are unchanged.
 fn col_pass<const N: usize>(
     rows: &[[f32; N]],
     w: usize,
@@ -149,27 +218,57 @@ fn col_pass<const N: usize>(
     b: BoxBlur,
     out: &mut [[f32; N]],
 ) {
-    for o in out.iter_mut() {
-        *o = [0.0; N];
-    }
-    let ro = b.outer as isize;
-    for k in -ro..=ro {
-        let wk = if k.abs() == ro { b.frac } else { 1.0 };
-        if wk == 0.0 {
-            continue;
-        }
-        let local = at(y as isize + k, h) as isize - base;
-        let v = &rows[local as usize * w..(local as usize + 1) * w];
-        for (o, v) in out.iter_mut().zip(v) {
-            for c in 0..N {
-                o[c] += wk * v[c];
+    let out_f: &mut [f32] = bytemuck::cast_slice_mut(out);
+    let local = |k: isize| (at(y as isize + k, h) as isize - base) as usize;
+    let (ri, ro) = (b.inner as isize, b.outer as isize);
+    let (frac, norm) = (b.frac, b.norm);
+    let n = out_f.len();
+    let mut x0 = 0;
+    while x0 < n {
+        let x1 = (x0 + STRIP).min(n);
+        let dst = &mut out_f[x0..x1];
+        dst.fill(0.0);
+        if frac != 0.0 {
+            let top = flat_strip(rows, local(-ro), w, x0, x1);
+            for (o, &v) in dst.iter_mut().zip(top) {
+                *o += frac * v;
             }
         }
-    }
-    for o in out.iter_mut() {
-        for c in 0..N {
-            o[c] /= b.norm;
+        let mut k = -ri;
+        while k + 3 <= ri {
+            let r0 = flat_strip(rows, local(k), w, x0, x1);
+            let r1 = flat_strip(rows, local(k + 1), w, x0, x1);
+            let r2 = flat_strip(rows, local(k + 2), w, x0, x1);
+            let r3 = flat_strip(rows, local(k + 3), w, x0, x1);
+            for ((((o, &v0), &v1), &v2), &v3) in dst.iter_mut().zip(r0).zip(r1).zip(r2).zip(r3) {
+                *o = (((*o + v0) + v1) + v2) + v3;
+            }
+            k += 4;
         }
+        while k < ri {
+            let r0 = flat_strip(rows, local(k), w, x0, x1);
+            let r1 = flat_strip(rows, local(k + 1), w, x0, x1);
+            for ((o, &v0), &v1) in dst.iter_mut().zip(r0).zip(r1) {
+                *o = (*o + v0) + v1;
+            }
+            k += 2;
+        }
+        if k <= ri {
+            let r = flat_strip(rows, local(k), w, x0, x1);
+            for (o, &v) in dst.iter_mut().zip(r) {
+                *o += v;
+            }
+        }
+        if frac != 0.0 {
+            let bottom = flat_strip(rows, local(ro), w, x0, x1);
+            for (o, &v) in dst.iter_mut().zip(bottom) {
+                *o += frac * v;
+            }
+        }
+        for o in dst.iter_mut() {
+            *o /= norm;
+        }
+        x0 = x1;
     }
 }
 
@@ -195,65 +294,69 @@ fn coef_row(m: &[[f32; 6]], out: &mut [[f32; 4]], eps: f32) {
 
 /// The guided filter, band by band. Each band holds the horizontally blurred
 /// statistics and coefficients for its rows plus the halo the vertical pass
-/// reads; the originals of the last rows a later band's halo needs are kept
-/// aside before the smoothed pixels overwrite them.
+/// reads. A band's window ends `halo` rows below it, and the next band's
+/// window starts `halo` rows above its own first row, so the two overlap by
+/// `2 * halo` rows: those are carried across instead of being blurred twice,
+/// which also means no original has to be kept aside for a later band.
 fn blur_guided(neg: &mut Negative, b: BoxBlur, eps: f32, mix: f32, yw: [f32; 3], band: usize) {
     let (w, h) = (neg.width, neg.height);
     let halo = 2 * b.outer;
-    // A band always covers the halo, so the rows a later band's halo reads
-    // are all in this band and can be kept aside whole.
+    // A band always covers the halo, so it carries the whole overlap itself.
     let band = band.max(halo).min(h);
     let mut rows6 = vec![[0.0f32; 6]; w * (band + 2 * halo)];
     let mut rows4 = vec![[0.0f32; 4]; w * (band + halo)];
-    // Originals of the last `halo` rows of the previous band.
-    let mut keep = vec![[0.0f32; 3]; w * if band < h { halo } else { 0 }];
-    let (mut keep_from, mut keep_len) = (0usize, 0usize);
     let mut y0 = 0;
+    let mut first = true;
+    // The previous band's window, whose tail this band's window starts with.
+    let (mut prev_n6, mut prev_n4) = (0usize, 0usize);
     while y0 < h {
         let y1 = (y0 + band).min(h);
+        let nrows = y1 - y0;
         let first6 = y0 as isize - halo as isize;
         let first4 = y0 as isize - b.outer as isize;
-        let n6 = (y1 - y0) + 2 * halo;
-        let n4 = (y1 - y0) + halo;
+        let n6 = nrows + 2 * halo;
+        let n4 = nrows + halo;
+        // The window's first `2 * halo` rows are image rows `y0 - halo` up to
+        // `y0 + halo`; the previous band blurred exactly those rows, before
+        // the smoothed pixels below `y0` were written. Every row left to
+        // compute starts at `y0 + halo`, which nothing has overwritten yet.
+        let (start6, start4) = if first { (0, 0) } else { (2 * halo, halo) };
+        if !first {
+            rows6.copy_within((prev_n6 - 2 * halo) * w..prev_n6 * w, 0);
+        }
         // Horizontal pass, fed straight from the guide statistics.
         {
             let src = &neg.data[..];
-            let kept = &keep[..];
-            rows6[..n6 * w].par_chunks_mut(w).enumerate().for_each_init(
-                || vec![[0.0f32; 6]; w],
-                |stats, (i, out)| {
-                    let gy = at(first6 + i as isize, h);
-                    let row = if gy >= keep_from && gy < keep_from + keep_len {
-                        let k = (gy - keep_from) * w;
-                        &kept[k..k + w]
-                    } else {
-                        &src[gy * w..(gy + 1) * w]
-                    };
-                    stats_row(row, stats, yw);
-                    row_pass(stats, out, b);
-                },
-            );
+            rows6[start6 * w..n6 * w]
+                .par_chunks_mut(w)
+                .enumerate()
+                .for_each_init(
+                    || vec![[0.0f32; 6]; w],
+                    |stats, (i, out)| {
+                        let gy = at(first6 + (start6 + i) as isize, h);
+                        stats_row(&src[gy * w..(gy + 1) * w], stats, yw);
+                        row_pass(stats, out, b);
+                    },
+                );
         }
         // Coefficients from the vertical pass, then their own horizontal pass.
+        if !first {
+            rows4.copy_within((prev_n4 - halo) * w..prev_n4 * w, 0);
+        }
         {
             let blurred = &rows6[..n6 * w];
-            rows4[..n4 * w].par_chunks_mut(w).enumerate().for_each_init(
-                || (vec![[0.0f32; 6]; w], vec![[0.0f32; 4]; w]),
-                |(m, coef), (i, out)| {
-                    let gy = at(first4 + i as isize, h);
-                    col_pass(blurred, w, first6, gy, h, b, m);
-                    coef_row(m, coef, eps);
-                    row_pass(coef, out, b);
-                },
-            );
-        }
-        // The next band's halo still has to see the originals of these rows.
-        if y1 < h {
-            keep_from = y1.saturating_sub(halo);
-            keep_len = y1 - keep_from;
-            for (i, row) in neg.data[keep_from * w..y1 * w].chunks(w).enumerate() {
-                keep[i * w..(i + 1) * w].copy_from_slice(row);
-            }
+            rows4[start4 * w..n4 * w]
+                .par_chunks_mut(w)
+                .enumerate()
+                .for_each_init(
+                    || (vec![[0.0f32; 6]; w], vec![[0.0f32; 4]; w]),
+                    |(m, coef), (i, out)| {
+                        let gy = at(first4 + (start4 + i) as isize, h);
+                        col_pass(blurred, w, first6, gy, h, b, m);
+                        coef_row(m, coef, eps);
+                        row_pass(coef, out, b);
+                    },
+                );
         }
         // Vertical pass, then the colour rebuild in place.
         {
@@ -278,6 +381,9 @@ fn blur_guided(neg: &mut Negative, b: BoxBlur, eps: f32, mix: f32, yw: [f32; 3],
                     },
                 );
         }
+        prev_n6 = n6;
+        prev_n4 = n4;
+        first = false;
         y0 = y1;
     }
 }
@@ -329,11 +435,11 @@ mod reference {
                     acc[c] += v[c];
                 }
             }
-            for x in 0..w {
+            for (x, o) in out.iter_mut().enumerate() {
                 let xi = x as isize;
                 let (lo, hi) = (row[at(xi - ro, w)], row[at(xi + ro, w)]);
                 for c in 0..N {
-                    out[x][c] = (acc[c] + f * (lo[c] + hi[c])) / n;
+                    o[c] = (acc[c] + f * (lo[c] + hi[c])) / n;
                 }
                 let (add, sub) = (row[at(xi + ro, w)], row[at(xi - ri, w)]);
                 for c in 0..N {
@@ -351,14 +457,14 @@ mod reference {
                 }
                 let yy = at(y as isize + k, h);
                 for (o, v) in out.iter_mut().zip(&tmp[yy * w..(yy + 1) * w]) {
-                    for c in 0..N {
-                        o[c] += wk * v[c];
+                    for (o, &v) in o.iter_mut().zip(v) {
+                        *o += wk * v;
                     }
                 }
             }
             for o in out.iter_mut() {
-                for c in 0..N {
-                    o[c] /= n;
+                for o in o.iter_mut() {
+                    *o /= n;
                 }
             }
         });

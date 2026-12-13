@@ -5,8 +5,10 @@
 //! band computes the horizontal results for just the rows its vertical pass
 //! reaches into (the halo is recomputed), and sharpening's blurs read the
 //! previous stage's bands directly instead of materialising a full-frame
-//! product or channel copy per pass. The arithmetic, and the order of the
-//! sums within each output, is unchanged.
+//! product or channel copy per pass. Both passes walk the picture in strips
+//! small enough to stay in L1, four taps at a time, so a strip's running sums
+//! are loaded and stored a quarter as often while their sources stream past.
+//! The arithmetic, and the order of the sums within each output, is unchanged.
 
 use rayon::prelude::*;
 
@@ -14,12 +16,25 @@ use super::super::color::luma;
 use super::super::presets::SharpenDef;
 
 /// Rows of sharpening scratch the banded passes aim for, in bytes (the six
-/// blurred covariances).
-const BAND_BYTES: usize = 64 << 20;
+/// blurred covariances). Small enough that a band's working set stays near a
+/// laptop's L2 cache; measured fastest of 2, 4 and 8 MB on an M3.
+const BAND_BYTES: usize = 8 << 20;
 /// Fewest rows in a sharpening band.
 const BAND_MIN: usize = 16;
 /// Most rows in a sharpening band.
-const BAND_MAX: usize = 512;
+const BAND_MAX: usize = 256;
+/// Floats per strip of the horizontal and vertical taps. 2 KB keeps a strip's
+/// running sums in L1 for the whole tap walk.
+const STRIP: usize = 512;
+
+/// One channel of the picture, flat: rows of `w` from image row `base`. `data`
+/// may hold only part of the image, which is `h` rows tall.
+struct Plane<'a> {
+    data: &'a [f32],
+    w: usize,
+    h: usize,
+    base: usize,
+}
 
 /// A normalised one-dimensional Gaussian.
 struct Kernel {
@@ -51,99 +66,286 @@ impl Kernel {
         Self { r: 0, k: vec![1.0] }
     }
 
-    /// Horizontal pass over image rows `first..first + rows`, reading the
-    /// source packed from image row `base` (a flat index). Rows are returned
-    /// packed from the first one.
-    fn row_pass<F>(&self, w: usize, first: usize, rows: usize, base: usize, src: F) -> Vec<f32>
-    where
-        F: Fn(usize) -> f32 + Sync,
-    {
-        let mut tmp = vec![0.0f32; w * rows];
-        tmp.par_chunks_mut(w).enumerate().for_each(|(i, row)| {
-            let off = (first - base + i) * w;
-            for x in 0..w {
-                let mut acc = 0.0;
-                for (o, k) in self.k.iter().enumerate() {
-                    let xx = (x as isize + o as isize - self.r).clamp(0, w as isize - 1) as usize;
-                    acc += src(off + xx) * k;
-                }
-                row[x] = acc;
-            }
-        });
-        tmp
-    }
-
-    /// Vertical pass for `count` image rows starting at `out`, over
-    /// horizontal results packed from image row `first`.
-    fn col_pass(
-        &self,
-        tmp: &[f32],
-        w: usize,
-        h: usize,
-        first: usize,
-        out: usize,
-        count: usize,
-    ) -> Vec<f32> {
-        let mut rows = vec![0.0f32; w * count];
-        rows.par_chunks_mut(w).enumerate().for_each(|(i, row)| {
-            let y = out + i;
-            for (x, o) in row.iter_mut().enumerate() {
-                let mut acc = 0.0;
-                for (j, k) in self.k.iter().enumerate() {
-                    let yy = (y as isize + j as isize - self.r).clamp(0, h as isize - 1) as usize;
-                    acc += tmp[(yy - first) * w + x] * k;
-                }
-                *o = acc;
-            }
-        });
-        rows
-    }
-
-    /// Blur of `ch`, a contiguous block of rows starting at image row
-    /// `base`, for image rows `y0..y1`.
-    fn blur(&self, ch: &[f32], w: usize, h: usize, base: usize, y0: usize, y1: usize) -> Vec<f32> {
+    /// One horizontal pass over one image row, clamped at the edges.
+    ///
+    /// The interior walks strips small enough to stay in L1 and folds four
+    /// taps per pass over each strip, so a pixel's running sum is loaded and
+    /// stored a quarter as often as one tap at a time. Every pixel still adds
+    /// its taps left to right, in kernel order, so the sums round exactly as
+    /// before.
+    fn row_into(&self, src: &[f32], row: &mut [f32]) {
+        let w = row.len();
         let r = self.r.max(0) as usize;
-        let first = y0.saturating_sub(r).max(base);
-        let last = (y1 + r).min(h);
-        let tmp = self.row_pass(w, first, last - first, base, |i| ch[i]);
-        self.col_pass(&tmp, w, h, first, y0, y1 - y0)
-    }
-}
-
-/// Full-frame blur of a per-pixel source.
-fn gaussian_blur_by<F>(w: usize, h: usize, sigma: f32, src: F) -> Vec<f32>
-where
-    F: Fn(usize) -> f32 + Sync,
-{
-    match Kernel::new(sigma) {
-        None => (0..w * h).map(src).collect(),
-        Some(_) if w == 0 || h == 0 => Vec::new(),
-        Some(k) => {
-            let tmp = k.row_pass(w, 0, h, 0, src);
-            k.col_pass(&tmp, w, h, 0, 0, h)
+        let border = |x: usize| -> f32 {
+            let mut acc = 0.0;
+            for (o, &k) in self.k.iter().enumerate() {
+                let xx = (x as isize + o as isize - self.r).clamp(0, w as isize - 1) as usize;
+                acc += src[xx] * k;
+            }
+            acc
+        };
+        if w <= 2 * r {
+            for (x, v) in row.iter_mut().enumerate() {
+                *v = border(x);
+            }
+            return;
         }
+        for (x, v) in row[..r].iter_mut().enumerate() {
+            *v = border(x);
+        }
+        // `x = r + idx` reaches tap `o` at `x + o - r = idx + o`: inside the
+        // row, never clamped, so tap `o` covers `src[o..o + len]`.
+        let interior = &mut row[r..w - r];
+        let len = interior.len();
+        let ks = &self.k;
+        let n = ks.len();
+        // Strip the interior so one strip's sums stay in L1 across every tap,
+        // and fold four taps into each pass so the strip is loaded and stored
+        // a quarter as often. Each pixel still sums its taps left to right, so
+        // the sums round exactly as they did one tap at a time.
+        let mut x0 = 0;
+        while x0 < len {
+            let x1 = (x0 + STRIP).min(len);
+            let dst = &mut interior[x0..x1];
+            let k0 = ks[0];
+            for (o, &v) in dst.iter_mut().zip(&src[x0..x1]) {
+                *o = 0.0 + v * k0;
+            }
+            let mut j = 1;
+            while j + 4 <= n {
+                let (k0, k1, k2, k3) = (ks[j], ks[j + 1], ks[j + 2], ks[j + 3]);
+                let (s0, s1) = (&src[x0 + j..x1 + j], &src[x0 + j + 1..x1 + j + 1]);
+                let (s2, s3) = (&src[x0 + j + 2..x1 + j + 2], &src[x0 + j + 3..x1 + j + 3]);
+                for ((((o, &v0), &v1), &v2), &v3) in dst.iter_mut().zip(s0).zip(s1).zip(s2).zip(s3)
+                {
+                    *o = (((*o + v0 * k0) + v1 * k1) + v2 * k2) + v3 * k3;
+                }
+                j += 4;
+            }
+            while j < n {
+                let k = ks[j];
+                for (o, &v) in dst.iter_mut().zip(&src[x0 + j..x1 + j]) {
+                    *o += v * k;
+                }
+                j += 1;
+            }
+            x0 = x1;
+        }
+        for (x, v) in row[w - r..].iter_mut().enumerate() {
+            *v = border(w - r + x);
+        }
+    }
+
+    /// Horizontal pass over image rows `first..` of `src`, into `tmp` packed
+    /// from the first of them.
+    fn row_pass_into(&self, src: &Plane<'_>, first: usize, tmp: &mut [f32]) {
+        let w = src.w;
+        tmp.par_chunks_mut(w).enumerate().for_each(|(i, row)| {
+            let off = (first - src.base + i) * w;
+            self.row_into(&src.data[off..off + w], row);
+        });
+    }
+
+    /// Vertical pass for image rows `out..` of the image, over horizontal
+    /// results `tmp` packed from image row `tmp.base`. With `orig`, the row
+    /// becomes `orig - blur`, so a band's detail needs no second pass.
+    fn col_pass_into(
+        &self,
+        tmp: &Plane<'_>,
+        out: usize,
+        orig: Option<&Plane<'_>>,
+        rows: &mut [f32],
+    ) {
+        let (w, h) = (tmp.w, tmp.h);
+        let ks = &self.k;
+        let n = ks.len();
+        rows.par_chunks_mut(w).enumerate().for_each_init(
+            Vec::new,
+            |offs: &mut Vec<usize>, (i, row)| {
+                let y = out + i;
+                // Each tap's row, resolved once for the whole output row.
+                offs.clear();
+                for j in 0..n {
+                    let yy = (y as isize + j as isize - self.r).clamp(0, h as isize - 1) as usize;
+                    offs.push((yy - tmp.base) * w);
+                }
+                // The detail of this row, if the caller wants `orig - blur`.
+                let orig_row = orig.map(|p| &p.data[(y - p.base) * w..][..w]);
+                // As in `row_into`, walk strips so the sums stay in L1, and
+                // fold four taps per pass so the strip is loaded and stored a
+                // quarter as often. Tap order, and so the rounding, is
+                // unchanged. With `orig`, the subtraction rides along while
+                // the strip is still hot.
+                let mut x0 = 0;
+                while x0 < w {
+                    let x1 = (x0 + STRIP).min(w);
+                    let dst = &mut row[x0..x1];
+                    let k0 = ks[0];
+                    for (o, &v) in dst.iter_mut().zip(&tmp.data[offs[0] + x0..offs[0] + x1]) {
+                        *o = 0.0 + v * k0;
+                    }
+                    let mut j = 1;
+                    while j + 4 <= n {
+                        let (k0, k1, k2, k3) = (ks[j], ks[j + 1], ks[j + 2], ks[j + 3]);
+                        let s0 = &tmp.data[offs[j] + x0..offs[j] + x1];
+                        let s1 = &tmp.data[offs[j + 1] + x0..offs[j + 1] + x1];
+                        let s2 = &tmp.data[offs[j + 2] + x0..offs[j + 2] + x1];
+                        let s3 = &tmp.data[offs[j + 3] + x0..offs[j + 3] + x1];
+                        for ((((o, &v0), &v1), &v2), &v3) in
+                            dst.iter_mut().zip(s0).zip(s1).zip(s2).zip(s3)
+                        {
+                            *o = (((*o + v0 * k0) + v1 * k1) + v2 * k2) + v3 * k3;
+                        }
+                        j += 4;
+                    }
+                    while j < n {
+                        let k = ks[j];
+                        let s = &tmp.data[offs[j] + x0..offs[j] + x1];
+                        for (o, &v) in dst.iter_mut().zip(s) {
+                            *o += v * k;
+                        }
+                        j += 1;
+                    }
+                    if let Some(orig_row) = orig_row {
+                        for (o, &v) in dst.iter_mut().zip(&orig_row[x0..x1]) {
+                            *o = v - *o;
+                        }
+                    }
+                    x0 = x1;
+                }
+            },
+        );
+    }
+
+    /// Horizontal pass whose source is the row-wise product of `a` and `b`
+    /// (two bands of the same rows), made one row at a time so the products
+    /// stay in cache and need no full-band buffer.
+    fn row_pass_prod_into(&self, a: &[f32], b: &[f32], w: usize, tmp: &mut Vec<f32>) {
+        tmp.resize(a.len(), 0.0);
+        tmp.par_chunks_mut(w).enumerate().for_each_init(
+            || vec![0.0f32; w],
+            |prod, (i, row)| {
+                let off = i * w;
+                for ((p, &x), &y) in prod.iter_mut().zip(&a[off..off + w]).zip(&b[off..off + w]) {
+                    *p = x * y;
+                }
+                self.row_into(prod, row);
+            },
+        );
+    }
+
+    /// Blur of `src` for image rows `y0..y1`, into `out` packed from `y0`.
+    fn blur_into(
+        &self,
+        src: &Plane<'_>,
+        y0: usize,
+        y1: usize,
+        tmp: &mut Vec<f32>,
+        out: &mut Vec<f32>,
+    ) {
+        self.pass_into(src, y0, y1, None, tmp, out);
+    }
+
+    /// Detail of `src` for image rows `y0..y1` (`src - blur`), into `out`.
+    fn detail_into(
+        &self,
+        src: &Plane<'_>,
+        y0: usize,
+        y1: usize,
+        tmp: &mut Vec<f32>,
+        out: &mut Vec<f32>,
+    ) {
+        self.pass_into(src, y0, y1, Some(src), tmp, out);
+    }
+
+    /// Two passes over `src` for image rows `y0..y1`, into `out` packed from
+    /// `y0`, reusing `tmp` for the horizontal results.
+    fn pass_into(
+        &self,
+        src: &Plane<'_>,
+        y0: usize,
+        y1: usize,
+        orig: Option<&Plane<'_>>,
+        tmp: &mut Vec<f32>,
+        out: &mut Vec<f32>,
+    ) {
+        let (w, h) = (src.w, src.h);
+        let r = self.r.max(0) as usize;
+        let first = y0.saturating_sub(r).max(src.base);
+        let last = (y1 + r).min(h);
+        let rows = last - first;
+        // Every element is written below, so only the length has to change.
+        tmp.resize(w * rows, 0.0);
+        self.row_pass_into(src, first, tmp);
+        let hpass = Plane {
+            data: &tmp[..],
+            w,
+            h,
+            base: first,
+        };
+        out.resize(w * (y1 - y0), 0.0);
+        self.col_pass_into(&hpass, y0, orig, out);
     }
 }
 
 /// Separable Gaussian blur of a single channel.
+#[cfg(test)]
 pub fn gaussian_blur_1(data: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
-    gaussian_blur_by(w, h, sigma, |i| data[i])
+    match Kernel::new(sigma) {
+        None => (0..w * h).map(|i| data[i]).collect(),
+        Some(_) if w == 0 || h == 0 => Vec::new(),
+        Some(k) => {
+            let src = Plane {
+                data,
+                w,
+                h,
+                base: 0,
+            };
+            let mut tmp = Vec::new();
+            let mut out = Vec::new();
+            k.blur_into(&src, 0, h, &mut tmp, &mut out);
+            out
+        }
+    }
 }
 
 /// Separable Gaussian blur of RGB data.
 pub fn gaussian_blur_3(data: &[[f32; 3]], w: usize, h: usize, sigma: f32) -> Vec<[f32; 3]> {
-    let channels: Vec<Vec<f32>> = (0..3)
-        .into_par_iter()
-        .map(|c| {
-            let ch: Vec<f32> = data.iter().map(|p| p[c]).collect();
-            gaussian_blur_1(&ch, w, h, sigma)
-        })
-        .collect();
-    let mut out = vec![[0.0f32; 3]; data.len()];
-    for (c, ch) in channels.into_iter().enumerate() {
-        for (o, v) in out.iter_mut().zip(ch) {
-            o[c] = v;
-        }
+    let Some(k) = Kernel::new(sigma) else {
+        return data.to_vec();
+    };
+    if w == 0 || h == 0 {
+        return vec![[0.0f32; 3]; data.len()];
+    }
+    let n = data.len();
+    let mut ch = vec![0.0f32; n];
+    let mut tmp = Vec::new();
+    let mut blurred = Vec::new();
+    let mut out = vec![[0.0f32; 3]; n];
+    for c in 0..3 {
+        // Unpack, blur and pack back one channel at a time, so one channel
+        // and one horizontal pass live at once instead of three of each.
+        ch.par_chunks_mut(w)
+            .zip(data.par_chunks(w))
+            .for_each(|(row, src)| {
+                for (o, p) in row.iter_mut().zip(src) {
+                    *o = p[c];
+                }
+            });
+        let plane = Plane {
+            data: &ch[..],
+            w,
+            h,
+            base: 0,
+        };
+        k.blur_into(&plane, 0, h, &mut tmp, &mut blurred);
+        out.par_chunks_mut(w)
+            .zip(blurred.par_chunks(w))
+            .for_each(|(row, src)| {
+                for (p, &v) in row.iter_mut().zip(src) {
+                    p[c] = v;
+                }
+            });
     }
     out
 }
@@ -195,6 +397,13 @@ fn sharpen_banded(
     let halo = 2 * reach;
     let mut keep = vec![[0.0f32; 3]; w * if band < h { halo } else { 0 }];
     let (mut keep_from, mut keep_len) = (0usize, 0usize);
+    // Band scratch, reused band to band: the three channels' originals, one
+    // horizontal pass, the fine and wide bands and the six covariances.
+    let mut ch: [Vec<f32>; 3] = std::array::from_fn(|_| Vec::new());
+    let mut tmp = Vec::new();
+    let mut fine: [Vec<f32>; 3] = std::array::from_fn(|_| Vec::new());
+    let mut wide: [Vec<f32>; 3] = std::array::from_fn(|_| Vec::new());
+    let mut cov: [Vec<f32>; 6] = std::array::from_fn(|_| Vec::new());
     let mut y0 = 0;
     while y0 < h {
         let y1 = (y0 + band).min(h);
@@ -202,7 +411,9 @@ fn sharpen_banded(
         // has the larger reach, and the covariance window shares its sigma.
         let b0 = y0.saturating_sub(reach);
         let b1 = (y1 + reach).min(h);
-        let (fine, wide): (Vec<Vec<f32>>, Vec<Vec<f32>>) = {
+        let first = b0.saturating_sub(reach);
+        let last = (b1 + reach).min(h);
+        {
             let src = &data[..];
             let kept = &keep[..];
             // The originals: rows the previous band already overwrote come
@@ -214,49 +425,56 @@ fn sharpen_banded(
                     src[y * w + x]
                 }
             };
-            let first = b0.saturating_sub(reach);
-            let last = (b1 + reach).min(h);
-            (0..3)
-                .into_par_iter()
-                .map(|c| {
-                    // One contiguous copy of the rows both blurs read, then
-                    // the blurs themselves work on flat rows.
-                    let mut ch = Vec::with_capacity((last - first) * w);
-                    for y in first..last {
-                        for x in 0..w {
-                            ch.push(orig(y, x)[c]);
-                        }
+            // One contiguous copy of the rows every stage reads, all three
+            // channels split out in a single pass over the picture.
+            let rows = last - first;
+            for buf in &mut ch {
+                buf.resize(w * rows, 0.0);
+            }
+            let [c0, c1, c2] = &mut ch;
+            c0.par_chunks_mut(w)
+                .zip(c1.par_chunks_mut(w))
+                .zip(c2.par_chunks_mut(w))
+                .enumerate()
+                .for_each(|(i, ((r0, r1), r2))| {
+                    let y = first + i;
+                    for x in 0..w {
+                        let p = orig(y, x);
+                        r0[x] = p[0];
+                        r1[x] = p[1];
+                        r2[x] = p[2];
                     }
-                    let f = fine_k.blur(&ch, w, h, first, b0, b1);
-                    let g = wide_k.blur(&ch, w, h, first, b0, b1);
-                    let diff = |blur: Vec<f32>| -> Vec<f32> {
-                        let mut out = Vec::with_capacity(blur.len());
-                        let mut i = 0;
-                        for y in b0..b1 {
-                            let off = (y - first) * w;
-                            for x in 0..w {
-                                out.push(ch[off + x] - blur[i]);
-                                i += 1;
-                            }
-                        }
-                        out
-                    };
-                    (diff(f), diff(g))
-                })
-                .unzip()
-        };
+                });
+        }
+        // The fine band only feeds the output rows; the wide band also covers
+        // the halo the covariances read.
+        for c in 0..3 {
+            let plane = Plane {
+                data: &ch[c][..],
+                w,
+                h,
+                base: first,
+            };
+            fine_k.detail_into(&plane, y0, y1, &mut tmp, &mut fine[c]);
+            wide_k.detail_into(&plane, b0, b1, &mut tmp, &mut wide[c]);
+        }
         // Local (co)variances of the wide bands, over this band's output.
-        let pairs = vec![(0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2)];
-        let cov: Vec<Vec<f32>> = pairs
-            .into_par_iter()
-            .map(|(a, b)| {
-                // Product of the two bands, then its blur; the taps pay for
-                // one contiguous row of products, not two bands.
-                let prod: Vec<f32> = wide[a].iter().zip(&wide[b]).map(|(x, y)| x * y).collect();
-                let tmp = wide_k.row_pass(w, b0, b1 - b0, b0, |i| prod[i]);
-                wide_k.col_pass(&tmp, w, h, b0, y0, y1 - y0)
-            })
-            .collect();
+        for (p, &(a, b)) in [(0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2)]
+            .iter()
+            .enumerate()
+        {
+            // Product of the two bands and its blur, a row of products at a
+            // time; the taps pay for a row, not for two whole bands.
+            wide_k.row_pass_prod_into(&wide[a], &wide[b], w, &mut tmp);
+            let hpass = Plane {
+                data: &tmp[..],
+                w,
+                h,
+                base: b0,
+            };
+            cov[p].resize(w * (y1 - y0), 0.0);
+            wide_k.col_pass_into(&hpass, y0, None, &mut cov[p]);
+        }
         // The next band's halo still has to see the originals of these rows.
         if y1 < h {
             keep_from = y1.saturating_sub(halo);
@@ -271,19 +489,23 @@ fn sharpen_banded(
             .for_each(|(i, row)| {
                 let l = (y0 - b0 + i) * w;
                 let m = i * w;
+                // Whole rows of scratch, hoisted so the pixel loop sees
+                // fixed-length slices and the bounds checks drop away.
+                let [c0, c1, c2] = [&cov[0][m..m + w], &cov[1][m..m + w], &cov[2][m..m + w]];
+                let [c3, c4, c5] = [&cov[3][m..m + w], &cov[4][m..m + w], &cov[5][m..m + w]];
+                let [f0, f1, f2] = [&fine[0][m..m + w], &fine[1][m..m + w], &fine[2][m..m + w]];
+                let [w0, w1, w2] = [&wide[0][l..l + w], &wide[1][l..l + w], &wide[2][l..l + w]];
+                let corr = |xy: f32, xx: f32, yy: f32| xy / (xx * yy).sqrt().max(1e-12);
                 for (x, p) in row.iter_mut().enumerate() {
-                    let j = l + x;
-                    let k = m + x;
-                    let corr = |xy: f32, xx: f32, yy: f32| xy / (xx * yy).sqrt().max(1e-12);
-                    let r = (corr(cov[3][k], cov[0][k], cov[1][k])
-                        + corr(cov[4][k], cov[1][k], cov[2][k])
-                        + corr(cov[5][k], cov[0][k], cov[2][k]))
+                    let r = (corr(c3[x], c0[x], c1[x])
+                        + corr(c4[x], c1[x], c2[x])
+                        + corr(c5[x], c0[x], c2[x]))
                         / 3.0;
                     // 0 for grain (uncorrelated) … 1 for an edge.
                     let t = ((r - 0.3) / 0.5).clamp(0.0, 1.0);
                     let edge = t * t * (3.0 - 2.0 * t);
-                    let f = [0, 1, 2].map(|c| fine[c][j]);
-                    let mid = [0, 1, 2].map(|c| wide[c][j] - fine[c][j]);
+                    let f = [f0[x], f1[x], f2[x]];
+                    let mid = [w0[x] - f0[x], w1[x] - f1[x], w2[x] - f2[x]];
                     let mut d = luma(f);
                     if th > 0.0 && d.abs() < th {
                         d *= d.abs() / th;

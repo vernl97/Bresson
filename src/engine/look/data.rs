@@ -12,6 +12,8 @@ use super::super::settings::{Lut, Settings};
 const HUES: usize = 24;
 const SATS: usize = 5;
 const VALUES: usize = 8;
+/// Entries of a look's hue / saturation / value map.
+const GRID: usize = HUES * SATS * VALUES;
 
 pub(super) struct LookData {
     /// Largest amount (strength) the look supports.
@@ -19,9 +21,10 @@ pub(super) struct LookData {
     /// Encoded output of each channel for a grey of value 0, 0.1 … 1.
     grey: [[f32; 11]; 3],
     /// `[hue * SATS * VALUES + saturation * VALUES + value]` →
-    /// [hue shift (degrees), saturation scale, value shift]. Flat so the
-    /// per-pixel trilinear lookup walks one contiguous table.
-    grid: Vec<[f32; 3]>,
+    /// [hue shift (degrees), saturation scale, value shift, 0]. Flat,
+    /// fixed-size and four lanes wide so the per-pixel trilinear lookup
+    /// walks one contiguous table and loads each corner as one register.
+    grid: Box<[[f32; 4]; GRID]>,
     /// Chroma scale of saturation levels 1..=10 (level 5 = 1).
     saturation: [f32; 10],
 }
@@ -62,13 +65,19 @@ fn looks() -> &'static HashMap<String, LookData> {
                             .all(|h| h.len() == SATS && h.iter().all(|s| s.len() == VALUES)),
                     "look {name}: grid must be {HUES}x{SATS}x{VALUES}"
                 );
-                let grid = l.grid.iter().flatten().flatten().copied().collect();
+                let grid = l
+                    .grid
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .map(|g| [g[0], g[1], g[2], 0.0])
+                    .collect::<Vec<_>>();
                 (
                     name,
                     LookData {
                         max_amount: l.max_amount,
                         grey: l.grey,
-                        grid,
+                        grid: grid.into_boxed_slice().try_into().expect("look grid"),
                         saturation: l.saturation,
                     },
                 )
@@ -90,11 +99,72 @@ pub(super) fn data(l: Lut) -> Option<&'static LookData> {
 
 /// Linear interpolation weights of `x` (clamped to 0..1) between `n` evenly
 /// spaced nodes.
+#[inline(always)]
 fn node_weights(x: f32, n: usize) -> [(usize, f32); 2] {
     let p = x.clamp(0.0, 1.0) * (n - 1) as f32;
     let i = (p as usize).min(n - 2);
     let t = p - i as f32;
     [(i, 1.0 - t), (i + 1, t)]
+}
+
+/// The eight corner contributions of the hue / saturation / value map as
+/// `[hue shift, saturation scale, value shift, 0]`, summed in the reference's
+/// loop order (hue row, saturation node, value node): every lane is
+/// bit-identical to `dh += w * g[0]` of the scalar walk. One four-wide
+/// multiply and add per corner, never a fused one, so rounding matches.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn grid_sum(
+    grid: &[[f32; 4]; GRID],
+    b00: usize,
+    b10: usize,
+    ht: f32,
+    sw: [f32; 2],
+    vw: [f32; 2],
+) -> [f32; 4] {
+    use std::arch::aarch64::*;
+    // SAFETY: register arithmetic on four lanes loaded from the fixed-size
+    // grid; `base + row + col` stays below `GRID`, as in the scalar walk.
+    unsafe {
+        let mut sum = vdupq_n_f32(0.0);
+        for (base, hw) in [(b00, 1.0 - ht), (b10, ht)] {
+            for (row, sw) in [(0usize, sw[0]), (VALUES, sw[1])] {
+                for (col, vw) in [(0usize, vw[0]), (1usize, vw[1])] {
+                    let w = hw * sw * vw;
+                    let g = vld1q_f32(grid[base + row + col].as_ptr());
+                    sum = vaddq_f32(sum, vmulq_n_f32(g, w));
+                }
+            }
+        }
+        let mut out = [0.0f32; 4];
+        vst1q_f32(out.as_mut_ptr(), sum);
+        out
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+#[inline(always)]
+fn grid_sum(
+    grid: &[[f32; 4]; GRID],
+    b00: usize,
+    b10: usize,
+    ht: f32,
+    sw: [f32; 2],
+    vw: [f32; 2],
+) -> [f32; 4] {
+    let mut out = [0.0f32; 4];
+    for (base, hw) in [(b00, 1.0 - ht), (b10, ht)] {
+        for (row, sw) in [(0usize, sw[0]), (VALUES, sw[1])] {
+            for (col, vw) in [(0usize, vw[0]), (1usize, vw[1])] {
+                let w = hw * sw * vw;
+                let g = grid[base + row + col];
+                out[0] += w * g[0];
+                out[1] += w * g[1];
+                out[2] += w * g[2];
+            }
+        }
+    }
+    out
 }
 
 /// The grey curve at `v`, by linear interpolation between its 11 nodes: the
@@ -117,13 +187,29 @@ pub struct LookTables {
 /// Map size the GPU preview indexes with: hues, saturations, values.
 pub const LOOK_GRID: [usize; 3] = [HUES, SATS, VALUES];
 
+/// How a pixel goes through the look, decided once when the look is
+/// prepared so the per-pixel code has one dispatch instead of three tests.
+#[derive(Clone, Copy)]
+enum Mode {
+    /// Nothing changes.
+    Identity,
+    /// Only the saturation level (skin easing included).
+    Sat,
+    /// The saturation level and the hue / saturation / value map at
+    /// strength `k`.
+    Full { data: &'static LookData, k: f32 },
+}
+
 /// A prepared look (strength and saturation folded in).
 #[derive(Clone, Copy)]
 pub struct Look {
     data: Option<&'static LookData>,
     k: f32,
     saturation: f32,
+    /// At saturation level 5 the skin easing is the identity.
+    unit_sat: bool,
     identity: bool,
+    mode: Mode,
 }
 
 impl Look {
@@ -147,11 +233,18 @@ impl Look {
             }
         };
         let identity = k == 0.0 && (saturation - 1.0).abs() < 1e-6;
+        let mode = match data.filter(|_| k > 0.0) {
+            Some(d) => Mode::Full { data: d, k },
+            None if identity => Mode::Identity,
+            None => Mode::Sat,
+        };
         Self {
             data,
             k,
             saturation,
+            unit_sat: saturation == 1.0,
             identity,
+            mode,
         }
     }
 
@@ -164,7 +257,7 @@ impl Look {
     pub fn tables(&self) -> Option<LookTables> {
         let d = self.data?;
         Some(LookTables {
-            grid: d.grid.iter().map(|g| [g[0], g[1], g[2], 0.0]).collect(),
+            grid: d.grid.to_vec(),
             grey: d.grey,
         })
     }
@@ -172,25 +265,34 @@ impl Look {
     /// Apply to an encoded positive MelissaRGB pixel.
     #[inline(always)]
     pub fn apply(&self, c: [f32; 3]) -> [f32; 3] {
-        if self.identity {
-            return c;
+        match self.mode {
+            Mode::Identity => c,
+            Mode::Sat => self.saturation_only(c),
+            Mode::Full { data, k } => self.full(c, data, k),
         }
+    }
+
+    /// Only the saturation level: hue and value are kept.
+    #[inline(always)]
+    fn saturation_only(&self, c: [f32; 3]) -> [f32; 3] {
         let (h, s, v) = rgb_to_hsv([
             c[0].clamp(0.0, 1.0),
             c[1].clamp(0.0, 1.0),
             c[2].clamp(0.0, 1.0),
         ]);
-        // At saturation level 5 (the default) the skin easing is the
-        // identity, so it is skipped.
-        let sat = if self.saturation == 1.0 && h.is_finite() && s.is_finite() {
-            1.0
-        } else {
-            skin_kept(h, s, self.saturation)
-        };
-        let Some(d) = self.data.filter(|_| self.k > 0.0) else {
-            return hsv_to_rgb(h, (s * sat).min(1.0), v);
-        };
-        let k = self.k;
+        let sat = self.sat_scale(h, s);
+        hsv_to_rgb(h, (s * sat).min(1.0), v)
+    }
+
+    /// The saturation level and the hue / saturation / value map.
+    #[inline(always)]
+    fn full(&self, c: [f32; 3], d: &'static LookData, k: f32) -> [f32; 3] {
+        let (h, s, v) = rgb_to_hsv([
+            c[0].clamp(0.0, 1.0),
+            c[1].clamp(0.0, 1.0),
+            c[2].clamp(0.0, 1.0),
+        ]);
+        let sat = self.sat_scale(h, s);
         // Hue / saturation / value map.
         let hp = wrap_deg(h) / 360.0 * HUES as f32;
         let hi = (hp as usize) % HUES;
@@ -198,20 +300,16 @@ impl Look {
         // The two saturation and the two value nodes depend on the pixel but
         // not on the hue, so their weights are found once for the four
         // hue × saturation × value corners of each hue row.
-        let sat_nodes = node_weights(s, SATS);
-        let val_nodes = node_weights(v, VALUES);
-        let (mut dh, mut ds, mut dv) = (0.0f32, 0.0f32, 0.0f32);
-        for (hn, hw) in [(hi, 1.0 - ht), ((hi + 1) % HUES, ht)] {
-            for (sn, sw) in sat_nodes {
-                for (vn, vw) in val_nodes {
-                    let w = hw * sw * vw;
-                    let g = d.grid[grid_at(hn, sn, vn)];
-                    dh += w * g[0];
-                    ds += w * g[1];
-                    dv += w * g[2];
-                }
-            }
-        }
+        let [(s0, sw0), (_, sw1)] = node_weights(s, SATS);
+        let [(v0, vw0), (_, vw1)] = node_weights(v, VALUES);
+        // The next hue row wraps, and the four corners' flat offsets follow
+        // from the node indices: the row is contiguous in `value`.
+        let hi1 = if hi + 1 == HUES { 0 } else { hi + 1 };
+        let b00 = grid_at(hi, s0, v0);
+        let b10 = grid_at(hi1, s0, v0);
+        // The accumulation order is the loop order, so the sum is
+        // bit-identical to the general trilinear walk.
+        let [dh, ds, dv, _] = grid_sum(&d.grid, b00, b10, ht, [sw0, sw1], [vw0, vw1]);
         // Grey curves: their mean sets the tone, their spread the tint. The
         // value is the same for all three, so its nodes are found once.
         let [(gi, ga), (gj, gb)] = node_weights(v, 11);
@@ -225,6 +323,366 @@ impl Look {
         }
         o
     }
+
+    /// [`skin_kept`] for a pixel, skipping its maths at saturation level 5
+    /// where it is the identity (a non-finite hue or saturation would turn
+    /// it into NaN, so those still go through it).
+    #[inline(always)]
+    fn sat_scale(&self, h: f32, s: f32) -> f32 {
+        if self.unit_sat && h.is_finite() && s.is_finite() {
+            1.0
+        } else {
+            skin_kept(h, s, self.saturation)
+        }
+    }
+
+    /// Four pixels at a time, in structure-of-arrays form: the same look as
+    /// [`Self::apply`] to rounding (well under 1e-5), shaped so its result
+    /// feeds the 4-wide output stage without a trip through memory.
+    ///
+    /// The hue / saturation / value maths runs branchlessly in four lanes;
+    /// the eight grid corners are still gathered per pixel, but the four
+    /// pixels' gathers are independent and overlap in the out-of-order core.
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    #[allow(unsafe_op_in_unsafe_fn)]
+    pub(crate) unsafe fn apply4_soa(
+        &self,
+        r: float32x4_t,
+        g: float32x4_t,
+        b: float32x4_t,
+    ) -> (float32x4_t, float32x4_t, float32x4_t) {
+        match self.mode {
+            Mode::Identity => (r, g, b),
+            Mode::Sat => sat4(r, g, b, self.saturation, self.unit_sat),
+            Mode::Full { data, k } => full4(r, g, b, data, k, self.saturation, self.unit_sat),
+        }
+    }
+}
+
+// ---- Four-wide look (aarch64 NEON) -----------------------------------------
+
+#[cfg(target_arch = "aarch64")]
+use std::arch::aarch64::*;
+
+/// `v + a` for a scalar `a`: there is no `vaddq_n_f32` intrinsic.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn add_n(v: float32x4_t, a: f32) -> float32x4_t {
+    vaddq_f32(v, vdupq_n_f32(a))
+}
+
+/// `v - a` for a scalar `a`: there is no `vsubq_n_f32` intrinsic.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn sub_n(v: float32x4_t, a: f32) -> float32x4_t {
+    vsubq_f32(v, vdupq_n_f32(a))
+}
+
+/// The scalar [`node_weights`] for four lanes: the 4-wide `p` in 0..=n-1
+/// already, returns the node index, the two weights and the fraction.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn node4(x: float32x4_t, n: usize) -> (int32x4_t, float32x4_t, float32x4_t) {
+    let p = vmulq_n_f32(
+        vminq_f32(vmaxq_f32(x, vdupq_n_f32(0.0)), vdupq_n_f32(1.0)),
+        (n - 1) as f32,
+    );
+    let f = vrndmq_f32(p);
+    // The node index stops one short of the top, as in `node_weights`, and
+    // the fraction is measured from that clamped index.
+    let i = vminq_f32(f, vdupq_n_f32((n - 2) as f32));
+    let t = vsubq_f32(p, i);
+    (vcvtmq_s32_f32(i), vsubq_f32(vdupq_n_f32(1.0), t), t)
+}
+
+/// [`wrap_deg`] in four lanes: `h - 360 * floor(h / 360)`. Exact for the
+/// look's ranges, where it is the scalar function's own conditional add or
+/// subtract; away from them it is the same remainder to rounding.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn wrap4(h: float32x4_t) -> float32x4_t {
+    let turns = vrndmq_f32(vmulq_n_f32(h, 1.0 / 360.0));
+    vfmsq_f32(h, turns, vdupq_n_f32(360.0))
+}
+
+/// [`rgb_to_hsv`] in four lanes: the three sector candidates are all
+/// computed and selected, so no pixel takes a branch.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn rgb_to_hsv4(
+    r: float32x4_t,
+    g: float32x4_t,
+    b: float32x4_t,
+) -> (float32x4_t, float32x4_t, float32x4_t) {
+    let zero = vdupq_n_f32(0.0);
+    let mx = vmaxq_f32(vmaxq_f32(r, g), b);
+    let mn = vminq_f32(vminq_f32(r, g), b);
+    let d = vsubq_f32(mx, mn);
+    let s = vbslq_f32(vcgtq_f32(mx, zero), vdivq_f32(d, mx), zero);
+    let x = vdivq_f32(vsubq_f32(g, b), d);
+    let hr = vmulq_n_f32(vbslq_f32(vcltq_f32(x, zero), add_n(x, 6.0), x), 60.0);
+    let hg = vmulq_n_f32(add_n(vdivq_f32(vsubq_f32(b, r), d), 2.0), 60.0);
+    let hb = vmulq_n_f32(add_n(vdivq_f32(vsubq_f32(r, g), d), 4.0), 60.0);
+    // Ties resolve like the scalar `else if`: red, then green, then blue.
+    let mr = vceqq_f32(mx, r);
+    let mg = vandq_u32(vmvnq_u32(mr), vceqq_f32(mx, g));
+    let h = vbslq_f32(mr, hr, vbslq_f32(mg, hg, hb));
+    let h = vbslq_f32(vcleq_f32(d, vdupq_n_f32(1e-9)), zero, h);
+    (h, s, mx)
+}
+
+/// [`hsv_to_rgb`] in four lanes: all six sectors are combined with masks,
+/// so a scan of many hues never mispredicts.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn hsv_to_rgb4(
+    h: float32x4_t,
+    s: float32x4_t,
+    v: float32x4_t,
+) -> (float32x4_t, float32x4_t, float32x4_t) {
+    let zero = vdupq_n_f32(0.0);
+    let one = vdupq_n_f32(1.0);
+    let h6 = vdivq_f32(wrap4(h), vdupq_n_f32(60.0));
+    let i_f = vrndmq_f32(h6);
+    let f = vsubq_f32(h6, i_f);
+    let p = vmulq_f32(v, vsubq_f32(one, s));
+    let q = vmulq_f32(v, vsubq_f32(one, vmulq_f32(s, f)));
+    let t = vmulq_f32(v, vsubq_f32(one, vmulq_f32(s, vsubq_f32(one, f))));
+    let i = vcvtmq_s32_f32(i_f);
+    let at = |k: i32| vceqq_s32(i, vdupq_n_s32(k));
+    let mut or = v;
+    let mut og = p;
+    let mut ob = q;
+    let m = at(0);
+    (or, og, ob) = (
+        vbslq_f32(m, v, or),
+        vbslq_f32(m, t, og),
+        vbslq_f32(m, p, ob),
+    );
+    let m = at(1);
+    (or, og, ob) = (
+        vbslq_f32(m, q, or),
+        vbslq_f32(m, v, og),
+        vbslq_f32(m, p, ob),
+    );
+    let m = at(2);
+    (or, og, ob) = (
+        vbslq_f32(m, p, or),
+        vbslq_f32(m, v, og),
+        vbslq_f32(m, t, ob),
+    );
+    let m = at(3);
+    (or, og, ob) = (
+        vbslq_f32(m, p, or),
+        vbslq_f32(m, q, og),
+        vbslq_f32(m, v, ob),
+    );
+    let m = at(4);
+    (or, og, ob) = (
+        vbslq_f32(m, t, or),
+        vbslq_f32(m, p, og),
+        vbslq_f32(m, v, ob),
+    );
+    let grey = vcleq_f32(s, zero);
+    (
+        vbslq_f32(grey, v, or),
+        vbslq_f32(grey, v, og),
+        vbslq_f32(grey, v, ob),
+    )
+}
+
+/// [`skin_kept`] in four lanes.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn skin_kept4(h: float32x4_t, s: float32x4_t, sat: f32) -> float32x4_t {
+    let one = vdupq_n_f32(1.0);
+    let dh = vabsq_f32(sub_n(wrap4(add_n(sub_n(h, 25.0), 180.0)), 180.0));
+    let hue = vminq_f32(
+        vmaxq_f32(
+            vsubq_f32(one, vdivq_f32(dh, vdupq_n_f32(20.0))),
+            vdupq_n_f32(0.0),
+        ),
+        one,
+    );
+    let chroma = vminq_f32(
+        vmaxq_f32(
+            vdivq_f32(vsubq_f32(vdupq_n_f32(0.75), s), vdupq_n_f32(0.25)),
+            vdupq_n_f32(0.0),
+        ),
+        one,
+    );
+    let skin = vmulq_f32(
+        vmulq_f32(hue, hue),
+        vmulq_f32(vsubq_f32(vdupq_n_f32(3.0), vaddq_f32(hue, hue)), chroma),
+    );
+    vaddq_f32(
+        vdupq_n_f32(sat),
+        vmulq_f32(vsubq_f32(one, vdupq_n_f32(sat)), skin),
+    )
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn sat_scale4(
+    h: float32x4_t,
+    s: float32x4_t,
+    saturation: f32,
+    unit_sat: bool,
+) -> float32x4_t {
+    if !unit_sat {
+        return skin_kept4(h, s, saturation);
+    }
+    // The scalar skip is only valid for finite hues and saturations; on the
+    // common all-finite quad the easing is the identity outright.
+    let inf = vdupq_n_f32(f32::INFINITY);
+    let finite = vandq_u32(vcltq_f32(vabsq_f32(h), inf), vcltq_f32(vabsq_f32(s), inf));
+    if vmaxvq_u32(vmvnq_u32(finite)) == 0 {
+        return vdupq_n_f32(1.0);
+    }
+    vbslq_f32(finite, vdupq_n_f32(1.0), skin_kept4(h, s, saturation))
+}
+
+/// [`Look::saturation_only`] in four lanes.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn sat4(
+    r: float32x4_t,
+    g: float32x4_t,
+    b: float32x4_t,
+    saturation: f32,
+    unit_sat: bool,
+) -> (float32x4_t, float32x4_t, float32x4_t) {
+    let (r, g, b) = (
+        vminq_f32(vmaxq_f32(r, vdupq_n_f32(0.0)), vdupq_n_f32(1.0)),
+        vminq_f32(vmaxq_f32(g, vdupq_n_f32(0.0)), vdupq_n_f32(1.0)),
+        vminq_f32(vmaxq_f32(b, vdupq_n_f32(0.0)), vdupq_n_f32(1.0)),
+    );
+    let (h, s, v) = rgb_to_hsv4(r, g, b);
+    let sat = sat_scale4(h, s, saturation, unit_sat);
+    hsv_to_rgb4(h, vminq_f32(vmulq_f32(s, sat), vdupq_n_f32(1.0)), v)
+}
+
+/// [`Look::full`] in four lanes.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn full4(
+    r: float32x4_t,
+    g: float32x4_t,
+    b: float32x4_t,
+    d: &LookData,
+    k: f32,
+    saturation: f32,
+    unit_sat: bool,
+) -> (float32x4_t, float32x4_t, float32x4_t) {
+    let zero = vdupq_n_f32(0.0);
+    let one = vdupq_n_f32(1.0);
+    let clamp01 = |v: float32x4_t| vminq_f32(vmaxq_f32(v, zero), one);
+    let (r, g, b) = (clamp01(r), clamp01(g), clamp01(b));
+    let (h, s, v) = rgb_to_hsv4(r, g, b);
+    let sat = sat_scale4(h, s, saturation, unit_sat);
+
+    // Hue node and fraction, exactly as `full` computes them.
+    let hp = vmulq_n_f32(vdivq_f32(wrap4(h), vdupq_n_f32(360.0)), HUES as f32);
+    let hi_f = vrndmq_f32(hp);
+    let ht = vsubq_f32(hp, hi_f);
+    let hi = vcvtmq_s32_f32(hi_f);
+    // Saturation and value nodes, from the same inputs as the scalar walk.
+    let (s0, sw0, sw1) = node4(s, SATS);
+    let (v0, vw0, vw1) = node4(v, VALUES);
+    let (gi, ga, gb) = node4(v, 11);
+
+    let mut hi_a = [0i32; 4];
+    let mut ht_a = [0.0f32; 4];
+    let mut s0_a = [0i32; 4];
+    let mut v0_a = [0i32; 4];
+    let mut sw0_a = [0.0f32; 4];
+    let mut sw1_a = [0.0f32; 4];
+    let mut vw0_a = [0.0f32; 4];
+    let mut vw1_a = [0.0f32; 4];
+    let mut gi_a = [0i32; 4];
+    let mut ga_a = [0.0f32; 4];
+    let mut gb_a = [0.0f32; 4];
+    // SAFETY: contiguous four-lane stores into local arrays.
+    unsafe {
+        vst1q_s32(hi_a.as_mut_ptr(), hi);
+        vst1q_f32(ht_a.as_mut_ptr(), ht);
+        vst1q_s32(s0_a.as_mut_ptr(), s0);
+        vst1q_s32(v0_a.as_mut_ptr(), v0);
+        vst1q_f32(sw0_a.as_mut_ptr(), sw0);
+        vst1q_f32(sw1_a.as_mut_ptr(), sw1);
+        vst1q_f32(vw0_a.as_mut_ptr(), vw0);
+        vst1q_f32(vw1_a.as_mut_ptr(), vw1);
+        vst1q_s32(gi_a.as_mut_ptr(), gi);
+        vst1q_f32(ga_a.as_mut_ptr(), ga);
+        vst1q_f32(gb_a.as_mut_ptr(), gb);
+    }
+
+    // Eight corner loads per pixel, the four pixels' walks interleaved.
+    let mut dh_a = [0.0f32; 4];
+    let mut ds_a = [0.0f32; 4];
+    let mut dv_a = [0.0f32; 4];
+    let mut grey = [[0.0f32; 4]; 3];
+    for lane in 0..4 {
+        let h0 = (hi_a[lane] as usize) % HUES;
+        let h1 = (h0 + 1) % HUES;
+        let b00 = grid_at(h0, s0_a[lane] as usize, v0_a[lane] as usize);
+        let b10 = grid_at(h1, s0_a[lane] as usize, v0_a[lane] as usize);
+        let [dh, ds, dv, _] = grid_sum(
+            &d.grid,
+            b00,
+            b10,
+            ht_a[lane],
+            [sw0_a[lane], sw1_a[lane]],
+            [vw0_a[lane], vw1_a[lane]],
+        );
+        dh_a[lane] = dh;
+        ds_a[lane] = ds;
+        dv_a[lane] = dv;
+        let (i, j) = (gi_a[lane] as usize, (gi_a[lane] + 1) as usize);
+        for c in 0..3 {
+            grey[c][lane] = d.grey[c][i] * ga_a[lane] + d.grey[c][j] * gb_a[lane];
+        }
+    }
+
+    // SAFETY: contiguous four-lane loads from local arrays.
+    let (dh, ds, dv, gr, gg, gb2) = unsafe {
+        (
+            vld1q_f32(dh_a.as_ptr()),
+            vld1q_f32(ds_a.as_ptr()),
+            vld1q_f32(dv_a.as_ptr()),
+            vld1q_f32(grey[0].as_ptr()),
+            vld1q_f32(grey[1].as_ptr()),
+            vld1q_f32(grey[2].as_ptr()),
+        )
+    };
+    let gv = vdivq_f32(vaddq_f32(vaddq_f32(gr, gg), gb2), vdupq_n_f32(3.0));
+    let v2 = clamp01(vaddq_f32(
+        v,
+        vmulq_n_f32(vsubq_f32(vaddq_f32(gv, dv), v), k),
+    ));
+    let s2 = clamp01(vmulq_f32(
+        vmulq_f32(s, vaddq_f32(one, vmulq_n_f32(vsubq_f32(ds, one), k))),
+        sat,
+    ));
+    let (or, og, ob) = hsv_to_rgb4(vaddq_f32(h, vmulq_n_f32(dh, k)), s2, v2);
+    let spread =
+        |grey_c: float32x4_t| vmulq_n_f32(vmulq_f32(vsubq_f32(grey_c, gv), vsubq_f32(one, s)), k);
+    (
+        vaddq_f32(or, spread(gr)),
+        vaddq_f32(og, spread(gg)),
+        vaddq_f32(ob, spread(gb2)),
+    )
 }
 
 /// The saturation scale `sat` for a colour of hue `h` (degrees) and
@@ -335,7 +793,7 @@ mod x4_tests {
             for hue in 0..HUES {
                 for sat in 0..SATS {
                     for v in 0..VALUES {
-                        assert_eq!(flat[grid_at(hue, sat, v)], d.grid[hue][sat][v]);
+                        assert_eq!(&flat[grid_at(hue, sat, v)][..3], &d.grid[hue][sat][v][..]);
                     }
                 }
             }

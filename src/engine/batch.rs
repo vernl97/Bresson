@@ -69,8 +69,12 @@ fn wants_crop(s: &Settings, only_uncropped: bool) -> bool {
     s.auto_crop && (!only_uncropped || (s.crop == [0.0; 4] && s.straighten == 0.0))
 }
 
-fn detect_frame(src: &SourceImage, s: &Settings, free_aspect: bool) -> Option<Detected> {
-    let base = pipeline::resolve_base(src, s, None);
+fn detect_frame(
+    src: &SourceImage,
+    s: &Settings,
+    base: [f32; 3],
+    free_aspect: bool,
+) -> Option<Detected> {
     if free_aspect {
         let free = Settings {
             crop_aspect: CropAspect::Free,
@@ -92,13 +96,22 @@ pub fn run(mut inputs: Vec<FrameInput>, opts: &BatchOptions) -> BatchOutcome {
         };
     }
 
+    // The film base is the same before and after cropping (`auto_base` reads
+    // the entire image), so estimate it once for detection, the roll and the
+    // analyses alike.
+    let bases: Vec<[f32; 3]> = inputs
+        .par_iter()
+        .map(|it| pipeline::resolve_base(&it.src, &it.settings, None))
+        .collect();
+
     // Crop before analysing, so the analysis sees only the image. Frames whose
     // edge isn't found, or sits far from the rest, take the shared geometry.
     let found: Vec<Option<Option<Detected>>> = inputs
         .par_iter()
-        .map(|it| {
+        .zip(bases.par_iter())
+        .map(|(it, base)| {
             wants_crop(&it.settings, opts.only_uncropped)
-                .then(|| detect_frame(&it.src, &it.settings, opts.free_aspect_crop))
+                .then(|| detect_frame(&it.src, &it.settings, *base, opts.free_aspect_crop))
         })
         .collect();
 
@@ -130,10 +143,6 @@ pub fn run(mut inputs: Vec<FrameInput>, opts: &BatchOptions) -> BatchOutcome {
 
     // Roll balance only runs for more than one frame.
     let as_roll = opts.as_roll && inputs.len() > 1;
-    let bases: Vec<[f32; 3]> = inputs
-        .par_iter()
-        .map(|it| pipeline::resolve_base(&it.src, &it.settings, None))
-        .collect();
     let roll_base = as_roll.then(|| pipeline::roll_base(&bases));
     let analyses: Vec<Analysis> = inputs
         .par_iter()

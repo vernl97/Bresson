@@ -1,9 +1,39 @@
 use super::super::Negative;
 use super::axis::{NeutralAxis, bow_for, neutral_axis};
-use super::window::{opaque_density, quantile};
+use super::window::{opaque_density, quantile_index};
 use crate::engine::curve::{ChannelLevels, Levels};
 use crate::engine::presets;
 use crate::engine::settings::ImageType;
+
+/// Values at `q_lo <= q_mid <= q_hi` of `v`, partitioning each next cut only
+/// inside the slice the previous one left. The same order statistics three
+/// [`quantile`](super::window::quantile) calls report, with less work.
+fn quantiles3(v: &mut [f32], q_lo: f64, q_mid: f64, q_hi: f64) -> (f64, f64, f64) {
+    let n = v.len();
+    if n == 0 {
+        return (0.0, 0.0, 0.0);
+    }
+    let (i_lo, i_mid, i_hi) = (
+        quantile_index(n, q_lo),
+        quantile_index(n, q_mid),
+        quantile_index(n, q_hi),
+    );
+    let (_, at_lo, right) = v.select_nth_unstable_by(i_lo, f32::total_cmp);
+    let lo = *at_lo as f64;
+    let (mid, right) = if i_mid > i_lo {
+        let (_, at_mid, right) = right.select_nth_unstable_by(i_mid - i_lo - 1, f32::total_cmp);
+        (*at_mid as f64, right)
+    } else {
+        (lo, right)
+    };
+    let hi = if i_hi > i_mid {
+        let (_, at_hi, _) = right.select_nth_unstable_by(i_hi - i_mid - 1, f32::total_cmp);
+        *at_hi as f64
+    } else {
+        mid
+    };
+    (lo, mid, hi)
+}
 
 /// Density range of each channel: exact quantiles at the clip thresholds
 /// and the median, independently per channel.
@@ -12,23 +42,43 @@ pub(crate) fn channel_quantiles(buf: &Negative, t: ImageType) -> Levels {
     // On a negative nothing in the image is thinner than the film base:
     // such pixels are flare or light past the film, not shadows.
     let film = |p: &[f32; 3]| t != ImageType::Negative || p.iter().all(|&d| d > -0.03);
-    std::array::from_fn(|c| {
-        let mut v: Vec<f32> = buf.data.iter().filter(|p| film(p)).map(|p| p[c]).collect();
-        // Negatives print thin black, positives print thin white.
-        let (lo_q, hi_q) = match t {
-            ImageType::Positive => (white_t, 1.0 - black_t),
-            _ => (black_t, 1.0 - white_t),
-        };
-        let lo = quantile(&mut v, lo_q);
-        let hi = quantile(&mut v, hi_q).max(lo + 0.05);
-        let mid = quantile(&mut v, 0.5);
-        ChannelLevels {
-            lo,
-            hi,
-            mid,
-            bow: 0.0,
+    // All three channels in one pass over the buffer.
+    let mut ch: [Vec<f32>; 3] = std::array::from_fn(|_| Vec::with_capacity(buf.data.len()));
+    for p in &buf.data {
+        if !film(p) {
+            continue;
         }
-    })
+        for (v, d) in ch.iter_mut().zip(p) {
+            v.push(*d);
+        }
+    }
+    // Negatives print thin black, positives print thin white.
+    let (lo_q, hi_q) = match t {
+        ImageType::Positive => (white_t, 1.0 - black_t),
+        _ => (black_t, 1.0 - white_t),
+    };
+    let mut levels: [ChannelLevels; 3] = [ChannelLevels {
+        lo: 0.0,
+        hi: 0.0,
+        mid: 0.0,
+        bow: 0.0,
+    }; 3];
+    {
+        use rayon::prelude::*;
+        ch.as_mut_slice()
+            .par_iter_mut()
+            .zip(levels.as_mut_slice().par_iter_mut())
+            .for_each(|(v, out)| {
+                let (lo, mid, hi) = quantiles3(v, lo_q, 0.5, hi_q);
+                *out = ChannelLevels {
+                    lo,
+                    hi: hi.max(lo + 0.05),
+                    mid,
+                    bow: 0.0,
+                };
+            });
+    }
+    levels
 }
 
 /// Median position (share of the uncapped range) below which a frame is
@@ -74,7 +124,22 @@ pub fn levels_from_buffer(buf: &Negative, t: ImageType) -> (Levels, Option<Neutr
             .filter(|p| p.iter().all(|&d| d > -0.03) && p[1] < opaque)
             .map(|p| p[1])
             .collect();
-        let (top, hi) = (quantile(&mut v, 0.97), quantile(&mut v, 0.9995));
+        // The 99.95th percentile only has to be sought above the 97th.
+        let (top, hi) = if v.is_empty() {
+            (0.0, 0.0)
+        } else {
+            let n = v.len();
+            let (i_top, i_hi) = (quantile_index(n, 0.97), quantile_index(n, 0.9995));
+            let (_, at_top, above) = v.select_nth_unstable_by(i_top, f32::total_cmp);
+            let top = *at_top as f64;
+            let hi = if i_hi > i_top {
+                let (_, at_hi, _) = above.select_nth_unstable_by(i_hi - i_top - 1, f32::total_cmp);
+                *at_hi as f64
+            } else {
+                top
+            };
+            (top, hi)
+        };
         let dark = g.mid - g.lo < DARK_SHARE * (hi - g.lo);
         if dark && top > cap && hi - top > LIT_SPREAD {
             cap = top;
@@ -118,4 +183,32 @@ pub fn levels_from_buffer(buf: &Negative, t: ImageType) -> (Levels, Option<Neutr
         axis = Some(fit);
     }
     (l, axis)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::window::quantile;
+    use super::*;
+
+    /// The shrinking partition reports the same order statistics as three
+    /// separate `quantile` calls, each of which reorders the whole buffer.
+    #[test]
+    fn quantiles3_matches_three_quantile_calls() {
+        // Small deterministic LCG, so the test needs no dependency.
+        let mut state = 0x2545_f491u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as f32 / (1u32 << 24) as f32
+        };
+        for n in [0usize, 1, 2, 3, 4, 17, 2000] {
+            let v: Vec<f32> = (0..n).map(|_| next()).collect();
+            for (lo_q, hi_q) in [(5.0e-4, 1.0 - 1.0e-4), (1.0e-4, 1.0 - 1.0e-4)] {
+                let (lo, mid, hi) = quantiles3(&mut v.clone(), lo_q, 0.5, hi_q);
+                let (mut a, mut b, mut c) = (v.clone(), v.clone(), v.clone());
+                assert_eq!(lo.to_bits(), quantile(&mut a, lo_q).to_bits(), "n {n}");
+                assert_eq!(mid.to_bits(), quantile(&mut b, 0.5).to_bits(), "n {n}");
+                assert_eq!(hi.to_bits(), quantile(&mut c, hi_q).to_bits(), "n {n}");
+            }
+        }
+    }
 }

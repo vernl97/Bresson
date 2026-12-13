@@ -66,7 +66,9 @@ pub(super) fn neutral_axis(buf: &Negative, l: &Levels, t: ImageType) -> Option<N
     const BINS: usize = 10;
     // Near-neutral pixels per tonal step, with their colour offset from the
     // current axis (red and blue against green, normalised).
-    let mut bins: Vec<Vec<([f32; 3], [f64; 2])>> = vec![Vec::new(); BINS];
+    let mut bins: Vec<Vec<([f32; 3], [f64; 2])>> = (0..BINS)
+        .map(|_| Vec::with_capacity(buf.data.len() / (4 * BINS)))
+        .collect();
     for p in &buf.data {
         let x: [f64; 3] = std::array::from_fn(|c| normalised(l, t, c, p[c] as f64));
         let (lo, hi) = x
@@ -78,12 +80,15 @@ pub(super) fn neutral_axis(buf: &Negative, l: &Levels, t: ImageType) -> Option<N
         }
     }
     let min_count = (buf.data.len() / 500).max(8);
+    // The steps are independent: cluster the bins in parallel, in order.
+    use rayon::prelude::*;
     let steps: Vec<[f64; 3]> = bins
-        .into_iter()
+        .into_par_iter()
         .filter(|b| b.len() >= min_count)
         .map(|b| {
             neutral_cluster(&b, min_count).unwrap_or_else(|| {
-                std::array::from_fn(|c| median(b.iter().map(|p| p.0[c] as f64).collect()))
+                let mut scratch = Vec::with_capacity(b.len());
+                std::array::from_fn(|c| median_of(&mut scratch, b.iter().map(|p| p.0[c] as f64)))
             })
         })
         .collect();
@@ -173,15 +178,38 @@ fn neutral_cluster(px: &[([f32; 3], [f64; 2])], min_count: usize) -> Option<[f64
         centre
     };
     let enough = |n: usize| n >= (min_count / 2).max(8);
+    // One buffer for every channel median of this step.
+    let mut scratch: Vec<f64> = Vec::with_capacity(px.len());
     // From the axis; when no greys sit near it, from the step's median.
     let mut centre = shift([0.0; 2], &[0.03, 0.03, 0.02, 0.02]);
     if !enough(inside(centre, 0.02).count()) {
-        let m = [0, 1].map(|k| median(px.iter().map(|(_, o)| o[k]).collect()));
+        let m = [0, 1].map(|k| median_of(&mut scratch, px.iter().map(|(_, o)| o[k])));
         centre = shift(m, &[0.05, 0.03, 0.02, 0.02]);
     }
     let cluster: Vec<[f32; 3]> = inside(centre, 0.02).map(|(p, _)| *p).collect();
-    enough(cluster.len())
-        .then(|| std::array::from_fn(|c| median(cluster.iter().map(|p| p[c] as f64).collect())))
+    enough(cluster.len()).then(|| {
+        std::array::from_fn(|c| median_of(&mut scratch, cluster.iter().map(|p| p[c] as f64)))
+    })
+}
+
+/// [`median`] over a reused buffer: clears `scratch`, fills it with `values`
+/// and takes the middle value (reordering it), so the three channel medians
+/// of a step allocate once between them instead of once each.
+fn median_of(scratch: &mut Vec<f64>, values: impl Iterator<Item = f64>) -> f64 {
+    scratch.clear();
+    scratch.extend(values);
+    let n = scratch.len();
+    if n == 0 {
+        return 0.0;
+    }
+    let mid = n / 2;
+    let (left, &mut hi, _) = scratch.select_nth_unstable_by(mid, f64::total_cmp);
+    if n % 2 == 1 {
+        hi
+    } else {
+        let lo = left.iter().copied().max_by(f64::total_cmp).unwrap();
+        (lo + hi) / 2.0
+    }
 }
 
 /// Least-squares lines `D_c = a + b · D_green` through tonal steps.

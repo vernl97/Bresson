@@ -10,6 +10,9 @@
 
 use rayon::prelude::*;
 
+use crate::engine::curve::{CurveLut, PRINT_TONE_PER_STOP};
+use crate::engine::pipeline::Negative;
+
 /// Gain-map resolution: one sample per `SCALE` × `SCALE` pixels.
 pub const SCALE: usize = 4;
 /// Offsets added to SDR and HDR linear values before the ratio (both).
@@ -18,6 +21,8 @@ const OFFSET: f64 = 1.0 / 64.0;
 const MIN_LOG2: f32 = 0.05;
 /// Denominator of the ISO 21496-1 fractions.
 const DENOM: u32 = 1_000_000;
+/// Above this many blocks, quantizing the map is worth a parallel pass.
+const PARALLEL_QUANTIZE: usize = 65_536;
 
 const XMP_NS: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 const ISO_NS: &[u8] = b"urn:iso:std:iso:ts:21496:-1\0";
@@ -30,6 +35,7 @@ pub struct GainMeta {
 
 /// The quarter-size log2 gain map of a `w` × `h` gain buffer, as 8-bit
 /// values with its range; `None` when nothing in the frame is lifted.
+#[cfg(test)]
 pub fn encode_gain_map(
     gain: &[f32],
     w: usize,
@@ -41,26 +47,98 @@ pub fn encode_gain_map(
     if gw != 0 {
         log.par_chunks_mut(gw).enumerate().for_each(|(gy, row)| {
             for (gx, out) in row.iter_mut().enumerate() {
-                let (mut sum, mut n) = (0f32, 0f32);
-                for y in gy * SCALE..((gy + 1) * SCALE).min(h) {
-                    for x in gx * SCALE..((gx + 1) * SCALE).min(w) {
-                        sum += gain[y * w + x].max(1.0).log2();
-                        n += 1.0;
+                let (y0, x0) = (gy * SCALE, gx * SCALE);
+                let (y1, x1) = ((y0 + SCALE).min(h), (x0 + SCALE).min(w));
+                let mut sum = 0f32;
+                if y1 == y0 + SCALE && x1 == x0 + SCALE {
+                    // Interior block: the common case, with no per-pixel
+                    // bounds and a constant (power-of-two) divisor.
+                    for y in y0..y1 {
+                        let start = y * w + x0;
+                        for &g in &gain[start..start + SCALE] {
+                            sum += g.max(1.0).log2();
+                        }
                     }
+                    *out = sum * (1.0 / 16.0);
+                } else {
+                    for y in y0..y1 {
+                        for x in x0..x1 {
+                            sum += gain[y * w + x].max(1.0).log2();
+                        }
+                    }
+                    *out = sum / ((y1 - y0) * (x1 - x0)) as f32;
                 }
-                *out = sum / n;
             }
         });
     }
+    finish(log, gw, gh)
+}
+
+/// The quarter-size log2 gain map of `neg`'s print, taken straight from the
+/// negative: each block averages the log2 gain of its pixels' brightest
+/// print tone (`CurveLut::max_print_tone`, dodge & burn included when
+/// `use_local`), which agrees with [`encode_gain_map`] on `Renderer::hdr_gain`
+/// within a code value. It skips both the per-pixel gain buffer (64 MB for
+/// 16 MP) and its log2 per pixel: the 8192-entry gain table is turned into
+/// log2 once, and interpolating it is within 1e-6 of the log2 of the
+/// interpolated gain.
+pub fn encode_gain_map_from_negative(
+    neg: &Negative,
+    lut: &CurveLut,
+    use_local: bool,
+) -> Option<(Vec<u8>, usize, usize, GainMeta)> {
+    let (w, h) = (neg.width, neg.height);
+    if w == 0 || h == 0 || neg.data.len() != w * h {
+        return None;
+    }
+    let table: Vec<f32> = lut
+        .hdr_gain_table()
+        .into_iter()
+        .map(|g| g.max(1.0).log2())
+        .collect();
+    let tables = lut.tables();
+    let local = neg
+        .local
+        .as_deref()
+        .filter(|l| use_local && l.len() == neg.data.len());
+    let (gw, gh) = (w.div_ceil(SCALE), h.div_ceil(SCALE));
+    let mut log = vec![0f32; gw * gh];
+    log.par_chunks_mut(gw).enumerate().for_each(|(gy, row)| {
+        let y0 = gy * SCALE;
+        let y1 = (y0 + SCALE).min(h);
+        for (gx, out) in row.iter_mut().enumerate() {
+            let x0 = gx * SCALE;
+            let x1 = (x0 + SCALE).min(w);
+            let mut sum = 0f32;
+            for y in y0..y1 {
+                let base = y * w;
+                for x in x0..x1 {
+                    let i = base + x;
+                    let ev = local.map_or(0.0, |l| l[i]);
+                    let tone = tables.max_print_tone(neg.data[i], ev * PRINT_TONE_PER_STOP);
+                    sum += CurveLut::gain_at(&table, tone);
+                }
+            }
+            *out = sum / ((y1 - y0) * (x1 - x0)) as f32;
+        }
+    });
+    finish(log, gw, gh)
+}
+
+/// The 8-bit block-averaged `log` gains with their range; `None` when the
+/// frame has no highlights to lift.
+fn finish(log: Vec<f32>, gw: usize, gh: usize) -> Option<(Vec<u8>, usize, usize, GainMeta)> {
     // `f32::max` ignores NaN, so the reduction order does not matter.
     let max_log2 = log.par_iter().copied().reduce(|| 0.0, f32::max);
     if max_log2 < MIN_LOG2 {
         return None;
     }
-    let q = log
-        .iter()
-        .map(|&v| (v / max_log2 * 255.0).round().clamp(0.0, 255.0) as u8)
-        .collect();
+    let quantize = |&v: &f32| (v / max_log2 * 255.0).round().clamp(0.0, 255.0) as u8;
+    let q: Vec<u8> = if log.len() > PARALLEL_QUANTIZE {
+        log.par_iter().map(quantize).collect()
+    } else {
+        log.iter().map(quantize).collect()
+    };
     Some((q, gw, gh, GainMeta { max_log2 }))
 }
 
@@ -248,6 +326,73 @@ mod tests {
         assert_eq!((w, h), (3, 2));
         assert!((m.max_log2 - 2.0 / 8.0).abs() < 1e-6, "{m:?}"); // averaged over 2×4
         assert_eq!(q, vec![0, 0, 255, 0, 0, 0]);
+    }
+
+    /// The gain map straight from the negative — dodge & burn included —
+    /// matches the one taken from `Renderer::hdr_gain` and its buffer.
+    #[test]
+    fn negative_gain_map_matches_the_gain_buffer() {
+        use crate::engine::curve::{ChannelLevels, CurveLut, Levels};
+        use crate::engine::pipeline::{Negative, Renderer};
+        use crate::engine::settings::{OutputSpace, Settings};
+
+        let s = Settings::default();
+        let levels: Levels = [ChannelLevels {
+            lo: 0.10,
+            hi: 2.60,
+            mid: 1.35,
+            bow: 0.0,
+        }; 3];
+        let lut = CurveLut::new(&levels, &s);
+        let (w, h) = (37, 23);
+        let n = w * h;
+        // A density ramp over the whole negative plus a print-time wave.
+        let data: Vec<[f32; 3]> = (0..n)
+            .map(|i| {
+                let d = 0.05 + 2.9 * i as f32 / (n - 1) as f32;
+                [d, d * 0.95, d * 1.05]
+            })
+            .collect();
+        let local: Vec<f32> = (0..n)
+            .map(|i| (i % w) as f32 / w as f32 * 1.5 - 0.5)
+            .collect();
+        let mut neg = Negative::new(w, h, data);
+        neg.local = Some(local);
+
+        let r = Renderer::new(&s, Some(&levels), OutputSpace::Srgb);
+        let gain = r.hdr_gain(&neg).expect("a converted print has HDR");
+        let old = encode_gain_map(&gain, w, h).expect("the lamp has gain");
+        let new = encode_gain_map_from_negative(&neg, &lut, true).expect("gain from the negative");
+        assert_eq!((old.1, old.2), (new.1, new.2));
+        assert!(
+            (old.3.max_log2 - new.3.max_log2).abs() < 1e-4,
+            "range {:?} vs {:?}",
+            old.3,
+            new.3
+        );
+        let diff = old
+            .0
+            .iter()
+            .zip(&new.0)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(diff <= 1, "gain maps differ by {diff} code values");
+
+        // Without the local flag the map ignores the dodge & burn map.
+        let no_local = r.clone().without_local();
+        let reference = encode_gain_map(&no_local.hdr_gain(&neg).unwrap(), w, h).unwrap();
+        let plain =
+            encode_gain_map_from_negative(&neg, &lut, false).expect("gain from the negative");
+        let diff = reference
+            .0
+            .iter()
+            .zip(&plain.0)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(diff <= 1, "gain maps differ by {diff} code values");
+        assert_ne!(plain.0, new.0, "dodge & burn moves the gain");
     }
 
     /// The assembled file is the SDR JPEG with metadata, and its MPF index

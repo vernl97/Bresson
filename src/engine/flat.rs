@@ -57,6 +57,9 @@ impl FlatField {
     }
 
     /// Gain at normalised coordinates (0..1), bilinear.
+    ///
+    /// The reference [`Self::apply`] reproduces per pixel.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn at(&self, u: f32, v: f32) -> [f32; 3] {
         let x = (u * self.w as f32 - 0.5).clamp(0.0, (self.w - 1) as f32);
         let y = (v * self.h as f32 - 0.5).clamp(0.0, (self.h - 1) as f32);
@@ -74,15 +77,45 @@ impl FlatField {
 
     /// Apply to a source-sized buffer.
     pub fn apply(&self, data: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
+        if w == 0 || h == 0 || self.w == 0 || self.h == 0 {
+            return data.to_vec();
+        }
         use rayon::prelude::*;
-        data.par_iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let (x, y) = (i % w, i / w);
-                let g = self.at((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
-                [p[0] * g[0], p[1] * g[1], p[2] * g[2]]
+        // The column part of the bilinear lookup is the same for every row:
+        // work out each column's neighbours and weight once.
+        let cols: Vec<(usize, usize, f32)> = (0..w)
+            .map(|x| {
+                let u = (x as f32 + 0.5) / w as f32;
+                let gx = (u * self.w as f32 - 0.5).clamp(0.0, (self.w - 1) as f32);
+                let x0 = gx as usize;
+                (x0, (x0 + 1).min(self.w - 1), gx - x0 as f32)
             })
-            .collect()
+            .collect();
+        let mut out = vec![[0.0f32; 3]; data.len()];
+        out.par_chunks_mut(w)
+            .zip(data.par_chunks(w))
+            .enumerate()
+            .for_each(|(y, (dst, src))| {
+                let v = (y as f32 + 0.5) / h as f32;
+                let gy = (v * self.h as f32 - 0.5).clamp(0.0, (self.h - 1) as f32);
+                let (y0, ty) = {
+                    let y0 = gy as usize;
+                    (y0, gy - y0 as f32)
+                };
+                let y1 = (y0 + 1).min(self.h - 1);
+                let row0 = &self.gain[y0 * self.w..y0 * self.w + self.w];
+                let row1 = &self.gain[y1 * self.w..y1 * self.w + self.w];
+                for (x, (o, p)) in dst.iter_mut().zip(src).enumerate() {
+                    let (x0, x1, tx) = cols[x];
+                    let g = |k: usize| {
+                        let top = row0[x0][k] + (row0[x1][k] - row0[x0][k]) * tx;
+                        let bottom = row1[x0][k] + (row1[x1][k] - row1[x0][k]) * tx;
+                        top + (bottom - top) * ty
+                    };
+                    *o = [p[0] * g(0), p[1] * g(1), p[2] * g(2)];
+                }
+            });
+        out
     }
 }
 
@@ -100,4 +133,41 @@ pub fn get(path: &Path) -> Option<Arc<FlatField>> {
             }
         })
         .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The row-wise, precomputed-column fast path divides out the same gain
+    /// as the per-pixel bilinear [`FlatField::at`].
+    #[test]
+    fn apply_matches_the_bilinear_lookup() {
+        let (gw, gh) = (7usize, 5usize);
+        let gain: Vec<[f32; 3]> = (0..gw * gh)
+            .map(|i| {
+                let t = i as f32 * 0.01;
+                [0.9 + t, 1.0, 1.1 - t]
+            })
+            .collect();
+        let f = FlatField { w: gw, h: gh, gain };
+        for (w, h) in [(23usize, 17usize), (1, 1), (640, 3)] {
+            let data: Vec<[f32; 3]> = (0..w * h)
+                .map(|i| [(i % 11) as f32 * 0.1, 0.5, 1.0])
+                .collect();
+            let out = f.apply(&data, w, h);
+            assert_eq!(out.len(), data.len(), "{w}×{h}");
+            for y in 0..h {
+                for x in 0..w {
+                    let g = f.at((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+                    let p = data[y * w + x];
+                    for c in 0..3 {
+                        let want = p[c] * g[c];
+                        let got = out[y * w + x][c];
+                        assert!((got - want).abs() < 1e-6, "{w}×{h} at {x},{y}");
+                    }
+                }
+            }
+        }
+    }
 }

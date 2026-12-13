@@ -40,26 +40,68 @@ fn is_skin(x: [f64; 3]) -> bool {
     (0.05..0.3).contains(&rb) && (0.33..0.65).contains(&share) && (0.15..2.0).contains(&x[1])
 }
 
-/// Erode (`grow == false`) or dilate a mask with a 3×3 square.
+/// Erode (`grow == false`) or dilate a mask with a 3×3 square. A square's
+/// AND (OR) is the AND (OR) of its rows, so both separate into a 1×3
+/// horizontal and a 1×3 vertical pass with the edges peeled off. Pixels
+/// outside the frame count as `false`, which the passes reproduce: `false`
+/// is the identity of OR, and it makes every edge pixel of an erosion
+/// `false`.
 fn morph(m: &[bool], w: usize, h: usize, grow: bool) -> Vec<bool> {
-    let mut out = vec![false; m.len()];
+    if grow {
+        separable(m, w, h, |a, b| a | b)
+    } else {
+        separable(m, w, h, |a, b| a & b)
+    }
+}
+
+/// [`morph`] for one operator (`|` grows, `&` erodes), monomorphised so the
+/// passes are inlined.
+fn separable(m: &[bool], w: usize, h: usize, op: impl Fn(bool, bool) -> bool) -> Vec<bool> {
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    // Horizontal pass, rows into `tmp`.
+    let mut tmp = vec![false; m.len()];
     for y in 0..h {
+        let row = &m[y * w..y * w + w];
+        let out = &mut tmp[y * w..y * w + w];
+        if w == 1 {
+            out[0] = op(false, op(row[0], false));
+            continue;
+        }
+        out[0] = op(false, op(row[0], row[1]));
+        for x in 1..w - 1 {
+            out[x] = op(op(row[x - 1], row[x]), row[x + 1]);
+        }
+        out[w - 1] = op(op(row[w - 2], row[w - 1]), false);
+    }
+    // Vertical pass, rows of `tmp` into `out`.
+    let mut out = vec![false; tmp.len()];
+    if h == 1 {
+        let (src, dst) = (&tmp[..w], &mut out[..w]);
         for x in 0..w {
-            let mut any = false;
-            let mut all = true;
-            for dy in -1i32..=1 {
-                for dx in -1i32..=1 {
-                    let (xx, yy) = (x as i32 + dx, y as i32 + dy);
-                    let v = xx >= 0
-                        && yy >= 0
-                        && (xx as usize) < w
-                        && (yy as usize) < h
-                        && m[yy as usize * w + xx as usize];
-                    any |= v;
-                    all &= v;
-                }
+            dst[x] = op(false, op(src[x], false));
+        }
+        return out;
+    }
+    for y in 0..h {
+        let dst = &mut out[y * w..y * w + w];
+        if y == 0 {
+            let (a, b) = (&tmp[..w], &tmp[w..2 * w]);
+            for x in 0..w {
+                dst[x] = op(false, op(a[x], b[x]));
             }
-            out[y * w + x] = if grow { any } else { all };
+        } else if y + 1 == h {
+            let (a, b) = (&tmp[(y - 1) * w..y * w], &tmp[y * w..]);
+            for x in 0..w {
+                dst[x] = op(op(a[x], b[x]), false);
+            }
+        } else {
+            let (a, b) = (&tmp[(y - 1) * w..y * w], &tmp[y * w..(y + 1) * w]);
+            let c = &tmp[(y + 1) * w..(y + 2) * w];
+            for x in 0..w {
+                dst[x] = op(op(a[x], b[x]), c[x]);
+            }
         }
     }
     out
@@ -72,12 +114,13 @@ pub fn find(buf: &Negative, l: &Levels) -> Option<SkinTone> {
     if w < 16 || h < 16 {
         return None;
     }
-    let x: Vec<[f64; 3]> = buf
-        .data
-        .iter()
-        .map(|p| std::array::from_fn(|c| l[c].normalise(p[c] as f64)))
-        .collect();
-    let mask: Vec<bool> = x.iter().map(|&v| is_skin(v)).collect();
+    // Only the mask is kept per pixel; skin's green is read off the buffer
+    // for the few pixels of accepted areas, so no 3-channel copy is stored.
+    let mut mask: Vec<bool> = Vec::with_capacity(buf.data.len());
+    for p in &buf.data {
+        let x: [f64; 3] = std::array::from_fn(|c| l[c].normalise(p[c] as f64));
+        mask.push(is_skin(x));
+    }
     let mask = morph(&morph(&mask, w, h, false), w, h, true);
     let mut seen = vec![false; mask.len()];
     let (mut tones, mut weight) = (Vec::new(), 0.0);
@@ -128,7 +171,10 @@ pub fn find(buf: &Negative, l: &Levels) -> Option<SkinTone> {
         }
         let score = (share / 0.01).min(1.0);
         weight += score;
-        tones.extend(area.iter().map(|&i| (x[i][1], score)));
+        tones.extend(
+            area.iter()
+                .map(|&i| (l[1].normalise(buf.data[i][1] as f64), score)),
+        );
     }
     if tones.is_empty() {
         return None;
@@ -192,4 +238,53 @@ pub fn keyed(l: &Levels, skin: &SkinTone) -> Levels {
         mid: c.density(key),
         ..c
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The 3×3 square [`morph`] replaced, written out as the reference:
+    /// everything outside the frame counts as `false`.
+    fn square(m: &[bool], w: usize, h: usize, grow: bool) -> Vec<bool> {
+        let mut out = vec![false; m.len()];
+        for y in 0..h {
+            for x in 0..w {
+                let (mut any, mut all) = (false, true);
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        let (xx, yy) = (x as i32 + dx, y as i32 + dy);
+                        let v = xx >= 0
+                            && yy >= 0
+                            && (xx as usize) < w
+                            && (yy as usize) < h
+                            && m[yy as usize * w + xx as usize];
+                        any |= v;
+                        all &= v;
+                    }
+                }
+                out[y * w + x] = if grow { any } else { all };
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn separable_morph_is_the_3x3_square() {
+        // Small deterministic LCG, so the test needs no dependency.
+        let mut state = 0x1234_5678u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let bit = (state >> 16) & 1;
+            bit == 1
+        };
+        for (w, h) in [(9usize, 7usize), (1, 5), (5, 1), (2, 2), (3, 3)] {
+            for _ in 0..16 {
+                let m: Vec<bool> = (0..w * h).map(|_| next()).collect();
+                for grow in [false, true] {
+                    assert_eq!(morph(&m, w, h, grow), square(&m, w, h, grow), "{w}×{h}");
+                }
+            }
+        }
+    }
 }

@@ -7,14 +7,19 @@
 //! the crate's low-level `DirectoryEncoder`, reproducing the tag set of the
 //! `ImageEncoder` path exactly (Compression = 8, Predictor = 1, no
 //! PlanarConfiguration).
+//!
+//! The strips are also where the 8/16-bit samples are made: quantizing floats
+//! into each strip's own buffer fuses the sample pass with the deflate, so a
+//! 16 MP export never materialises a whole-frame `u16` (92 MB) or `u8` (46 MB)
+//! image, and every worker thread keeps one deflate stream (and its hash
+//! tables) for all of its strips.
 
 use std::fs::File;
 use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use flate2::Compression as FlateLevel;
-use flate2::write::ZlibEncoder;
+use flate2::{Compress, Compression as FlateLevel, FlushCompress, Status};
 use rayon::prelude::*;
 use tiff::encoder::{Rational, TiffEncoder};
 use tiff::tags::{
@@ -27,33 +32,45 @@ use crate::engine::export::SOFTWARE;
 /// of strips to spread over the pool, large enough that each one dwarfs the
 /// 32 KiB deflate window (so the ratio stays close to compress-whole-frame).
 const STRIP_BYTES: usize = 256 * 1024;
+/// Strips per thread: a frame whose strips would otherwise fit in fewer
+/// queues than that is cut finer, so an E-core straggler cannot leave the
+/// P-cores idle at the tail.
+const STRIPS_PER_THREAD: usize = 2;
 /// The `tiff` crate's `DeflateLevel::Balanced`, which the export used before.
 const LEVEL: u32 = 6;
 /// Samples per pixel of the RGB positive.
 const CHANNELS: usize = 3;
+/// File buffer: the strips of a 16 MP 16-bit TIFF are ~90 MB, so the default
+/// 8 KiB would cost thousands of write syscalls.
+const WRITE_BYTES: usize = 1 << 20;
 
-/// Write `samples` (`w * h * CHANNELS` samples of `bits` bits, native endian)
-/// to `path` as a standard TIFF with Adobe Deflate strips, plus the ICC and
-/// film tags the export has always written.
+/// Write the frame's floats to `path` as a standard TIFF with Adobe Deflate
+/// strips, plus the ICC and film tags the export has always written: the
+/// samples are quantized into each strip as it is deflated, so no whole-frame
+/// sample buffer (`u16` or `u8`) exists.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn write_file(
+pub(super) fn write_pixels_file(
     path: &Path,
     w: usize,
     h: usize,
-    samples: &[u8],
-    bits: u16,
+    px: &[[f32; 3]],
+    sixteen: bool,
     icc: &[u8],
     make: &str,
     model: &str,
     desc: &str,
 ) -> Result<()> {
-    let f =
-        BufWriter::new(File::create(path).with_context(|| format!("create {}", path.display()))?);
-    write(f, w, h, samples, bits, icc, make, model, desc)
+    let f = BufWriter::with_capacity(
+        WRITE_BYTES,
+        File::create(path).with_context(|| format!("create {}", path.display()))?,
+    );
+    write_pixels(f, w, h, px, sixteen, icc, make, model, desc)
         .with_context(|| format!("write {}", path.display()))
 }
 
-/// `write_file` on any seekable sink (the tests encode into memory).
+/// `write_pixels` on a sample buffer instead of floats (the tests check the
+/// quantized path against it).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn write<W: Write + Seek>(
     out: W,
@@ -85,13 +102,78 @@ fn write<W: Write + Seek>(
     }
 
     let (rows_per_strip, strips) = compress_strips(w, h, samples, bytes_per_px)?;
+    write_strips(
+        out,
+        w,
+        h,
+        bits,
+        rows_per_strip,
+        &strips,
+        icc,
+        make,
+        model,
+        desc,
+    )
+}
 
+/// `write_pixels_file` on any seekable sink (the tests encode into memory).
+#[allow(clippy::too_many_arguments)]
+fn write_pixels<W: Write + Seek>(
+    out: W,
+    w: usize,
+    h: usize,
+    px: &[[f32; 3]],
+    sixteen: bool,
+    icc: &[u8],
+    make: &str,
+    model: &str,
+    desc: &str,
+) -> Result<()> {
+    if w == 0 || h == 0 {
+        bail!("cannot write a {w}x{h} image");
+    }
+    let expected = w.checked_mul(h).context("image too large")?;
+    if px.len() != expected {
+        bail!(
+            "{} pixels for a {w}x{h} image, expected {expected}",
+            px.len()
+        );
+    }
+    let (rows_per_strip, strips) = compress_pixel_strips(w, h, px, sixteen)?;
+    write_strips(
+        out,
+        w,
+        h,
+        if sixteen { 16 } else { 8 },
+        rows_per_strip,
+        &strips,
+        icc,
+        make,
+        model,
+        desc,
+    )
+}
+
+/// The TIFF around the deflated strips: the strip data as one contiguous run
+/// of zlib streams, then the tag values and the IFD.
+#[allow(clippy::too_many_arguments)]
+fn write_strips<W: Write + Seek>(
+    out: W,
+    w: usize,
+    h: usize,
+    bits: u16,
+    rows_per_strip: usize,
+    strips: &[Vec<u8>],
+    icc: &[u8],
+    make: &str,
+    model: &str,
+    desc: &str,
+) -> Result<()> {
     let mut enc = TiffEncoder::new(out)?;
     let mut dir = enc.image_directory()?;
-    // Strip data first: one contiguous run, then the tag values and the IFD.
     let mut offsets = Vec::with_capacity(strips.len());
     let mut counts = Vec::with_capacity(strips.len());
-    for strip in &strips {
+    for strip in strips {
         offsets.push(u32::try_from(dir.write_data(strip.as_slice())?)?);
         counts.push(u32::try_from(strip.len())?);
     }
@@ -127,33 +209,125 @@ fn write<W: Write + Seek>(
     Ok(())
 }
 
+/// A deflate stream and its input buffers, made once per rayon worker (a new
+/// `Compress` allocates its whole hash table) and reused strip by strip.
+struct Deflater {
+    comp: Compress,
+    /// The strip's 16-bit samples, native endian.
+    wide: Vec<u16>,
+    /// The strip's 8-bit samples.
+    raw: Vec<u8>,
+}
+
+impl Deflater {
+    /// `raw_bytes`: the strip as it is fed to the compressor.
+    fn new(raw_bytes: usize) -> Self {
+        Self {
+            comp: Compress::new(FlateLevel::new(LEVEL), true),
+            wide: Vec::with_capacity(raw_bytes / 2),
+            raw: Vec::with_capacity(raw_bytes),
+        }
+    }
+
+    /// The zlib stream of the strip in `self.raw`.
+    fn deflate_raw(&mut self) -> std::io::Result<Vec<u8>> {
+        deflate(&mut self.comp, &self.raw)
+    }
+
+    /// The zlib stream of the strip in `self.wide`, read as native-endian
+    /// sample bytes without copying it out first.
+    fn deflate_wide(&mut self) -> std::io::Result<Vec<u8>> {
+        deflate(&mut self.comp, bytemuck::cast_slice(&self.wide))
+    }
+}
+
+/// Rows per strip: as many as fit under [`STRIP_BYTES`], but few enough rows
+/// that every rayon thread gets [`STRIPS_PER_THREAD`] strips. Whole rows only,
+/// so every strip boundary is a row boundary.
+fn rows_per_strip(w: usize, h: usize, bytes_per_px: usize) -> usize {
+    let by_bytes = (STRIP_BYTES / (w * bytes_per_px)).clamp(1, h);
+    let by_tail = h
+        .div_ceil(rayon::current_num_threads() * STRIPS_PER_THREAD)
+        .max(1);
+    by_bytes.min(by_tail)
+}
+
 /// Deflate each strip of whole rows in parallel. Returns the `RowsPerStrip`
 /// tag value and the zlib streams in file order.
+#[cfg(test)]
 fn compress_strips(
     w: usize,
     h: usize,
     samples: &[u8],
     bytes_per_px: usize,
 ) -> Result<(usize, Vec<Vec<u8>>)> {
-    let row_bytes = w * bytes_per_px;
-    let rows_per_strip = (STRIP_BYTES / row_bytes).clamp(1, h);
-    let strip_bytes = row_bytes * rows_per_strip;
+    let rows_per_strip = rows_per_strip(w, h, bytes_per_px);
+    let strip_bytes = w * bytes_per_px * rows_per_strip;
     // Every strip boundary is a row boundary, so the last chunk is the last strip.
     let strips = samples
         .par_chunks(strip_bytes)
-        .map(deflate)
+        .map_init(|| Deflater::new(0), |d, raw| deflate(&mut d.comp, raw))
         .collect::<std::io::Result<Vec<_>>>()?;
     Ok((rows_per_strip, strips))
 }
 
-/// One strip as a zlib stream (TIFF Compression = 8, Adobe Deflate).
-fn deflate(raw: &[u8]) -> std::io::Result<Vec<u8>> {
-    let mut z = ZlibEncoder::new(
-        Vec::with_capacity(raw.len() / 2 + 64),
-        FlateLevel::new(LEVEL),
-    );
-    z.write_all(raw)?;
-    z.finish()
+/// Quantize the frame into each strip and deflate it there: the samples of a
+/// strip never leave the cache between the float read and the compressor.
+fn compress_pixel_strips(
+    w: usize,
+    h: usize,
+    px: &[[f32; 3]],
+    sixteen: bool,
+) -> Result<(usize, Vec<Vec<u8>>)> {
+    let bytes_per_px = CHANNELS * if sixteen { 2 } else { 1 };
+    let rows_per_strip = rows_per_strip(w, h, bytes_per_px);
+    let strip_px = w * rows_per_strip;
+    let strips = px
+        .par_chunks(strip_px)
+        .map_init(
+            || Deflater::new(strip_px * bytes_per_px),
+            |d, strip| {
+                // Sixteen at a time on NEON, bit for bit
+                // `(v.clamp(0, 1) * 65535).round() as u16` (or `* 255`), and
+                // straight into the deflate input: 16-bit samples are native
+                // endian, as the whole-frame buffer had them.
+                if sixteen {
+                    d.wide.resize(strip.len() * CHANNELS, 0);
+                    super::quantize_u16_slice(strip, &mut d.wide);
+                    d.deflate_wide()
+                } else {
+                    d.raw.resize(strip.len() * CHANNELS, 0);
+                    super::quantize_u8_slice(strip, &mut d.raw);
+                    d.deflate_raw()
+                }
+            },
+        )
+        .collect::<std::io::Result<Vec<_>>>()?;
+    Ok((rows_per_strip, strips))
+}
+
+/// One strip as a zlib stream (TIFF Compression = 8, Adobe Deflate). The
+/// stream is reused across strips (`reset`, `Finish` for every strip), which
+/// is byte-identical to a fresh `ZlibEncoder` per strip.
+fn deflate(comp: &mut Compress, raw: &[u8]) -> std::io::Result<Vec<u8>> {
+    comp.reset();
+    let mut out = Vec::with_capacity(raw.len() / 2 + 64);
+    let mut in_off = 0;
+    loop {
+        let (before_in, before_out) = (comp.total_in(), comp.total_out());
+        let status = comp
+            .compress_vec(&raw[in_off..], &mut out, FlushCompress::Finish)
+            .map_err(std::io::Error::from)?;
+        in_off += (comp.total_in() - before_in) as usize;
+        if matches!(status, Status::StreamEnd) {
+            return Ok(out);
+        }
+        // The output buffer is full (or deflate has nothing to write into):
+        // hand it more room and carry on. Growth guarantees progress.
+        if comp.total_out() == before_out || out.len() == out.capacity() {
+            out.reserve((out.capacity() / 2).max(1024));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -184,10 +358,46 @@ mod tests {
         v
     }
 
-    fn encoded(w: usize, h: usize, bits: u16) -> Vec<u8> {
-        let data = samples(w, h, bits);
+    /// The same samples as the floats [`write_pixels_file`] takes: every
+    /// value is exactly one sample of the ramp.
+    fn pixels(w: usize, h: usize, bits: u16) -> Vec<[f32; 3]> {
+        let mask = (1u32 << bits) - 1;
+        let v: Vec<f32> = (0..w * h * 3)
+            .map(|i| ((i as u32 * 37 + 11) & mask) as f32 / mask as f32)
+            .collect();
+        v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+    }
+
+    /// The samples quantized to `bits` per channel, as the export stores them.
+    fn from_pixels(px: &[[f32; 3]], bits: u16) -> Vec<u8> {
+        let mask = (1u32 << bits) - 1;
+        let mut v = Vec::with_capacity(px.len() * 3 * usize::from(bits / 8));
+        for p in px {
+            for &s in p {
+                let q = (s.clamp(0.0, 1.0) * mask as f32).round() as u32;
+                if bits == 8 {
+                    v.push(q as u8);
+                } else {
+                    v.extend_from_slice(&(q as u16).to_ne_bytes());
+                }
+            }
+        }
+        v
+    }
+
+    fn encoded_data(w: usize, h: usize, data: &[u8], bits: u16) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());
-        write(&mut out, w, h, &data, bits, ICC, MAKE, MODEL, DESC).unwrap();
+        write(&mut out, w, h, data, bits, ICC, MAKE, MODEL, DESC).unwrap();
+        out.into_inner()
+    }
+
+    fn encoded(w: usize, h: usize, bits: u16) -> Vec<u8> {
+        encoded_data(w, h, &samples(w, h, bits), bits)
+    }
+
+    fn encoded_pixels(px: &[[f32; 3]], w: usize, h: usize, sixteen: bool) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        write_pixels(&mut out, w, h, px, sixteen, ICC, MAKE, MODEL, DESC).unwrap();
         out.into_inner()
     }
 
@@ -279,6 +489,43 @@ mod tests {
         match dec.read_image().unwrap() {
             tiff::decoder::DecodingResult::U16(v) => assert_eq!(v, expected),
             other => panic!("expected 16-bit samples, got {other:?}"),
+        }
+    }
+
+    /// Writing the floats straight into the strips gives the same file as
+    /// writing an already quantized sample buffer, and the same samples back.
+    #[test]
+    fn pixels_match_the_sample_buffer() {
+        for (bits, sixteen) in [(8u16, false), (16, true)] {
+            let (w, h) = (301, 155);
+            let px = pixels(w, h, bits);
+            let data = from_pixels(&px, bits);
+            assert_eq!(data, samples(w, h, bits), "{bits}-bit samples");
+
+            let from_floats = encoded_pixels(&px, w, h, sixteen);
+            assert_eq!(
+                from_floats,
+                encoded_data(w, h, &data, bits),
+                "{bits}-bit file"
+            );
+
+            let mut dec = Decoder::new(Cursor::new(from_floats.as_slice())).unwrap();
+            let image = dec.read_image().unwrap();
+            if sixteen {
+                let expected: Vec<u16> = data
+                    .chunks_exact(2)
+                    .map(|c| u16::from_ne_bytes([c[0], c[1]]))
+                    .collect();
+                match image {
+                    tiff::decoder::DecodingResult::U16(v) => assert_eq!(v, expected),
+                    other => panic!("expected 16-bit samples, got {other:?}"),
+                }
+            } else {
+                match image {
+                    tiff::decoder::DecodingResult::U8(v) => assert_eq!(v, data),
+                    other => panic!("expected 8-bit samples, got {other:?}"),
+                }
+            }
         }
     }
 }

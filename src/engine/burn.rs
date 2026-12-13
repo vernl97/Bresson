@@ -14,20 +14,6 @@ use super::settings::BurnStroke;
 /// Dab spacing along a stroke, as a share of its radius.
 const SPACING: f32 = 0.25;
 
-/// Coverage of one dab at distance `d` from its centre: full inside the hard core,
-/// fading smoothly to nothing at the radius.
-#[inline]
-fn falloff(d: f32, radius: f32, inner: f32) -> f32 {
-    if d >= radius {
-        0.0
-    } else if d <= inner {
-        1.0
-    } else {
-        let t = (radius - d) / (radius - inner);
-        t * t * (3.0 - 2.0 * t)
-    }
-}
-
 /// Dab centres in output pixels, evenly spaced along the stroke's path.
 fn dabs(stroke: &BurnStroke, map: &GeometryMap, w: f32, h: f32, radius: f32) -> Vec<(f32, f32)> {
     let pts: Vec<(f32, f32)> = stroke
@@ -92,42 +78,58 @@ pub fn exposure_map(
             continue;
         }
         let (ev, erase) = (stroke.ev, stroke.erase);
+        let (r2, inner2) = (radius * radius, inner * inner);
+        let inv_fade = 1.0 / (radius - inner).max(1e-6);
         local
             .par_chunks_mut(ow)
             .enumerate()
             .skip(by0)
             .take(by1 - by0)
-            .for_each(|(y, row)| {
-                let fy = y as f32;
-                let near: Vec<(f32, f32)> = centres
-                    .iter()
-                    .copied()
-                    .filter(|c| (c.1 - fy).abs() < radius)
-                    .collect();
-                if near.is_empty() {
-                    return;
-                }
-                let mut cover = vec![0.0f32; bx1 - bx0];
-                for (cx, cy) in near {
-                    let dy = cy - fy;
-                    let half = (radius * radius - dy * dy).max(0.0).sqrt();
-                    let xa = ((cx - half).floor().max(bx0 as f32) as usize).max(bx0);
-                    let xb = ((cx + half).ceil().max(0.0) as usize + 1).min(bx1);
-                    for x in xa..xb {
-                        let dx = x as f32 - cx;
-                        let f = flow * falloff((dx * dx + dy * dy).sqrt(), radius, inner);
-                        let m = &mut cover[x - bx0];
-                        *m += (1.0 - *m) * f;
+            .for_each_init(
+                || (Vec::<(f32, f32)>::new(), vec![0.0f32; bx1 - bx0]),
+                |(near, cover), (y, row)| {
+                    let fy = y as f32;
+                    near.clear();
+                    near.extend(
+                        centres
+                            .iter()
+                            .copied()
+                            .filter(|c| (c.1 - fy).abs() < radius),
+                    );
+                    if near.is_empty() {
+                        return;
                     }
-                }
-                for (v, m) in row[bx0..bx1].iter_mut().zip(cover) {
-                    if erase {
-                        *v *= 1.0 - m;
-                    } else {
-                        *v += ev * m;
+                    cover.fill(0.0);
+                    for &(cx, cy) in near.iter() {
+                        let dy = cy - fy;
+                        let half = (r2 - dy * dy).max(0.0).sqrt();
+                        let xa = ((cx - half).floor().max(bx0 as f32) as usize).max(bx0);
+                        let xb = ((cx + half).ceil().max(0.0) as usize + 1).min(bx1);
+                        for x in xa..xb {
+                            let dx = x as f32 - cx;
+                            let d2 = dx * dx + dy * dy;
+                            if d2 >= r2 {
+                                continue;
+                            }
+                            let f = if d2 <= inner2 {
+                                flow
+                            } else {
+                                let t = (radius - d2.sqrt()) * inv_fade;
+                                flow * (t * t * (3.0 - 2.0 * t))
+                            };
+                            let m = &mut cover[x - bx0];
+                            *m += (1.0 - *m) * f;
+                        }
                     }
-                }
-            });
+                    for (v, m) in row[bx0..bx1].iter_mut().zip(cover.iter()) {
+                        if erase {
+                            *v *= 1.0 - m;
+                        } else {
+                            *v += ev * m;
+                        }
+                    }
+                },
+            );
     }
     Some(local)
 }

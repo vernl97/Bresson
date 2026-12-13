@@ -16,8 +16,11 @@ use super::*;
 
 /// A baseline 4:4:4 MCU is one 8 × 8 block of every component.
 const MCU: usize = 8;
-/// Strips per thread: smaller units even out the work over rayon threads.
-const STRIPS_PER_THREAD: usize = 2;
+/// Strips per thread. Small units matter more than stream overhead: a 12 MP
+/// frame becomes ~48 strips, so a slow E-core picking up the last one cannot
+/// leave the P-cores idle at the tail, and each strip only pays for its own
+/// restart marker (a couple of bytes).
+const STRIPS_PER_THREAD: usize = 6;
 
 /// One JPEG of `rows` pixel rows of RGB data, optionally with EXIF and ICC.
 fn encode_strip(
@@ -28,7 +31,10 @@ fn encode_strip(
     exif: Option<&[u8]>,
     icc: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
+    // A 4:4:4 scan of a photographic strip is under a byte per pixel; the
+    // slack covers the header, the metadata and the odd worst case, so the
+    // entropy coder does not grow the buffer strip after strip.
+    let mut out = Vec::with_capacity(w * rows / 2 + 4096);
     let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
     // The encoder cannot reject these two, it only stores them.
     if let Some(exif) = exif {
@@ -60,17 +66,48 @@ fn strip_plan(w: usize, h: usize) -> Option<(usize, usize)> {
     (strips > 1).then_some((per, strips))
 }
 
-/// Encode 8-bit RGB pixels as a baseline JPEG.
-pub(super) fn encode_rgb(
+/// Where a strip's 8-bit RGB samples come from: the rendered frame, which is
+/// quantized strip by strip so a 16 MP export never materialises its 46 MB
+/// `u8` image (the tests feed the encoder an 8-bit buffer instead).
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    /// An 8-bit sample buffer (the tests' reference path).
+    #[cfg(test)]
+    Bytes(&'a [u8]),
+    Pixels(&'a [[f32; 3]]),
+}
+
+impl Source<'_> {
+    /// `buf` = the 8-bit RGB samples of rows `y0 .. y1`.
+    fn fill(&self, buf: &mut Vec<u8>, w: usize, y0: usize, y1: usize) {
+        match *self {
+            #[cfg(test)]
+            Source::Bytes(data) => {
+                buf.clear();
+                buf.extend_from_slice(&data[y0 * w * 3..y1 * w * 3]);
+            }
+            Source::Pixels(px) => {
+                // Sixteen samples at a time on NEON, straight into the strip's
+                // own buffer: no 46 MB `u8` frame ever exists.
+                let rows = &px[y0 * w..y1 * w];
+                buf.resize(rows.len() * 3, 0);
+                super::quantize_u8_slice(rows, buf);
+            }
+        }
+    }
+}
+
+/// The strips of `h` rows (the plan splits a 12 MP frame into dozens) or, for
+/// a small picture, the whole frame as one stream.
+fn encode_source(
     w: usize,
     h: usize,
-    data: &[u8],
+    src: Source<'_>,
     quality: u8,
     icc: &[u8],
     meta: &FilmMetadata,
 ) -> Result<Vec<u8>> {
     anyhow::ensure!(w > 0 && h > 0, "empty image");
-    anyhow::ensure!(data.len() == w * h * 3, "JPEG buffer size mismatch");
     anyhow::ensure!(
         w <= u16::MAX as usize && h <= u16::MAX as usize,
         "image too large for baseline JPEG"
@@ -79,14 +116,15 @@ pub(super) fn encode_rgb(
     let exif = (!exif.is_empty()).then_some(exif);
     let icc = (!icc.is_empty()).then_some(icc);
     let Some((mcu_rows_per_strip, strips)) = strip_plan(w, h) else {
-        return encode_strip(data, w, h, quality, exif.as_deref(), icc);
+        let mut buf = Vec::with_capacity(w * h * 3);
+        src.fill(&mut buf, w, 0, h);
+        return encode_strip(&buf, w, h, quality, exif.as_deref(), icc);
     };
     let rows_per_strip = mcu_rows_per_strip * MCU;
     let restart = (mcu_rows_per_strip * w.div_ceil(MCU)) as u16;
-    let stride = w * 3;
     let parts: Vec<Vec<u8>> = (0..strips)
         .into_par_iter()
-        .map(|i| {
+        .map_init(Vec::new, |buf, i| {
             let y0 = i * rows_per_strip;
             let y1 = (y0 + rows_per_strip).min(h);
             // Only the first strip carries the file's metadata segments.
@@ -95,17 +133,42 @@ pub(super) fn encode_rgb(
             } else {
                 (None, None)
             };
-            encode_strip(
-                &data[y0 * stride..y1 * stride],
-                w,
-                y1 - y0,
-                quality,
-                exif,
-                icc,
-            )
+            src.fill(buf, w, y0, y1);
+            encode_strip(buf, w, y1 - y0, quality, exif, icc)
         })
         .collect::<Result<Vec<_>>>()?;
     join_strips(parts, h, restart)
+}
+
+/// Encode 8-bit RGB pixels as a baseline JPEG (the tests' reference path).
+#[cfg(test)]
+pub(super) fn encode_rgb(
+    w: usize,
+    h: usize,
+    data: &[u8],
+    quality: u8,
+    icc: &[u8],
+    meta: &FilmMetadata,
+) -> Result<Vec<u8>> {
+    anyhow::ensure!(
+        data.len() == w.saturating_mul(h).saturating_mul(3),
+        "JPEG buffer size mismatch"
+    );
+    encode_source(w, h, Source::Bytes(data), quality, icc, meta)
+}
+
+/// Encode the rendered frame as a baseline JPEG, quantizing `px` to 8 bits
+/// inside each strip.
+pub(super) fn encode_pixels(
+    w: usize,
+    h: usize,
+    px: &[[f32; 3]],
+    quality: u8,
+    icc: &[u8],
+    meta: &FilmMetadata,
+) -> Result<Vec<u8>> {
+    anyhow::ensure!(px.len() == w.saturating_mul(h), "JPEG buffer size mismatch");
+    encode_source(w, h, Source::Pixels(px), quality, icc, meta)
 }
 
 /// Encode an 8-bit greyscale image (the HDR gain map) as one stream.

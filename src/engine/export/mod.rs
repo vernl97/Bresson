@@ -4,12 +4,13 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use rayon::prelude::*;
 
 use super::color;
 use super::decode;
 use super::gainmap;
 use super::pipeline::{self, Analysis, Renderer};
-use super::settings::{ExportFormat, ExportSettings, FilmMetadata, Placement, Settings};
+use super::settings::{ExportFormat, ExportSettings, FilmMetadata, ImageType, Placement, Settings};
 use super::sidecar::RollData;
 
 mod exif;
@@ -160,17 +161,21 @@ pub fn export_frame(
     out: &Path,
 ) -> Result<PathBuf> {
     let src = decode::load(src_path, None)?;
+    let src_info = src.info.clone();
     let base = analysis
         .map(|a| a.base)
         .unwrap_or_else(|| pipeline::resolve_base(&src, s, None));
     let mut neg = pipeline::prepare_negative(&src, s, base);
+    let mp = (src_info.full_width * src_info.full_height) as f32 / 1e6;
+    // The full-size source is a few hundred MB and only its info is still
+    // needed (for the TIFF tags): free it before the render allocates.
+    drop(src);
     let full_long = neg.width.max(neg.height);
     if ex.long_edge > 0 && (ex.long_edge as usize) < full_long {
         neg = neg.downscaled(ex.long_edge as usize);
     }
     let scale = neg.width.max(neg.height) as f32 / full_long as f32;
     let levels = pipeline::levels_for(s, analysis, roll);
-    let mp = (src.info.full_width * src.info.full_height) as f32 / 1e6;
     let mut sharp = s.clone();
     if ex.sharpening != super::settings::Sharpening::LeaveAsSet {
         sharp.sharpening = ex.sharpening;
@@ -192,12 +197,28 @@ pub fn export_frame(
             ex.zip_compression,
             &icc,
             meta,
-            &src.info,
+            &src_info,
         )?,
         ExportFormat::Jpeg => {
-            let jpeg = encode_jpeg(neg.width, neg.height, &px, ex.jpeg_quality, &icc, meta)?;
-            let gain = ex.hdr.then(|| r.hdr_gain(&neg)).flatten();
-            let map = gain.and_then(|g| gainmap::encode_gain_map(&g, neg.width, neg.height));
+            // HDR takes a converted print that is not already a positive
+            // (`Renderer::hdr`). The gain map comes straight from the
+            // negative, so it is made alongside the JPEG rather than after it.
+            let lut = r
+                .curve_lut()
+                .filter(|_| ex.hdr && s.image_type != ImageType::EditOnly);
+            let (jpeg, map) = match lut {
+                Some(lut) => {
+                    let (jpeg, map) = rayon::join(
+                        || encode_jpeg(neg.width, neg.height, &px, ex.jpeg_quality, &icc, meta),
+                        || gainmap::encode_gain_map_from_negative(&neg, lut, true),
+                    );
+                    (jpeg?, map)
+                }
+                None => (
+                    encode_jpeg(neg.width, neg.height, &px, ex.jpeg_quality, &icc, meta)?,
+                    None,
+                ),
+            };
             let bytes = match map {
                 Some((q, w, h, m)) => {
                     let g = write::jpeg::encode_gray(w, h, &q, 90)?;
@@ -240,17 +261,28 @@ pub fn tif_scan_prep(path: &Path) -> Result<PathBuf> {
         .decode()
         .with_context(|| format!("decode {}", path.display()))?;
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let rgb = img.into_rgb32f();
-    let mut max = [1e-6f32; 3];
-    for p in rgb.pixels() {
-        for c in 0..3 {
-            max[c] = max[c].max(p.0[c]);
-        }
-    }
+    let rgb = img.into_rgb32f().into_raw();
+    // The brightest sample per channel (the film base) sets the white point.
+    let max = rgb
+        .par_chunks_exact(3)
+        .fold(
+            || [1e-6f32; 3],
+            |mut m, p| {
+                for (m, &v) in m.iter_mut().zip(p) {
+                    *m = m.max(v);
+                }
+                m
+            },
+        )
+        .reduce(
+            || [1e-6f32; 3],
+            |a, b| [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])],
+        );
     let px: Vec<[f32; 3]> = rgb
-        .pixels()
-        .map(|p| [0, 1, 2].map(|c| (p.0[c] / max[c]).clamp(0.0, 1.0).powf(1.0 / 2.2)))
+        .par_chunks_exact(3)
+        .map(|p| [0, 1, 2].map(|c| (p[c] / max[c]).clamp(0.0, 1.0).powf(1.0 / 2.2)))
         .collect();
+    drop(rgb);
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("scan");
     let out = path.with_file_name(format!("{stem}-prepped.tif"));
     let icc = color::make_icc(

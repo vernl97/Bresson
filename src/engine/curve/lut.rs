@@ -56,6 +56,53 @@ fn lerp_lut(v: &[f32], x: f32) -> f32 {
     v[i] + (v[i + 1] - v[i]) * (x - i as f32)
 }
 
+/// [`lerp_table`] on a fixed-size table: the length is in the type, so the
+/// two loads need no bounds checks. Same clamp, index and interpolation as
+/// [`lerp_table`] on a `LUT_SIZE` slice, bit for bit.
+#[inline(always)]
+fn lerp_lut_arr(v: &[f32; LUT_SIZE], x: f32) -> f32 {
+    let x = x.clamp(0.0, (LUT_SIZE - 1) as f32);
+    let i = (x as usize).min(LUT_SIZE - 2);
+    v[i] + (v[i + 1] - v[i]) * (x - i as f32)
+}
+
+/// A frame's print tables as fixed-size arrays, for the per-pixel loop:
+/// taken once per frame, they remove the bounds checks and the slice
+/// metadata reloads from every lookup. Bit-identical to [`CurveLut`]'s own
+/// methods.
+#[derive(Clone, Copy)]
+pub struct CurveLutRef<'a> {
+    tone: [&'a [f32; LUT_SIZE]; 3],
+    profile: &'a [f32; LUT_SIZE],
+}
+
+impl CurveLutRef<'_> {
+    /// See [`CurveLut::apply_rgb`].
+    #[inline(always)]
+    pub fn apply_rgb(&self, d: [f32; 3]) -> [f32; 3] {
+        let x: [f32; 3] =
+            std::array::from_fn(|c| lerp_lut_arr(self.tone[c], CurveLut::index(d[c])));
+        rgb_tone(x, |v| lerp_lut_arr(self.profile, profile_index(v))).map(|v| v.clamp(0.0, 1.0))
+    }
+
+    /// See [`CurveLut::apply_rgb_shifted`].
+    #[inline(always)]
+    pub fn apply_rgb_shifted(&self, d: [f32; 3], shift: f32) -> [f32; 3] {
+        let x: [f32; 3] =
+            std::array::from_fn(|c| lerp_lut_arr(self.tone[c], CurveLut::index(d[c])) + shift);
+        rgb_tone(x, |v| lerp_lut_arr(self.profile, profile_index(v))).map(|v| v.clamp(0.0, 1.0))
+    }
+
+    /// See [`CurveLut::max_print_tone`].
+    #[inline(always)]
+    pub fn max_print_tone(&self, d: [f32; 3], shift: f32) -> f32 {
+        (0..3)
+            .map(|c| lerp_lut_arr(self.tone[c], CurveLut::index(d[c])))
+            .fold(f32::MIN, f32::max)
+            + shift
+    }
+}
+
 impl CurveLut {
     pub fn new(l: &Levels, s: &Settings) -> Self {
         let tone = std::array::from_fn(|c| {
@@ -112,6 +159,18 @@ impl CurveLut {
         }
     }
 
+    /// The tables as fixed-size arrays ([`CurveLutRef`]): take this once
+    /// before a frame's per-pixel loop.
+    #[inline]
+    pub fn tables(&self) -> CurveLutRef<'_> {
+        let tone = std::array::from_fn(|c| {
+            <&[f32; LUT_SIZE]>::try_from(self.tone[c].as_slice()).expect("a LUT_SIZE table")
+        });
+        let profile =
+            <&[f32; LUT_SIZE]>::try_from(self.profile.as_slice()).expect("a LUT_SIZE table");
+        CurveLutRef { tone, profile }
+    }
+
     #[inline]
     pub(super) fn index(d: f32) -> f32 {
         (d - LUT_DMIN as f32) / (LUT_DMAX - LUT_DMIN) as f32 * (LUT_SIZE - 1) as f32
@@ -125,29 +184,26 @@ impl CurveLut {
 
     /// The print of a density triplet: each channel's print tone, then the
     /// tone profile, hue-preservingly ([`rgb_tone`]).
+    #[cfg(test)]
     #[inline(always)]
     pub fn apply_rgb(&self, d: [f32; 3]) -> [f32; 3] {
-        let x: [f32; 3] = std::array::from_fn(|c| lerp_lut(&self.tone[c], Self::index(d[c])));
-        rgb_tone(x, |v| lerp_lut(&self.profile, profile_index(v))).map(|v| v.clamp(0.0, 1.0))
+        self.tables().apply_rgb(d)
     }
 
     /// [`Self::apply_rgb`] with every channel's print tone moved by `shift`
     /// before the profile: local print time ([`PRINT_TONE_PER_STOP`]).
+    #[cfg(test)]
     #[inline(always)]
     pub fn apply_rgb_shifted(&self, d: [f32; 3], shift: f32) -> [f32; 3] {
-        let x: [f32; 3] =
-            std::array::from_fn(|c| lerp_lut(&self.tone[c], Self::index(d[c])) + shift);
-        rgb_tone(x, |v| lerp_lut(&self.profile, profile_index(v))).map(|v| v.clamp(0.0, 1.0))
+        self.tables().apply_rgb_shifted(d, shift)
     }
 
     /// The print tone that decides a colour's brightness through the
     /// profile: its largest channel ([`rgb_tone`]), moved by `shift`.
+    #[cfg(test)]
     #[inline]
     pub fn max_print_tone(&self, d: [f32; 3], shift: f32) -> f32 {
-        (0..3)
-            .map(|c| lerp_lut(&self.tone[c], Self::index(d[c])))
-            .fold(f32::MIN, f32::max)
-            + shift
+        self.tables().max_print_tone(d, shift)
     }
 
     /// The HDR gain table over the profile's print tones ([`hdr_gain`]).

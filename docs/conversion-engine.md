@@ -653,9 +653,11 @@ dodge & burn's shift included. Unconverted and already positive prints have
 no gain map. One scalar gain in linear light keeps hue and is independent of
 the output primaries.
 
-**The file** (`gainmap.rs`). log2 gain is averaged over 4 × 4 blocks and
-stored as an 8‑bit greyscale JPEG from 0 to the frame's maximum (gamma 1,
-offsets 1/64). If the maximum is below 0.05 stop, a plain JPEG is written.
+**The file** (`gainmap.rs`). `encode_gain_map_from_negative` reads the
+8192‑entry log2 gain table directly across 4 × 4 blocks of the negative (in
+parallel with JPEG encoding) and stores it as an 8‑bit greyscale JPEG from 0
+to the frame's maximum (gamma 1, offsets 1/64). If the maximum is below
+0.05 stop, a plain JPEG is written.
 The primary image gets the `hdrgm` XMP with the Container directory, an ISO
 21496‑1 version block and an MPF index. The gain map gets the `hdrgm` values
 and the ISO 21496‑1 record. Each fraction has its own denominator, because

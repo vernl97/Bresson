@@ -20,6 +20,8 @@ pub mod gainmap;
 pub mod heal;
 pub mod icc;
 pub mod look;
+#[cfg(test)]
+mod perf_bench;
 pub mod pipeline;
 pub mod presets;
 #[cfg(test)]
