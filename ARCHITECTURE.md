@@ -1,12 +1,19 @@
 # Architecture Overview — Bresson (`nlp_studio`)
 
-Canonical, living architecture reference: system structure, module boundaries, data stores, external/native APIs,
-packaging, safety boundaries, development commands, roadmap, identification, and glossary.
+This document is the canonical, living architecture reference for Bresson:
+system structure, module boundaries, data stores, external/native APIs,
+packaging, architectural invariants, development commands, roadmap,
+identification, and glossary. Update it as the codebase evolves.
 
-For the user overview/quickstart see [README.md](README.md); for the stage-by-stage conversion algorithm see
-[docs/conversion-engine.md](docs/conversion-engine.md); for agent working rules see [AGENTS.md](AGENTS.md).
+For the user-facing overview and quickstart see [README.md](README.md).
+For the stage-by-stage conversion algorithm see
+[docs/conversion-engine.md](docs/conversion-engine.md). For agent working
+rules and pre-commit constraints see [AGENTS.md](AGENTS.md).
 
 ## 1. Project Structure
+
+Directory and file structure categorised by architectural layer and major
+functional area:
 
 ```
 [Bresson]/
@@ -72,7 +79,7 @@ For the user overview/quickstart see [README.md](README.md); for the stage-by-st
 │   ├── opticfilm/        # Plustek OpticFilm driver (GPL-3, byte-parity port)
 │   └── sane/             # SANE bindings (runtime-loaded libsane) + simulated flatbed
 ├── attic/                # Parked app-side scanner integration, not built
-│   └── README.md         # File/symbol-level restoration notes for re-integration
+│   └── README.md         # Step-by-step resurrection notes and removed hooks
 ├── assets/               # Embedded data: looks.json, fonts, app/icon icons
 ├── crosstalk/            # Embedded film dye crosstalk matrices (NegPy, GPL-3)
 ├── docs/
@@ -85,279 +92,322 @@ For the user overview/quickstart see [README.md](README.md); for the stage-by-st
     └── check-fast.sh     # fmt + clippy + boundary greps + 400-line ratchet + golden tests
 ```
 
-Layer rule, enforced by `scripts/check-fast.sh` boundary greps: `src/app/` → `src/session/` → `src/engine/`;
-`src/cli.rs` → `src/engine/` directly. `src/engine/` must not reference the app, session, CLI, or any GUI crate.
-`scanners/` must not reference `nlp_studio`, and the app must not reference the driver crates while scanning is
-parked.
+Layer rule, enforced by `scripts/check-fast.sh` boundary greps:
+`src/app/` → `src/session/` → `src/engine/`; `src/cli.rs` → `src/engine/`
+directly. `src/engine/` must not reference the app, session, CLI, or any GUI
+crate. `scanners/` must not reference `nlp_studio`, and the app must not
+reference the driver crates while scanning is parked.
 
 ## 2. High-Level System Diagram
 
-Solid arrows are code/data dependencies in the running app. The dashed arrow from the GPU preview to `curve/` +
-`look/` is a parity obligation (the shader must produce the same print as the CPU engine); the dashed scanner link
-is parked integration that is not built or linked.
+Top-level module boundaries and data flow. Solid arrows are code/data
+dependencies in the running app; the dashed parity arrows require the
+GPU preview shader to match `curve/` + `look/` in the CPU engine; the
+dashed scanner link is parked integration that is not built or linked.
 
 ```mermaid
 flowchart LR
-    user["User"]
-    app["src/app/ - egui GUI"]
-    gpu["GPU preview (preview.wgsl)"]
-    session["src/session/ - UI-free state and jobs"]
-    cli["src/cli.rs - convert, scan-prep, synth"]
-    subgraph engine["src/engine/ — pure image processing"]
-        decode["decode"]
-        prepare["prepare"]
-        analyze["analyze"]
-        roll["roll"]
-        render["render / export"]
-        curve["curve/ + look/"]
-    end
-    sidecars["sidecars (NLP/*.nlp.json, NLP/roll.json)"]
-    scanners["scanners/ - opticfilm and sane drivers"]
-    attic["attic/ - parked scan integration, not built"]
+    user["User"] --> app["src/app/ (egui GUI)"]
+    app --> session["src/session/ (state & jobs)"]
+    session --> engine["src/engine/ (pure processing)"]
+    cli["src/cli.rs (CLI)"] --> engine
 
-    user --> app
-    app --> session
-    session --> engine
-    cli --> engine
-    decode --> prepare
-    prepare --> analyze
-    analyze --> roll
-    roll --> render
-    render --> curve
-    app -.-> gpu
-    gpu -.-> curve
-    render --> sidecars
+    app -. "preview" .-> gpu["src/app/gpu/ (preview.wgsl)"]
+    gpu -. "parity" .-> curve["engine/curve/ + look/"]
+
+    engine --> sidecars["NLP/*.nlp.json & NLP/roll.json"]
     session --> sidecars
-    scanners -.-> attic
+
+    scanners["scanners/ (opticfilm, sane)"] -. "parked" .-> attic["attic/"]
 ```
 
-Data flow inside the engine, per frame: `decode` to linear camera RGB → `prepare` (film base, geometry, density
-above the base, crosstalk removal) → `analyze` (levels, neutral axis, auto white balance, skin) → `roll` (aggregate
-frames when converting a roll) → `render`/`export` (print LUTs, look, output colour space, optional sharpening and
-HDR gain map). See [docs/conversion-engine.md](docs/conversion-engine.md) for the details.
+Per-frame data flow inside `src/engine/`:
+`decode` (linear camera RGB) → `prepare` (film base, geometry, density above
+base, crosstalk removal) → `analyze` (levels, neutral axis, auto WB, skin)
+→ `roll` (aggregate frames when converting a roll) → `render`/`export`
+(print LUTs, look, output colour space, optional sharpening and HDR gain
+map). See [docs/conversion-engine.md](docs/conversion-engine.md) for stage
+details.
 
 ## 3. Core Components
 
-Module responsibilities and internal stack only; external boundary details are in Section 5, packaging in Section
-6.
-
 ### 3.1. App — `src/app/`
 
-The eframe/egui 0.35 GUI (`NlpApp`): Projects/rolls list, roll grid with pick/reject flags and quick look,
-single-frame editor, export/convert dialogs, shortcuts, and toasts. It renders from `src/session/`, forwards
-intents as session actions, and consumes session events; it owns no conversion logic and does no disk/heavy work.
-Internal stack: Rust, eframe/egui, and the wgpu preview host in `gpu/` + `preview.wgsl` (Section 5).
+- **Responsibility:** The `eframe`/`egui` interface (`NlpApp`): Projects/rolls
+  list, roll grid with pick/reject flags and quick look, single-frame editor,
+  export and convert dialogs, keyboard shortcuts, and toasts.
+- **Boundaries:** Renders from `src/session/`, forwards user intents as
+  session actions, and consumes session events to update textures and
+  view-local widgets. Owns no conversion logic and performs no disk or
+  heavy work on the UI thread.
+- **Preview path:** `src/app/gpu/` + `preview.wgsl` accelerate curve LUTs,
+  dodge & burn, look, and output transform on the GPU in parity with
+  `curve/` + `look/` (guarded by `gpu_preview_matches_the_cpu_renderer`);
+  the CPU renderer is the fallback and the export path.
 
 ### 3.2. Session — `src/session/`
 
-UI-free application state behind the GUI: library/roll state, frame list and selection, editor session, undo/redo
-history, batch edits, auto-conversion, and export orchestration. Background work (decode proxies, conversion,
-export, thumbnails) runs on the rayon pool in `jobs/`; the UI thread only dispatches actions and ticks the session.
-No dependency on egui/eframe or `src/app/`. Internal stack: Rust, rayon, `src/engine/` (`Settings`, sidecars).
+- **Responsibility:** UI-free application state and orchestration behind the
+  GUI: library and roll state, frame list and selection, editor session,
+  undo/redo history, batch edits, auto-conversion, and export queues.
+- **Boundaries:** Has zero dependency on `egui`/`eframe` or `src/app/`.
+  Runs all background work (proxy decoding, conversion, export, thumbnails)
+  on the `rayon` pool in `src/session/jobs/`; the UI thread only dispatches
+  actions and ticks the session.
 
 ### 3.3. Engine — `src/engine/`
 
-Pure image processing with no UI/session dependency: the Section 2 pipeline, `curve/` as the print engine
-(per-channel LUTs in `curve/lut/`, tone profiles, HDR gain table) and `look/` for measured looks and sharpening.
-Also `decode/` + `demosaic/` (RAW via rawler, Section 5; bitmap ICC; full-resolution RCD), `frame/`, `heal/`,
-`denoise/`, `burn.rs`, `flat.rs`, `gainmap/`, `export/` (TIFF/JPEG, EXIF, embedded ICC), `color/` (MelissaRGB
-working space and output transforms), `settings/`, `sidecar/`, `presets.rs`, and `testchart/` (the modelled
-ColorChecker behind the `chart_quality` gate in Section 8). Every channel's print tone is a pure function of its
-own density, so rendering is embarrassingly parallel. Internal stack: Rust, image/tiff crates, rayon,
-serde/serde_json.
+- **Responsibility:** Pure image processing and persistence models:
+  - Pipeline: `pipeline/prepare` → `pipeline/analyze` → `pipeline/roll` →
+    `pipeline/render`.
+  - Print & look: `curve/` (per-channel LUTs in `curve/lut/`, tone profiles,
+    HDR gain table) and `look/` (measured photographic looks and sharpening).
+  - Pre/post & IO: `decode/` + `demosaic/` (RCD full-res demosaic, CFA-binned
+    proxies), `frame/` (auto-crop/straighten), `heal/`, `denoise/`, `burn.rs`,
+    `flat.rs`, `gainmap/` (ISO 21496-1), `export/` (TIFF/JPEG, EXIF, ICC),
+    `color/` (MelissaRGB working space), `settings/`, `sidecar/`, `presets.rs`,
+    and `testchart/` (modelled ColorChecker for `chart_quality`).
+- **Boundaries:** No UI or session dependencies; callable directly by the CLI.
+  Every channel's print tone is a pure function of its own density, making
+  rendering parallel across pixels via `rayon`.
 
 ### 3.4. CLI — `src/cli.rs`
 
-Headless subcommands in the same binary (`src/main.rs` dispatches when the first argument is a subcommand,
-otherwise launches the GUI with an optional folder/file path): `convert [options] FILES` (batch conversion;
-`--roll` analyses files together, plus `--tone`, `--wb`, `--lut`, `--crosstalk`, `--auto-crop`, `--flat`, `--jpg`,
-`--hdr`, `--long-edge`, `--name`, `--out`), `scan-prep` (gamma-encode linear TIF scans), and `synth` (write the
-modelled ColorChecker negative from `testchart/`). Calls `src/engine/` directly (`engine::batch`, `engine::export`)
-and also writes per-frame sidecars.
+- **Responsibility:** Headless subcommands dispatched from `src/main.rs`:
+  - `nlp_studio convert [options] FILES` (`--roll`, `--tone`, `--wb`, `--lut`,
+    `--crosstalk`, `--auto-crop`, `--flat`, `--jpg`, `--hdr`, `--long-edge`,
+    `--name`, `--out`)
+  - `scan-prep` (gamma-encode linear TIF scans)
+  - `synth` (write the modelled ColorChecker negative from `testchart/`)
+- **Boundaries:** Calls `src/engine/` directly (`engine::batch`,
+  `engine::export`) without `src/session/` or a display server, and writes
+  per-frame sidecars.
 
-### 3.5. Standalone scanners — `scanners/`
+### 3.5. Standalone Scanners — `scanners/`
 
-Driver crates developed outside the workspace while in-app scanning is parked in `attic/`. `opticfilm` is a
-byte-parity Rust port of pyopticfilm for Plustek OpticFilm USB scanners (Genesys GL128 / GL845 / GL843 / GL842
-ASICs); parity tests compare USB traffic and pixels transaction by transaction against the Python driver on mock
-transports. `sane` uses runtime-loaded libsane and adds a simulated flatbed for tests. Neither crate is a
-dependency of `nlp_studio` today, and neither may reference it (Section 1). Build/test standalone (Section 8); see
-[scanners/opticfilm/README.md](scanners/opticfilm/README.md).
+- **Responsibility:** Scanner drivers developed outside the workspace while
+  in-app scanning is parked in `attic/`:
+  - `scanners/opticfilm`: Byte-parity Rust port of `pyopticfilm` for
+    Plustek OpticFilm USB scanners (Genesys GL128 / GL845 / GL843 / GL842
+    ASICs), verified transaction-by-transaction against Python on mock
+    transports.
+  - `scanners/sane`: `libsane` bindings plus a simulated flatbed for tests.
+- **Boundaries:** Excluded from the root Cargo workspace and not linked
+  into `nlp_studio`. Must never reference `nlp_studio`; see
+  [scanners/opticfilm/README.md](scanners/opticfilm/README.md).
 
 ## 4. Data Stores
 
-### 4.1. Per-frame sidecars
+### 4.1. Per-Frame Sidecars (`NLP/<image>.nlp.json`)
 
-`NLP/<image>.nlp.json` beside the scans, in an `NLP/` subfolder of each roll folder (`src/engine/sidecar/`).
-Human-readable JSON for non-destructive editing: the frame's `Settings`, its `Analysis` (levels, base, auto WB,
-neutral axis, skin) and `AnalysisKey`, film `metadata`, optional roll data, and pick/reject `flag` — no catalog
-database, so a roll folder stays portable. Schema: `sidecar::Sidecar` (`version`, `settings`, `analysis`, `roll`,
-`metadata`, `flag`); `sidecar::VERSION = 3`. Loading never breaks older sidecars: fields use `#[serde(default)]`,
-legacy migrations in `src/engine/sidecar/` are tested, and legacy sidecars next to the image are moved into `NLP/`
-on load. Analyses from older versions are dropped (the frame needs a new Convert); settings and metadata are kept.
+- **Type & Location:** Human-readable JSON in an `NLP/` subfolder of each
+  roll folder (`src/engine/sidecar/`). Keeps roll folders portable with no
+  catalog database.
+- **Schema & Versioning:** `sidecar::Sidecar` (`version`, `settings`,
+  `analysis`, `roll`, `metadata`, `flag`), currently `sidecar::VERSION = 3`.
+  All fields use `#[serde(default)]` and tested legacy migrations in
+  `src/engine/sidecar/` (legacy sidecars next to the image move into `NLP/`
+  on load). Analyses from older versions are dropped (requiring re-Convert),
+  while settings and metadata are preserved. Bump `sidecar::VERSION` when
+  the stored shape changes.
 
-### 4.2. Shared roll sidecar
+### 4.2. Shared Roll Sidecar (`NLP/roll.json`)
 
-`NLP/roll.json`, one per roll folder (`src/engine/sidecar/defaults.rs`): roll-wide metadata shared by every frame —
-name, shoot date, film metadata (stock, ISO, push/pull, lab, developer), notes, creation time, and a custom export
-directory. Schema: `RollInfo`. The aggregated roll analysis (`RollData`: roll levels, balance, base, excluded
-frames, common EV) is stored per frame inside that frame's sidecar (Section 4.1).
+- **Type & Location:** JSON, one per roll folder
+  (`src/engine/sidecar/defaults.rs`).
+- **Schema:** `RollInfo` stores roll-wide metadata (name, shoot date, stock,
+  ISO, push/pull, lab, developer, notes, creation time, custom export
+  directory). Aggregated roll analysis (`RollData`: roll levels, balance,
+  base, excluded frames, common EV) is stored per frame in `Sidecar::roll`.
 
-### 4.3. Saved defaults
+### 4.3. User Defaults (`defaults.json`)
 
-`defaults.json` in the platform config folder (`dirs::config_dir()/nlp-studio/`, override `$NLP_CONFIG_DIR`): last
-folder and Projects list, default `Settings` and export settings, user export presets, manual-convert flag, and the
-parked Scan panel's `ScanDefaults` (which still round-trips). Schema: `sidecar::Defaults`. App-level preferences
-across sessions, distinct from per-roll data.
+- **Type & Location:** JSON in `dirs::config_dir()/nlp-studio/` (override
+  with `$NLP_CONFIG_DIR`).
+- **Schema:** `sidecar::Defaults` stores last folder, Projects list, default
+  `Settings` and export settings, user export presets, manual-convert flag,
+  and `ScanDefaults` for the parked Scan panel (still round-trips).
 
 ### 4.4. Caches
 
-Binary files. Analysis proxies (`.prx`, raw f32 pixels) live in `dirs::cache_dir()/nlp-studio/proxies/`, keyed by a
-hash of path, size, modification time, and `decode::DECODE_VERSION` (currently `1`), so a decode change invalidates
-cached proxies. Grid thumbnails (`<file>.<key>.thumb`) live beside the sidecars in the roll's `NLP/` folder; stale
-thumbnails are recognisable by name and removed. Purpose: fast folder opening and analysis without re-decoding full
-RAWs. Keys: `PROXY_EXT`, `proxy_cache_path()`, `thumb_path()` in `src/engine/sidecar/cache.rs`.
+- **Analysis proxies (`.prx`):** Raw `f32` pixels in
+  `dirs::cache_dir()/nlp-studio/proxies/`, keyed by a hash of path, size,
+  mtime, and `decode::DECODE_VERSION` (currently `1`).
+- **Grid thumbnails (`<file>.<key>.thumb`):** Stored in each roll's `NLP/`
+  folder; stale thumbnails are identified by filename and pruned.
+- **Key types:** `PROXY_EXT`, `proxy_cache_path()`, and `thumb_path()` in
+  `src/engine/sidecar/cache.rs`.
 
-### 4.5. Embedded data
+### 4.5. Embedded Build-Time Data
 
-Static data compiled in, no runtime files needed. `assets/looks.json` holds the measured look tables (Natural,
-Frontier, Crystal, Pakon grey curves and hue/saturation/value maps), loaded by `src/engine/look/data/` via
-`include_str!`. `crosstalk/*.toml` holds one 3×3 dye-crosstalk correction matrix per film (from NegPy, GPL-3; see
-`crosstalk/README.md`), embedded by `presets::crosstalk_profiles()`; the generic C-41 matrix is built into the
-engine. `assets/fonts` and app icons are embedded/used by the GUI and packaging. `settings::ENGINE_VERSION = 6`
-gates analysis compatibility.
+- `assets/looks.json`: Measured look tables (Natural, Frontier, Crystal,
+  Pakon grey curves and HSV maps), embedded via `include_str!` in
+  `src/engine/look/data/`.
+- `crosstalk/*.toml`: Per-film 3×3 dye-crosstalk matrices (from NegPy,
+  GPL-3; see `crosstalk/README.md`), embedded by
+  `presets::crosstalk_profiles()` (`CROSSTALK_FILES` in
+  `src/engine/presets.rs`). Generic C-41 is built into the engine.
+- `assets/fonts` and app icons: Embedded/used by the GUI and macOS
+  packaging.
 
-## 5. External Integrations / Native APIs
+## 5. External Integrations & Native APIs
 
-External/OS/hardware boundaries only.
+| Integration | Crate / Mechanism | Usage & Constraints |
+|---|---|---|
+| **Native file pickers & macOS app hooks** | `objc2`, `objc2-app-kit`, `objc2-foundation` (macOS); `rfd` (other OS) | `NSOpenPanel`, `NSSavePanel`, `NSImage`, `NSApplication` in `src/app/picker.rs` for open/save dialogs, file-manager reveal, and Dock icon. Direct FFI only. |
+| **RAW decoding** | `rawler = 0.8` | Decodes camera RAWs (Bayer/X-Trans CFA, camera colour matrices, EXIF), LinearRaw scanner DNGs, and X-Trans Markesteijn demosaic. |
+| **GPU preview** | `wgpu` via `eframe::egui_wgpu` | Compiles embedded `src/app/preview.wgsl` at runtime for editor preview; falls back to CPU rendering if unavailable. |
+| **OpticFilm USB driver** *(standalone)* | `nusb` | Direct USB Genesys ASIC transport (no `libusb`) in `scanners/opticfilm`. Not linked into `nlp_studio`. |
+| **SANE driver** *(standalone)* | `libloading` (`libsane`) | Runtime-loaded `libsane` in `scanners/sane`. Initialised once per process under a single lock and never unloaded (`sane_exit` must never be called due to a `dll` backend thread-exit crash). |
 
-- **Native pickers and app integration** (`src/app/picker.rs`): native file/folder choosers, revealing exports in
-  the file manager, and the macOS Dock icon. `objc2` / `objc2-app-kit` / `objc2-foundation` (`NSOpenPanel`,
-  `NSSavePanel`, `NSImage`, `NSApplication`) on macOS; `rfd` file dialogs on other platforms.
-- **RAW decoding**: the `rawler` crate (`rawler = 0.8`) decodes camera RAW (Bayer/X-Trans CFA handling, camera
-  colour matrices, EXIF), LinearRaw scanner DNGs, and provides the X-Trans Markesteijn demosaic. Bresson bins the
-  CFA for proxies and applies its own RCD demosaic at full resolution.
-- **GPU preview**: `wgpu` via eframe's `egui_wgpu` callback pass, shader compiled from the embedded WGSL at
-  runtime. `src/app/gpu/` + `src/app/preview.wgsl` run curve LUTs, the dodge & burn map, the hue-preserving tone
-  profile, look, and output colour transform, in parity with the CPU `curve/` + `look/` renderer (guarded by
-  `gpu_preview_matches_the_cpu_renderer`). Falls back to the CPU renderer (also the export path) when wgpu is
-  unavailable.
-- **Scanner drivers (standalone, not linked into the app)**: `nusb` talks to Plustek OpticFilm scanners over USB
-  directly (Genesys ASIC protocols, no libusb); `libloading` runtime-loads libsane for `scanners/sane`. libsane is
-  initialised once per process under one lock and never unloaded — `sane_exit` must never be called (dll backend
-  thread-exit crash).
+## 6. Deployment & Infrastructure
 
-## 6. Packaging & Distribution (Deployment & Infrastructure)
+- **Runtime model:** Offline-only single native desktop binary
+  (`nlp_studio [folder]`). No cloud services, accounts, network
+  dependencies in `Cargo.toml`, or telemetry.
+- **Build & macOS packaging:**
+  ```bash
+  cargo build --release        # -> target/release/nlp_studio
+  packaging/make_dmg.sh        # NLP Studio.app + drag-to-Applications DMG in dist/
+  ```
+  `packaging/make_dmg.sh` builds the release binary, assembles
+  `NLP Studio.app` (bundle ID `com.vernl97.nlpstudio`, icon from
+  `assets/icon.icon`/`packaging/AppIcon.icns`), signs it (Developer ID if
+  present, else ad-hoc; optional notarization via `NOTARY_PROFILE`), and
+  writes `dist/NLPStudio-<version>-<arch>.dmg`.
+- **CI & diagnostics:** No hosted CI pipeline; `scripts/check-fast.sh` is
+  the local quality gate. Production diagnostics are local UI toasts,
+  `chart_quality`/`scan_check` harnesses, and OpticFilm trace JSONs in
+  standalone tests.
 
-Single binary crate `nlp_studio`; no server deployment and no CI/CD pipeline in the repository —
-`scripts/check-fast.sh` is the local quality gate.
+## 7. Architectural Invariants & Security
 
-```bash
-cargo build --release        # -> target/release/nlp_studio
-packaging/make_dmg.sh        # NLP Studio.app + drag-to-Applications DMG in dist/
-```
+Keep this section aligned with [AGENTS.md](AGENTS.md). Because Bresson is
+an offline-only local desktop app with no authentication, network transit, or
+encryption at rest, safety is enforced via structural invariants and
+`scripts/check-fast.sh`:
 
-`packaging/make_dmg.sh` builds the release binary, assembles `NLP Studio.app` (bundle id `com.vernl97.nlpstudio`,
-icon from `assets/icon.icon` / `packaging/AppIcon.icns`), signs it (Developer ID if available, else ad-hoc;
-optional notarization via `NOTARY_PROFILE`), and creates `dist/NLPStudio-<version>-<arch>.dmg`. The release binary
-takes an optional folder/file path argument: `nlp_studio [folder]`.
-
-## 7. Security Considerations
-
-The trust boundary is local: the app accesses only files/folders the user opens or picks, plus its own config/cache
-directories. Operational editing invariants are catalogued in [AGENTS.md](AGENTS.md), not here.
-
-- **Offline-only.** No network access, accounts, cloud catalog, or telemetry; all conversion, analysis, and export
-  happen locally, so local files never leave the machine through the app. Scans, sidecars, and exports are plain
-  files in the user's own folders — no at-rest encryption by design, and no network transit to encrypt.
-- **`unsafe` confinement.** Principal `unsafe` surfaces are the aarch64 NEON intrinsics in the engine pipeline
-  (`prepare`/`render`, scalar fallback on other targets), the OS picker FFI in `src/app/picker.rs` (`objc2`), and
-  the SANE FFI in `scanners/sane/src/ffi.rs` behind safe wrappers.
-- **Atomic local writes.** Sidecar saves go through a background writer using write-to-sibling-temp-then-rename
-  (`write_atomic`), so a reader never sees a half-written sidecar.
-- **Licence isolation (GPL-3).** The OpticFilm driver is GPL-3.0-or-later (a port of pyopticfilm), excluded from
-  the workspace and not linked into the app. The `crosstalk/` matrices come from NegPy (GPL-3, personal-use data)
-  and are embedded as data; do not redistribute them under another licence.
-- **Automated boundary checks.** `scripts/check-fast.sh` greps enforce the Section 1 layer rule between engine,
-  session, app, and scanner crates.
+1. **Module boundaries & 400-line file ratchet:** `scripts/check-fast.sh`
+   enforces import greps (`src/engine` cannot reference `crate::app`,
+   `crate::session`, `crate::cli`, `eframe`, or `egui`; `src/session` cannot
+   reference `crate::app`, `eframe`, or `egui`; `src/app` cannot reference
+   `opticfilm`/`sane`; `scanners/` cannot reference `nlp_studio`) and a
+   **400-line limit** on production files under `src/` (tests and the
+   `scan_check`/`perf_bench` harnesses are exempt).
+2. **Analysis & sidecar invalidation:** Any new `Settings` field affecting
+   analysis must be included in `AnalysisKey` (with `#[serde(default)]` on
+   new fields) so frames do not wrongly reuse stale analyses. Bump
+   `settings::ENGINE_VERSION` (currently `6`) when analysis semantics
+   change, and `sidecar::VERSION` (currently `3`) when stored sidecar/roll
+   schemas change. Never break backward-compatible loading of existing
+   sidecars.
+3. **Atomic sidecar writes:** Sidecar saves go through a background writer
+   using write-to-sibling-temp-then-rename (`write_atomic`) so readers
+   never observe partial files and slow drives never stall the UI.
+4. **No UI-thread blocking & GPU/CPU parity:** Disk and heavy compute must
+   run on `src/session/jobs/`, never on the UI thread. Any print-model
+   change in `curve/` or `look/` must also land in `src/app/preview.wgsl`
+   (`gpu_preview_matches_the_cpu_renderer` guards parity).
+5. **GPL-3 licence isolation:** `scanners/opticfilm` (port of `pyopticfilm`)
+   and `crosstalk/*.toml` (from `NegPy`) are GPL-3. Keep `opticfilm`
+   excluded from the workspace/app binary and do not redistribute
+   `crosstalk/` matrices under another licence.
 
 ## 8. Development & Testing Environment
 
-Install a recent stable Rust toolchain (<https://rustup.rs>), then from the repository root:
+Local setup requires a recent stable Rust toolchain (<https://rustup.rs>):
 
 ```bash
 cargo build --release                    # full build -> target/release/nlp_studio [folder]
 cargo run --release                      # GUI, starting on the Rolls list
 cargo run --release -- /path/to/scans    # GUI on a folder or single file
 cargo run --release -- help              # CLI help (convert / scan-prep / synth)
-scripts/check-fast.sh                    # fmt + clippy + boundaries + golden tests, ~4s warm
-cargo fmt --all                          # deterministic formatting (check-fast verifies)
-cargo test --quiet chart_quality                     # single test (<filter> = test name)
-cargo test --release                                 # engine + app, incl. quality metrics
-cargo test --release chart_quality -- --nocapture    # print chart metrics
-cargo test --quiet -- chart_quality sidecar::tests settings::tests   # check-fast golden set
-cargo test --manifest-path scanners/opticfilm/Cargo.toml --quiet     # standalone driver parity tests
-cargo test --manifest-path scanners/sane/Cargo.toml --quiet          # standalone SANE tests (simulated flatbed)
-packaging/make_dmg.sh                                # .app + DMG in dist/ (macOS)
+scripts/check-fast.sh                    # fmt + clippy (-D warnings) + boundaries + 400-line check + golden tests (~4s warm)
+cargo fmt --all                          # deterministic formatting (rustfmt.toml)
 ```
 
-Testing: Rust's built-in test runner (`cargo test`). Golden conversion-quality gates live in the engine
-(`chart_quality` against the `testchart/` model; bounds only tighten), plus sidecar/settings tests and GPU-vs-CPU
-parity tests. UI tours use egui_kittest and are ignored tests needing scan fixtures; real-libsane and real-scan
-checks are ignored tests needing hardware/fixtures (see headers in `src/app/tests.rs` and `scanners/sane/tests/`).
-Code quality: `cargo fmt` (deterministic, `rustfmt.toml`) and clippy `-D warnings` via check-fast, which also runs
-the boundary greps, 400-line ratchet, and golden tests. Run check-fast before committing.
+Test commands:
+
+```bash
+cargo test --quiet chart_quality                                   # single test filter
+cargo test --release                                               # engine + app tests, incl. quality metrics
+cargo test --release chart_quality -- --nocapture                  # print chart metrics
+cargo test --quiet -- chart_quality sidecar::tests settings::tests # check-fast golden test set
+cargo test --manifest-path scanners/opticfilm/Cargo.toml --quiet   # standalone OpticFilm parity tests
+cargo test --manifest-path scanners/sane/Cargo.toml --quiet        # standalone SANE tests (simulated flatbed)
+packaging/make_dmg.sh                                              # .app + DMG in dist/ (macOS)
+```
+
+Ignored tests requiring fixtures or hardware: `egui_kittest` UI tours in
+`src/app/tests.rs`, real-scan checks in `src/engine/scan_check.rs`, and
+real-hardware SANE tests in `scanners/sane/tests/`. Always run
+`scripts/check-fast.sh` before committing.
 
 ## 9. Future Considerations / Roadmap
 
-- **Scanner re-integration**: the parked app-side integration in `attic/` is documented file-by-file in
-  [attic/README.md](attic/README.md); restore it only once the drivers are hardware-validated (next bullet).
-- **Real-hardware validation.** The OpticFilm port has passed byte-parity tests against pyopticfilm on mock
-  transports but has not yet scanned on a physical scanner; validate in order (`status`, then `lamp`, then a small
-  `scan --area` before full frames), including the queued bulk reads used by the 7600i v1 replay. SANE scanning was
-  validated against mock/simulated scanners and real libsane's `test` backend, but not yet on real hardware.
-- **Architectural debt.** Keep the GPU preview and CPU engine in step as `curve/`/`look/` evolve (Section 5).
-  Conversion quality is gated by the modelled `testchart/` (a 3-channel model that can mislead on colour
-  questions); keep verifying colour changes on real scans (`scan_check`, ignored test).
+- **Re-integrate parked scanning (`attic/`):** App-side scanner files
+  (`attic/scanner.rs`, `attic/scan_panel.rs`, `attic/scan_dng.rs`) are
+  preserved unbuilt while `sidecar::Defaults.scan` (`ScanDefaults`) and
+  scan-source settings (VueScan/SilverFast/TIF) remain active. See
+  [attic/README.md](attic/README.md) for the exact git-history hooks and
+  workspace steps required to restore in-app scanning.
+- **Real-hardware driver validation:** `scanners/opticfilm` passes mock
+  byte-parity tests against `pyopticfilm` and `scanners/sane` passes mock
+  and `libsane` `test`-backend checks, but neither has run against physical
+  hardware yet. Validate OpticFilm in order (`status` → `lamp` → small
+  `scan --area` → full frames, including 7600i v1 queued bulk reads) and
+  test SANE on real hardware before restoring `attic/`.
+- **GPU preview parity & conversion quality:** Keep `src/app/preview.wgsl`
+  in step with `curve/` + `look/`, verify colour changes against real scans
+  via `scan_check`, and only tighten `chart_quality` bounds.
 
 ## 10. Project Identification
 
-Project Name: Bresson (NLP Studio; binary crate `nlp_studio`)
+- **Project Name:** Bresson (NLP Studio; binary crate `nlp_studio`)
+- **Repository URL:** <https://github.com/vernl97/Bresson.git>
+- **Maintainers:** Bresson maintainers (`vernl97`)
+- **Last Updated:** 2026-12-13
 
-Repository URL: https://github.com/vernl97/Bresson.git
+## 11. Glossary & Acronyms
 
-Primary Contact/Team: Bresson maintainers (repository owner `vernl97`)
-
-Date of Last Update: 2026-12-13
-
-## 11. Glossary / Acronyms
-
-- **MelissaRGB**: The engine's working colour space — ProPhoto primaries, D50 white point, sRGB tone response
-  (`src/engine/color/`). Camera/bitmap pixels are matrix-converted into linear MelissaRGB early, and prints are
+- **MelissaRGB:** The engine's working colour space — ProPhoto primaries,
+  D50 white point, sRGB tone response (`src/engine/color/`). Camera/bitmap
+  pixels are matrix-converted into linear MelissaRGB early, and prints are
   made there before conversion to the output space.
-- **Lab vs Darkroom**: The two roll modes (`RollMode`). *Lab* gives each frame its own colour/density, fading
-  toward the roll balance as the frame's neutral-axis confidence drops (like a lab scanner). *Darkroom* prints the
-  whole roll at one setting — the roll's levels and balance for every frame, shifted only by exposure difference.
-- **Rebate**: The film rebate (border/sprocket area outside the image frames, including the orange colour-negative
-  mask). It defines the film base colour and is detected and trimmed by auto-crop; holder/edge detection classifies
-  pixels as outside-image, rebate, or image.
-- **Crosstalk**: Dye crosstalk — in colour-negative film each dye layer absorbs some unwanted light of the other
-  channels, so measured densities leak between channels. The engine removes it with an inverse 3×3 density matrix
-  (generic C-41, or a per-film matrix from `crosstalk/`).
-- **AnalysisKey**: The hashable subset of `Settings` that changes the analysed negative (engine version, source,
-  image type, colour model, crosstalk matrix/strength, film base mode/sample, flat field). Stored in each
-  `Analysis`; when the current `AnalysisKey` differs, the frame needs a new Convert instead of reusing the cached
-  analysis.
-- **Sidecar**: The small human-readable JSON file that stores a frame's non-destructive edits:
-  `NLP/<image>.nlp.json` per frame (`Settings`, `Analysis`, metadata, pick/reject flag) and the shared
-  `NLP/roll.json` per roll folder. No catalog database is involved.
-- **Gain map**: The HDR component of a gain-map JPEG export (Ultra HDR / ISO 21496-1): a per-pixel linear-light
-  gain, derived from the negative's highlight headroom above the paper shoulder (up to two stops), stored alongside
-  the SDR print so HDR displays can extend highlights while non-HDR viewers show the unchanged SDR image.
-- **RCD**: The RCD-style directional demosaic used at full resolution for Bayer RAW files (`src/engine/demosaic/`):
-  direction from vertical/ horizontal activity, ratio-corrected green, colour-difference red/blue. Proxies instead
-  bin the CFA; X-Trans uses the Markesteijn pass.
-- **OpticFilm**: Plustek's line of USB film scanners (Genesys GL128, GL845, GL843, GL842 ASICs). The driver in
-  `scanners/opticfilm` is a byte-parity Rust port of pyopticfilm.
-- **SANE**: “Scanner Access Now Easy” — the cross-platform scanner API. `scanners/sane` loads libsane at runtime
-  and also provides a simulated flatbed for hardware-free tests.
+- **Lab vs Darkroom:** The two roll modes (`RollMode`). *Lab* gives each
+  frame its own colour/density, fading toward the roll balance as the
+  frame's neutral-axis confidence drops (like a lab scanner). *Darkroom*
+  prints the whole roll at one setting — the roll's levels and balance for
+  every frame, shifted only by exposure difference.
+- **Rebate:** The film rebate (border/sprocket area outside the image
+  frames, including the orange colour-negative mask). It defines the film
+  base colour and is detected and trimmed by auto-crop; holder/edge
+  detection classifies pixels as outside-image, rebate, or image.
+- **Crosstalk:** Dye crosstalk — in colour-negative film each dye layer
+  absorbs some unwanted light of the other channels, so measured densities
+  leak between channels. The engine removes it with an inverse 3×3 density
+  matrix (generic C-41, or a per-film matrix from `crosstalk/`).
+- **AnalysisKey:** The hashable subset of `Settings` that changes the
+  analysed negative (engine version, source, image type, colour model,
+  crosstalk matrix/strength, film base mode/sample, flat field). Stored in
+  each `Analysis`; when the current `AnalysisKey` differs, the frame needs
+  a new Convert instead of reusing the cached analysis.
+- **Sidecar:** The small human-readable JSON file that stores a frame's
+  non-destructive edits: `NLP/<image>.nlp.json` per frame (`Settings`,
+  `Analysis`, metadata, pick/reject flag) and the shared `NLP/roll.json`
+  per roll folder. No catalog database is involved.
+- **Gain map:** The HDR component of a gain-map JPEG export (Ultra HDR /
+  ISO 21496-1): a per-pixel linear-light gain, derived from the negative's
+  highlight headroom above the paper shoulder (up to two stops), stored
+  alongside the SDR print so HDR displays can extend highlights while
+  non-HDR viewers show the unchanged SDR image.
+- **RCD:** The RCD-style directional demosaic used at full resolution for
+  Bayer RAW files (`src/engine/demosaic/`): direction from vertical/
+  horizontal activity, ratio-corrected green, colour-difference red/blue.
+  Proxies instead bin the CFA; X-Trans uses `rawler`'s Markesteijn pass.
+- **OpticFilm:** Plustek's line of USB film scanners (Genesys GL128, GL845,
+  GL843, GL842 ASICs). The driver in `scanners/opticfilm` is a byte-parity
+  Rust port of pyopticfilm.
+- **SANE:** “Scanner Access Now Easy” — the cross-platform scanner API.
+  `scanners/sane` loads `libsane` at runtime and also provides a simulated
+  flatbed for hardware-free tests.
