@@ -184,18 +184,20 @@ impl NlpApp {
             self.session.active = Some(i);
             match act {
                 CellAction::Open => self.open_editor(i),
-                CellAction::Convert => {
-                    self.dispatch(Action::OpenConvertFor(self.session.sel_vec()))
-                }
-                CellAction::Export => {
-                    self.dispatch(Action::OpenExportDialog(self.session.sel_vec()))
-                }
+                CellAction::Convert => self.dispatch(Action::OpenConvertFor {
+                    targets: self.session.sel_vec(),
+                }),
+                CellAction::Export => self.dispatch(Action::OpenExportDialog {
+                    targets: self.session.sel_vec(),
+                }),
                 CellAction::Copy => self.dispatch(Action::CopySettings),
                 CellAction::Paste => self.dispatch(Action::PasteSettings),
-                CellAction::Unconvert => self.dispatch(Action::Unconvert(self.session.sel_vec())),
-                CellAction::DetectFrame => {
-                    self.dispatch(Action::DetectFrames(self.session.sel_vec()))
-                }
+                CellAction::Unconvert => self.dispatch(Action::Unconvert {
+                    indices: self.session.sel_vec(),
+                }),
+                CellAction::DetectFrame => self.dispatch(Action::DetectFrames {
+                    indices: self.session.sel_vec(),
+                }),
                 CellAction::Rotate(cw) => self.dispatch(Action::RotateFrames {
                     indices: self.session.sel_vec(),
                     clockwise: cw,

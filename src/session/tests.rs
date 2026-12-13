@@ -146,12 +146,16 @@ fn filter_counts_export_scope_and_flag_selection() {
     assert_eq!(s.export_scope(), vec![0, 1, 3]); // All: rejected skipped
     assert_eq!(s.rejects_skipped(), 1);
     assert_eq!(s.export_label(), "Export 3");
-    s.dispatch(Action::SetFilter(GridFilter::Picks));
+    s.dispatch(Action::SetFilter {
+        filter: GridFilter::Picks,
+    });
     assert_eq!(s.filter, GridFilter::Picks);
     assert_eq!(s.export_scope(), vec![0]);
     assert_eq!(s.rejects_skipped(), 0);
     assert_eq!(s.export_label(), "Export picks");
-    s.dispatch(Action::SetFilter(GridFilter::Rejected));
+    s.dispatch(Action::SetFilter {
+        filter: GridFilter::Rejected,
+    });
     assert_eq!(s.export_scope(), Vec::<usize>::new());
     assert_eq!(s.rejects_skipped(), 1);
     assert_eq!(s.export_label(), "Export");
@@ -160,29 +164,33 @@ fn filter_counts_export_scope_and_flag_selection() {
     assert_eq!(s.rejects_skipped(), 0);
     assert_eq!(s.export_label(), "Export 1");
     s.selected.clear();
-    s.dispatch(Action::SetFilter(GridFilter::All));
+    s.dispatch(Action::SetFilter {
+        filter: GridFilter::All,
+    });
     s.set_flag(&[2], Flag::None);
     assert_eq!(s.export_label(), "Export all"); // only when nothing skipped
     s.frames[1].sc.flag = Flag::Pick;
-    s.dispatch(Action::SetFilter(GridFilter::Picks));
+    s.dispatch(Action::SetFilter {
+        filter: GridFilter::Picks,
+    });
     s.selected.insert(0);
     s.active = Some(0);
     let _ = s.take_events();
-    s.dispatch(Action::FlagSelection(Flag::Reject)); // hides frame 0 under Picks
+    s.dispatch(Action::FlagSelection { flag: Flag::Reject }); // hides frame 0 under Picks
     assert_eq!(s.frames[0].sc.flag, Flag::Reject);
     assert_eq!(s.sel_vec(), vec![1]);
     assert_eq!(s.active, Some(1));
     let ev = s.take_events();
     assert!(
         ev.iter()
-            .any(|e| matches!(e, SessionEvent::ScrollGridTo(1)))
+            .any(|e| matches!(e, SessionEvent::ScrollGridTo { index: 1 }))
     );
-    s.dispatch(Action::FlagSelection(Flag::None)); // last shown pick: nowhere to move
+    s.dispatch(Action::FlagSelection { flag: Flag::None }); // last shown pick: nowhere to move
     assert!(s.selected.is_empty() && s.active.is_none());
     let ev = s.take_events();
     assert!(
         !ev.iter()
-            .any(|e| matches!(e, SessionEvent::ScrollGridTo(_)))
+            .any(|e| matches!(e, SessionEvent::ScrollGridTo { index: _ }))
     );
 }
 
@@ -199,7 +207,9 @@ fn batch_copy_paste_rotate_and_undo_redo_dispatch() {
     let path_b = s.frames[1].path.clone();
     s.dispatch(Action::CopySettings);
     assert_eq!(s.clipboard.as_ref().map(|c| c.brightness), Some(12.0));
-    s.dispatch(Action::PasteSettingsTo(vec![1, 2]));
+    s.dispatch(Action::PasteSettingsTo {
+        indices: vec![1, 2],
+    });
     assert_eq!(
         (
             s.frames[1].sc.settings.brightness,
@@ -288,7 +298,9 @@ fn editor_lifecycle_navigation_and_per_frame_history() {
     edit1.brightness = 30.0;
     assert!(s.apply_editor_change(1, &before1, edit1.clone()));
     s.track_editor_history(1, false);
-    s.dispatch(Action::UndoFrame(paths[0].clone())); // per-frame: b keeps its edit
+    s.dispatch(Action::UndoFrame {
+        path: paths[0].clone(),
+    }); // per-frame: b keeps its edit
     assert_eq!(
         (
             s.frames[0].sc.settings.brightness,
@@ -296,7 +308,9 @@ fn editor_lifecycle_navigation_and_per_frame_history() {
         ),
         (0.0, 30.0)
     );
-    s.dispatch(Action::RedoFrame(paths[0].clone()));
+    s.dispatch(Action::RedoFrame {
+        path: paths[0].clone(),
+    });
     assert_eq!(
         (
             s.frames[0].sc.settings.brightness,
@@ -386,7 +400,7 @@ fn roll_info_propagates_metadata_and_crosstalk() {
 fn conversion_tickets_and_source_change_headless() {
     let dir = make_dir("convert");
     let path = dir.join("a.tif");
-    crate::cli::synth_negative(&path, 0.0).unwrap();
+    crate::engine::testchart::write_synth_negative(&path, 0.0).unwrap();
     let mut s = Session::headless();
     s.folder = Some(dir.clone());
     let mut f = s.new_frame(path.clone());
@@ -425,7 +439,9 @@ fn conversion_tickets_and_source_change_headless() {
         auto: true,
     });
     let _ = s.take_events();
-    s.dispatch(Action::SetRollSource(Source::VueScanRaw));
+    s.dispatch(Action::SetRollSource {
+        source: Source::VueScanRaw,
+    });
     assert_eq!(s.frames[0].sc.settings.source, Source::VueScanRaw);
     assert_eq!(
         s.frames[0].sc.settings.film_base,
@@ -825,11 +841,15 @@ fn export_dialog_empty_is_noop_and_duplicate_exporting_is_skipped() {
     for f in &mut s.frames {
         f.sc.analysis = Some(synthetic_analysis());
     }
-    s.dispatch(Action::OpenExportDialog(Vec::new()));
+    s.dispatch(Action::OpenExportDialog {
+        targets: Vec::new(),
+    });
     assert!(s.export_targets.is_none());
-    s.dispatch(Action::OpenExportDialog(vec![0]));
+    s.dispatch(Action::OpenExportDialog { targets: vec![0] });
     assert_eq!(s.export_targets, Some(vec![0]));
-    s.dispatch(Action::OpenExportDialog(Vec::new())); // empty never clears
+    s.dispatch(Action::OpenExportDialog {
+        targets: Vec::new(),
+    }); // empty never clears
     assert_eq!(s.export_targets, Some(vec![0]));
     s.dispatch(Action::ConfirmExport {
         targets: vec![0, 0],

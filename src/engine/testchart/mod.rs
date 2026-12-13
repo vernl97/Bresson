@@ -255,3 +255,27 @@ fn chart_on(film: &Film, ev: f64) -> Chart {
         patches,
     }
 }
+
+/// Write the physically modelled ColorChecker negative, exposed `ev` stops
+/// over normal, as a linear-light 16-bit TIFF.
+pub fn write_synth_negative(path: &std::path::Path, ev: f64) -> anyhow::Result<()> {
+    let chart = negative(ev);
+    let src = &chart.src;
+    let px: Vec<[f32; 3]> = src
+        .data
+        .iter()
+        .map(|p| color::mul3(&src.to_melissa, *p).map(color::srgb_encode))
+        .collect();
+    let icc = color::icc_for(super::settings::OutputSpace::Srgb);
+    super::export::write_tiff(
+        path,
+        src.width,
+        src.height,
+        &px,
+        true,
+        true,
+        &icc,
+        &Default::default(),
+        &Default::default(),
+    )
+}

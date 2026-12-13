@@ -17,8 +17,8 @@ mod tests;
 
 pub use cache::{PROXY_EXT, proxy_cache_path, remove_stale_thumbs, thumb_path};
 pub use defaults::{
-    Defaults, RollInfo, forget_project, load_defaults, load_roll_info, relocate_project,
-    remember_project, save_defaults, save_roll_info,
+    Defaults, RollInfo, forget_project, load_defaults, load_defaults_from, load_roll_info,
+    relocate_project, remember_project, save_defaults, save_defaults_to, save_roll_info,
 };
 
 #[cfg(test)]

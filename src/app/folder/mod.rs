@@ -53,7 +53,7 @@ impl NlpApp {
             for &s in Source::ALL {
                 let only = counts.len() == 1 && main == s;
                 if ui.selectable_label(only, s.label()).clicked() && !only {
-                    self.dispatch(Action::SetRollSource(s));
+                    self.dispatch(Action::SetRollSource { source: s });
                 }
             }
             ui.add_space(4.0);

@@ -155,7 +155,7 @@ impl NlpApp {
                 .on_hover_text(tip)
                 .clicked()
             {
-                self.dispatch(Action::SetFilter(f));
+                self.dispatch(Action::SetFilter { filter: f });
             }
         }
     }
@@ -198,7 +198,9 @@ impl NlpApp {
                     .on_hover_text(tip)
                     .clicked()
                 {
-                    self.dispatch(Action::OpenExportDialog(scope.clone()));
+                    self.dispatch(Action::OpenExportDialog {
+                        targets: scope.clone(),
+                    });
                 }
             }
             let r = icon_button(ui, Icon::More, "More", false, true);

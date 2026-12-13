@@ -117,7 +117,7 @@ impl Session {
         if let Some(&n) = next {
             self.selected.insert(n);
             self.anchor = Some(n);
-            self.push_event(SessionEvent::ScrollGridTo(n));
+            self.push_event(SessionEvent::ScrollGridTo { index: n });
         }
     }
 

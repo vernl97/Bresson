@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::Session;
 use super::events::SessionEvent;
 use super::jobs::{self, JobResult};
-use super::types::{EditSection, View, rotate_insets};
+use super::types::{EditSection, ProxyState, View, rotate_insets};
 use crate::engine::settings::{ImageType, Settings, WbMode};
 use crate::engine::sidecar::Flag;
 
@@ -47,6 +47,7 @@ impl Session {
 
     /// Decode frame `i`'s editor preview in the background.
     fn load_editor_image(&mut self, i: usize) {
+        self.editor_image = ProxyState::Loading;
         let p = self.frames[i].path.clone();
         self.jobs.spawn(move || {
             let result = jobs::load_editor(&p)
@@ -181,6 +182,7 @@ impl Session {
             self.single_mode = false;
             self.editor_path = None;
             self.editor_committed = None;
+            self.editor_image = ProxyState::NotLoaded;
             self.push_event(SessionEvent::ClearAllFrameTextures);
             self.push_event(SessionEvent::EditorClosed { reset: true });
         } else {

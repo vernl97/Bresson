@@ -119,7 +119,15 @@ pub fn save_roll_info(dir: &Path, info: &RollInfo) -> Result<()> {
 
 pub fn load_defaults() -> Defaults {
     config_dir()
-        .and_then(|d| std::fs::read_to_string(d.join("defaults.json")).ok())
+        .map(|d| load_defaults_from(&d))
+        .unwrap_or_default()
+}
+
+/// Load persisted defaults from an explicit config directory (e.g. a
+/// sandboxed app container or a test harness directory).
+pub fn load_defaults_from(dir: &Path) -> Defaults {
+    std::fs::read_to_string(dir.join("defaults.json"))
+        .ok()
         .and_then(|s| parse_defaults(&s))
         .unwrap_or_default()
 }
@@ -134,10 +142,15 @@ pub(super) fn parse_defaults(s: &str) -> Option<Defaults> {
 
 pub fn save_defaults(d: &Defaults) -> Result<()> {
     if let Some(dir) = config_dir() {
-        write_atomic(
-            &dir.join("defaults.json"),
-            &serde_json::to_string_pretty(d)?,
-        )?;
+        save_defaults_to(&dir, d)?;
     }
     Ok(())
+}
+
+/// Save defaults into an explicit config directory.
+pub fn save_defaults_to(dir: &Path, d: &Defaults) -> Result<()> {
+    write_atomic(
+        &dir.join("defaults.json"),
+        &serde_json::to_string_pretty(d)?,
+    )
 }

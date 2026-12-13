@@ -47,7 +47,7 @@ impl NlpApp {
             ui.close();
         }
         if ui.button("Flip horizontally").clicked() {
-            self.dispatch(Action::FlipFrameHorizontal(i));
+            self.dispatch(Action::FlipFrameHorizontal { index: i });
             self.editor.preview.engine.dirty = true;
             ui.close();
         }

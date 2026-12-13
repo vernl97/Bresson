@@ -95,7 +95,7 @@ impl NlpApp {
                         .on_hover_text(tip)
                         .clicked()
                     {
-                        self.dispatch(Action::OpenExportDialog(vec![i]));
+                        self.dispatch(Action::OpenExportDialog { targets: vec![i] });
                     }
                     let more = icon_button(
                         ui,
@@ -134,7 +134,7 @@ impl NlpApp {
             )
             .clicked()
         {
-            self.dispatch(Action::PasteSettingsTo(vec![i]));
+            self.dispatch(Action::PasteSettingsTo { indices: vec![i] });
         }
         if ui
             .add_enabled(
@@ -145,9 +145,9 @@ impl NlpApp {
             .on_hover_text("Sync the copied edit to the whole roll")
             .clicked()
         {
-            self.dispatch(Action::PasteSettingsTo(
-                (0..self.session.frames.len()).collect(),
-            ));
+            self.dispatch(Action::PasteSettingsTo {
+                indices: (0..self.session.frames.len()).collect(),
+            });
         }
         ui.separator();
         if ui
@@ -231,7 +231,7 @@ impl NlpApp {
                 .on_hover_text("Discard the analysis for this frame")
                 .clicked()
         {
-            self.dispatch(Action::Unconvert(vec![i]));
+            self.dispatch(Action::Unconvert { indices: vec![i] });
             ui.close();
         }
     }

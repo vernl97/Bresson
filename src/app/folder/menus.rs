@@ -68,7 +68,9 @@ impl NlpApp {
             )
             .clicked()
         {
-            self.dispatch(Action::OpenConvertFor(convert_targets.to_vec()));
+            self.dispatch(Action::OpenConvertFor {
+                targets: convert_targets.to_vec(),
+            });
         }
         if ui
             .add_enabled(!scope.is_empty(), egui::Button::new("Contact sheet"))
@@ -77,7 +79,9 @@ impl NlpApp {
             )
             .clicked()
         {
-            self.dispatch(Action::MakeContactSheet(scope.to_vec()));
+            self.dispatch(Action::MakeContactSheet {
+                indices: scope.to_vec(),
+            });
         }
         ui.separator();
         let mut neg = self.grid.negatives;

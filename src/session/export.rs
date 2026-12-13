@@ -105,6 +105,13 @@ impl Session {
 
     /// Persist the session's defaults (presets, export settings, projects).
     pub fn save_defaults(&self) {
-        let _ = crate::engine::sidecar::save_defaults(&self.defaults);
+        match &self.config_dir {
+            Some(dir) => {
+                let _ = crate::engine::sidecar::save_defaults_to(dir, &self.defaults);
+            }
+            None => {
+                let _ = crate::engine::sidecar::save_defaults(&self.defaults);
+            }
+        }
     }
 }

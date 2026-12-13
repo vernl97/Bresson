@@ -101,7 +101,9 @@ impl Session {
     }
 
     pub fn poll_jobs(&mut self) {
+        let mut processed = false;
         while let Ok(r) = self.jobs.rx.try_recv() {
+            processed = true;
             match r {
                 JobResult::ExposureVariance { items, spread } => {
                     // From a roll that has since closed.
@@ -122,7 +124,11 @@ impl Session {
                 } => self.roll.set_summary(&dir, exists, info, count, edited),
                 JobResult::RollCover { dir, frames } => {
                     if self.roll.summaries.contains_key(&dir) {
-                        self.push_event(SessionEvent::RollCoverRendered { dir, frames });
+                        let mut image_ids = Vec::new();
+                        for img in frames {
+                            image_ids.push(self.images.insert_rgb(img));
+                        }
+                        self.push_event(SessionEvent::RollCoverRendered { dir, image_ids });
                     }
                 }
                 JobResult::Thumb { path, thumb } => {
@@ -143,16 +149,22 @@ impl Session {
                     let Some(i) = self.index_of(&path) else {
                         continue;
                     };
+                    let (width, height) = (image.width, image.height);
+                    let image_id = self.images.insert_rgb(image);
                     if negative {
                         self.frames[i].thumb_neg_rendering = false;
                         self.frames[i].thumb_neg_ready = true;
+                        self.frames[i].thumb_neg_id = Some(image_id);
                     } else {
                         self.frames[i].thumb_rendering = false;
+                        self.frames[i].thumb_id = Some(image_id);
                     }
                     self.push_event(SessionEvent::ThumbRendered {
                         path,
                         negative,
-                        image,
+                        image_id,
+                        width,
+                        height,
                     });
                 }
                 JobResult::Proxy { path, result } => {
@@ -183,16 +195,20 @@ impl Session {
                                 if let Some(i) = self.index_of(&path) {
                                     self.auto_source(i, &src);
                                 }
+                                self.editor_image = ProxyState::Ready(src);
                                 self.push_event(SessionEvent::EditorImageLoaded {
                                     path,
-                                    result: Ok(src),
+                                    ok: true,
+                                    error: None,
                                 });
                                 self.push_event(SessionEvent::InvalidateEditor);
                             }
                             Err(e) => {
+                                self.editor_image = ProxyState::Failed(e.clone());
                                 self.push_event(SessionEvent::EditorImageLoaded {
                                     path,
-                                    result: Err(e.clone()),
+                                    ok: false,
+                                    error: Some(e.clone()),
                                 });
                                 self.toast(e, true);
                             }
@@ -238,6 +254,9 @@ impl Session {
                 },
                 JobResult::Message(m) => self.toast(m, true),
             }
+        }
+        if processed {
+            self.bump_revision();
         }
     }
 }

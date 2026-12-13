@@ -241,7 +241,9 @@ impl NlpApp {
             ui.label(RichText::new(hint).color(theme::MUTED));
             ui.add_space(8.0);
             if ui.add(widgets::ghost("Show all frames")).clicked() {
-                self.dispatch(Action::SetFilter(GridFilter::All));
+                self.dispatch(Action::SetFilter {
+                    filter: GridFilter::All,
+                });
             }
         });
     }

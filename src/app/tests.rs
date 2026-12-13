@@ -45,6 +45,8 @@ fn converted_frame_base_is_fixed_on_crop() {
         auto: AutoConvert::Off,
         thumb_neg_ready: false,
         thumb_neg_rendering: false,
+        thumb_id: None,
+        thumb_neg_id: None,
         convert_ticket: None,
     };
 

@@ -107,11 +107,7 @@ pub fn burn_overlay_image(map: &[f32], w: usize, h: usize) -> RgbaImage {
         };
         rgba.extend_from_slice(&px);
     }
-    RgbaImage {
-        width: w,
-        height: h,
-        rgba,
-    }
+    RgbaImage::new(w, h, rgba)
 }
 
 #[cfg(test)]

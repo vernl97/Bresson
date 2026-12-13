@@ -64,7 +64,7 @@ impl NlpApp {
                                 let frames = self.textures.roll_cover(dir).unwrap_or(&[]);
                                 let (a, visible) = roll_card(&mut child, r, dir, summary, frames);
                                 if visible && !self.session.roll.summaries.contains_key(dir) {
-                                    self.dispatch(Action::RequestRollCover(dir.clone()));
+                                    self.dispatch(Action::RequestRollCover { dir: dir.clone() });
                                 }
                                 if let Some(a) = a {
                                     action = Some((dir.clone(), a));
@@ -91,17 +91,17 @@ impl NlpApp {
         match action {
             RowAction::Open => {
                 self.session.roll.projects_open = false;
-                self.dispatch(Action::OpenFolder(dir));
+                self.dispatch(Action::OpenFolder { dir });
             }
             // Opened, so that the stock also reaches the frames (`save_roll_info`).
             RowAction::Details => {
                 self.session.roll.projects_open = false;
-                self.dispatch(Action::OpenFolder(dir.clone()));
+                self.dispatch(Action::OpenFolder { dir: dir.clone() });
                 self.session.roll.banner = None;
                 self.dispatch(Action::OpenRollDialog { dir, new: false });
             }
             RowAction::Remove => {
-                self.dispatch(Action::RemoveProject(dir));
+                self.dispatch(Action::RemoveProject { dir });
             }
             RowAction::Locate => {
                 let start = dir.ancestors().skip(1).find(|p| p.is_dir());

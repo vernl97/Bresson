@@ -221,7 +221,7 @@ impl NlpApp {
             });
         });
         if go {
-            self.dispatch(Action::ConfirmConvertDialog(d));
+            self.dispatch(Action::ConfirmConvertDialog { dialog: d });
         } else if !(cancel || r.should_close()) {
             self.session.convert_dialog = Some(d);
         }
@@ -229,7 +229,12 @@ impl NlpApp {
 
     /// The plugin's "Large Exposure Variance Detected" prompt (`L22_1`).
     pub fn exposure_prompt_ui(&mut self, ctx: &egui::Context) {
-        let Some((items, spread)) = self.session.exposure_prompt.take() else {
+        let Some((_, spread)) = self
+            .session
+            .exposure_prompt
+            .as_ref()
+            .map(|(it, s)| (it.len(), *s))
+        else {
             return;
         };
         let (mut go, mut cancel) = (false, false);
@@ -271,9 +276,9 @@ impl NlpApp {
             });
         });
         if go {
-            self.dispatch(Action::ContinueExposureVariance(items));
-        } else if !(cancel || r.should_close()) {
-            self.session.exposure_prompt = Some((items, spread));
+            self.dispatch(Action::ContinueExposureVariance);
+        } else if cancel || r.should_close() {
+            self.dispatch(Action::DismissExposurePrompt);
         }
     }
 }

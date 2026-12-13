@@ -105,7 +105,7 @@ impl NlpApp {
         // An empty path clears the custom folder.
         if let Some(picked) = picked_dir {
             let dir = (!picked.as_os_str().is_empty()).then_some(picked);
-            self.dispatch(Action::SetExportDir(dir));
+            self.dispatch(Action::SetExportDir { dir });
         }
 
         if r.should_close() || should_close || go {

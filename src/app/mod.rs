@@ -72,12 +72,25 @@ impl NlpApp {
                 SessionEvent::ThumbRendered {
                     path,
                     negative,
-                    image,
-                } => self.textures.queue_thumb(path, negative, image),
+                    image_id,
+                    ..
+                } => {
+                    if let Some(img) = self.session.images.get_rgb(image_id) {
+                        self.textures.queue_thumb(path, negative, (*img).clone());
+                        self.session.release_image(image_id);
+                    }
+                }
                 SessionEvent::ClearNegativeThumb { path } => {
                     self.textures.clear_neg_thumb(&path);
                 }
-                SessionEvent::RollCoverRendered { dir, frames } => {
+                SessionEvent::RollCoverRendered { dir, image_ids } => {
+                    let mut frames = Vec::new();
+                    for id in image_ids {
+                        if let Some(img) = self.session.images.get_rgb(id) {
+                            frames.push((*img).clone());
+                            self.session.release_image(id);
+                        }
+                    }
                     self.textures.queue_roll_cover(dir, frames);
                 }
                 SessionEvent::ClearRollCover { dir } => {
@@ -93,16 +106,15 @@ impl NlpApp {
                         self.editor.load(&path);
                     }
                 }
-                SessionEvent::EditorImageLoaded { path, result } => {
+                SessionEvent::EditorImageLoaded { path, ok, error } => {
                     if self.editor.path.as_ref() == Some(&path) {
-                        match result {
-                            Ok(src) => {
+                        if ok {
+                            if let Some(src) = self.session.editor_source().cloned() {
                                 self.editor.image = ProxyState::Ready(src);
                                 self.editor.invalidate();
                             }
-                            Err(e) => {
-                                self.editor.image = ProxyState::Failed(e);
-                            }
+                        } else {
+                            self.editor.image = ProxyState::Failed(error.unwrap_or_default());
                         }
                     }
                 }
@@ -119,7 +131,7 @@ impl NlpApp {
                     }
                 }
                 SessionEvent::InvalidateEditor => self.editor.invalidate(),
-                SessionEvent::ScrollGridTo(i) => self.grid.scroll_to = Some(i),
+                SessionEvent::ScrollGridTo { index } => self.grid.scroll_to = Some(index),
                 SessionEvent::ResetGridForRoll => self.grid.reset_for_roll(),
                 SessionEvent::ClearAllFrameTextures => self.textures.clear_all_frames(),
             }
@@ -156,9 +168,9 @@ impl NlpApp {
             .or_else(|| self.session.defaults.last_folder.clone());
         let picked = picker::pick_files_or_folder(start.as_deref());
         if let Some(dir) = picked.iter().find(|p| p.is_dir()).cloned() {
-            self.dispatch(Action::OpenFolder(dir));
+            self.dispatch(Action::OpenFolder { dir });
         } else if !picked.is_empty() {
-            self.dispatch(Action::OpenFiles(picked));
+            self.dispatch(Action::OpenFiles { files: picked });
         }
     }
 
@@ -170,7 +182,7 @@ impl NlpApp {
             .or_else(|| self.session.defaults.last_folder.clone());
         let files = picker::pick_files(start.as_deref());
         if !files.is_empty() {
-            self.dispatch(Action::OpenFiles(files));
+            self.dispatch(Action::OpenFiles { files });
         }
     }
 
@@ -181,7 +193,7 @@ impl NlpApp {
             .clone()
             .or_else(|| self.session.defaults.last_folder.clone());
         if let Some(p) = picker::pick_folder(start.as_deref(), Some("Open")) {
-            self.dispatch(Action::OpenFolder(p));
+            self.dispatch(Action::OpenFolder { dir: p });
         }
     }
 
@@ -196,7 +208,7 @@ impl NlpApp {
             .and_then(Path::parent)
             .map(Path::to_path_buf);
         if let Some(dir) = picker::pick_folder(start.as_deref(), Some(picker::NEW_ROLL_PROMPT)) {
-            self.dispatch(Action::OpenFolder(dir));
+            self.dispatch(Action::OpenFolder { dir });
         }
     }
 
@@ -285,7 +297,7 @@ impl eframe::App for NlpApp {
                 .collect()
         });
         if !dropped.is_empty() {
-            self.dispatch(Action::OpenDropped(dropped));
+            self.dispatch(Action::OpenDropped { paths: dropped });
         }
         let negatives = self.negatives_shown(ctx);
         let visible = self.grid.visible.clone();

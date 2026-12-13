@@ -55,7 +55,7 @@ impl NlpApp {
             }
         }
         if let Some(flag) = Self::flag_key(ctx) {
-            self.dispatch(Action::FlagSelection(flag));
+            self.dispatch(Action::FlagSelection { flag });
         }
         let rotate = ctx.input(|i| {
             let cmd = i.modifiers.command;
@@ -95,7 +95,9 @@ impl NlpApp {
             self.dispatch(Action::PasteSettings);
         }
         if export {
-            self.dispatch(Action::OpenExportDialog(self.session.export_scope()));
+            self.dispatch(Action::OpenExportDialog {
+                targets: self.session.export_scope(),
+            });
         }
     }
 }

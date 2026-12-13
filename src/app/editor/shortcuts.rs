@@ -40,18 +40,18 @@ impl NlpApp {
             self.dispatch(Action::CopySettings);
         }
         if paste {
-            self.dispatch(Action::PasteSettingsTo(vec![i]));
+            self.dispatch(Action::PasteSettingsTo { indices: vec![i] });
         }
         if sync {
-            self.dispatch(Action::PasteSettingsTo(
-                (0..self.session.frames.len()).collect(),
-            ));
+            self.dispatch(Action::PasteSettingsTo {
+                indices: (0..self.session.frames.len()).collect(),
+            });
         }
         if (rot_left || rot_right || flip) && self.editor.crop().is_some() {
             self.crop_transform(if flip { None } else { Some(rot_right) });
         } else if rot_left || rot_right || flip {
             if flip {
-                self.dispatch(Action::FlipFrameHorizontal(i));
+                self.dispatch(Action::FlipFrameHorizontal { index: i });
             } else if rot_right {
                 self.dispatch(Action::RotateFrame {
                     index: i,
@@ -66,17 +66,17 @@ impl NlpApp {
             self.editor.preview.engine.dirty = true;
         }
         if export {
-            self.dispatch(Action::OpenExportDialog(vec![i]));
+            self.dispatch(Action::OpenExportDialog { targets: vec![i] });
         }
         if let Some(flag) = Self::flag_key(ctx) {
             self.dispatch(Action::FlagFrame { index: i, flag });
         }
         let path = self.session.frames[i].path.clone();
         if undo {
-            self.dispatch(Action::UndoFrame(path.clone()));
+            self.dispatch(Action::UndoFrame { path: path.clone() });
         }
         if redo {
-            self.dispatch(Action::RedoFrame(path));
+            self.dispatch(Action::RedoFrame { path });
         }
     }
 

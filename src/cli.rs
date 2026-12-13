@@ -266,28 +266,8 @@ fn convert(args: Vec<String>) -> Result<()> {
 
 /// Write the physically modelled ColorChecker negative (`testchart`),
 /// exposed `ev` stops over normal, as a linear-light 16-bit TIFF.
-pub(crate) fn synth_negative(path: &Path, ev: f64) -> Result<()> {
-    let chart = crate::engine::testchart::negative(ev);
-    let src = &chart.src;
-    let px: Vec<[f32; 3]> = src
-        .data
-        .iter()
-        .map(|p| {
-            crate::engine::color::mul3(&src.to_melissa, *p).map(crate::engine::color::srgb_encode)
-        })
-        .collect();
-    let icc = crate::engine::color::icc_for(crate::engine::settings::OutputSpace::Srgb);
-    export::write_tiff(
-        path,
-        src.width,
-        src.height,
-        &px,
-        true,
-        true,
-        &icc,
-        &Default::default(),
-        &Default::default(),
-    )?;
+pub fn synth_negative(path: &Path, ev: f64) -> Result<()> {
+    crate::engine::testchart::write_synth_negative(path, ev)?;
     println!("wrote {}", path.display());
     Ok(())
 }

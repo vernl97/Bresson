@@ -43,7 +43,7 @@ impl NlpApp {
             true,
         );
         if changed {
-            self.dispatch(Action::FrameMetadataChanged(i));
+            self.dispatch(Action::FrameMetadataChanged { index: i });
         }
         // Copy to the frame's roll, or to the whole folder.
         let roll = self.session.frames[i]
@@ -70,7 +70,7 @@ impl NlpApp {
                 ))
                 .clicked()
             {
-                self.dispatch(Action::ApplyMetadataToRoll(i));
+                self.dispatch(Action::ApplyMetadataToRoll { index: i });
             }
         }
         ui.add_space(8.0);

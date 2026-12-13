@@ -150,9 +150,15 @@ impl Session {
     }
 
     /// Continue a roll conversion that paused for an exposure-variance prompt.
-    pub fn continue_exposure_variance(&mut self, items: Vec<jobs::ConvertItem>) {
-        // The paused pass was counted done when it stopped: count this one in.
-        self.convert_started(items.len());
-        self.jobs.spawn(move || jobs::convert(items, true, false));
+    pub fn continue_exposure_variance(&mut self) {
+        if let Some((items, _)) = self.exposure_prompt.take() {
+            // The paused pass was counted done when it stopped: count this one in.
+            self.convert_started(items.len());
+            self.jobs.spawn(move || jobs::convert(items, true, false));
+        }
+    }
+
+    pub fn dismiss_exposure_prompt(&mut self) {
+        self.exposure_prompt = None;
     }
 }

@@ -1,0 +1,264 @@
+//! Lightweight serializable read models of the session: enough for a UI
+//! (local or remote) to render the roll grid and the editor without
+//! touching pixel buffers. Images travel by id through the session's
+//! image registry; the GPU buffer ids here say which buffers a frame
+//! of the preview currently needs.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use super::Session;
+use super::preview::PreviewEngine;
+use super::types::{
+    AutoConvert, ConvertDialog, EditSection, GridFilter, Progress, ProxyState, RollDialog,
+    RollPass, Screen, Toast, View,
+};
+use crate::engine::settings::{FilmMetadata, Settings};
+use crate::engine::sidecar::{Flag, RollInfo};
+
+/// A frame proxy's load state, without the proxy pixels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProxyKind {
+    NotLoaded,
+    Loading,
+    Ready,
+    Failed { message: String },
+}
+
+/// One frame as the grid and editor headers render it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrameSummary {
+    pub path: PathBuf,
+    pub name: String,
+    pub flag: Flag,
+    pub settings: Settings,
+    pub metadata: FilmMetadata,
+    pub converted: bool,
+    pub is_roll: bool,
+    pub proxy: ProxyKind,
+    pub exporting: bool,
+    pub auto: AutoConvert,
+    pub convert_pending: bool,
+    pub dirty: bool,
+    pub thumb_id: Option<u64>,
+    pub thumb_neg_id: Option<u64>,
+}
+
+/// A paused roll conversion: how many frames wait, and their EV spread.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExposurePromptSummary {
+    pub count: usize,
+    pub spread: f64,
+}
+
+/// Everything the roll grid, top bar and dialogs render from, in one
+/// clone. `revision` changes whenever the session does, so a UI can skip
+/// re-rendering an unchanged snapshot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RollSnapshot {
+    pub revision: u64,
+    pub screen: Screen,
+    pub view: View,
+    pub folder: Option<PathBuf>,
+    pub roll_name: Option<String>,
+    pub single_mode: bool,
+    pub frames: Vec<FrameSummary>,
+    pub shown: Vec<usize>,
+    pub selected: Vec<usize>,
+    pub anchor: Option<usize>,
+    pub active: Option<usize>,
+    pub filter: GridFilter,
+    pub filter_counts: (usize, usize, usize),
+    pub export_label: String,
+    pub rejects_skipped: usize,
+    pub has_clipboard: bool,
+    pub busy: usize,
+    pub auto_busy: bool,
+    pub auto_pending: bool,
+    pub auto_progress: Progress,
+    pub roll_pass: RollPass,
+    pub exposure_note: Option<f64>,
+    pub export_progress: Progress,
+    pub toasts: Vec<Toast>,
+    pub convert_dialog: Option<ConvertDialog>,
+    pub export_targets: Option<Vec<usize>>,
+    pub exposure_prompt: Option<ExposurePromptSummary>,
+    pub roll_info: Option<RollInfo>,
+    pub roll_dialog: Option<RollDialog>,
+    pub roll_banner: Option<RollDialog>,
+    pub projects: Vec<PathBuf>,
+    pub has_modal: bool,
+}
+
+/// One editor sidebar section and whether it differs from its default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectionState {
+    pub section: EditSection,
+    pub title: String,
+    pub modified: bool,
+}
+
+/// Everything the editor renders from, in one clone. The GPU ids are
+/// those of the preview engine's installed buffers (`None` in CPU mode).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EditorSnapshot {
+    pub revision: u64,
+    pub index: usize,
+    pub frame: FrameSummary,
+    pub sections: Vec<SectionState>,
+    #[serde(with = "hist_serde")]
+    pub hist: [[u32; 256]; 3],
+    pub hist_frozen: bool,
+    pub curves: Vec<[f32; 4]>,
+    pub preview_size: Option<[usize; 2]>,
+    pub gpu_neg_id: Option<u64>,
+    pub gpu_view_id: Option<u64>,
+    pub gpu_before_id: Option<u64>,
+    pub gpu_local_id: Option<u64>,
+    pub can_paste_prev: bool,
+}
+
+/// `[[u32; 256]; 3]` as nested sequences: serde's array impls stop at 32
+/// elements, so the histogram rides as three `Vec<u32>` rows (identical
+/// wire shape).
+mod hist_serde {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S>(hist: &[[u32; 256]; 3], ser: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let rows: Vec<&[u32]> = hist.iter().map(|row| &row[..]).collect();
+        rows.serialize(ser)
+    }
+
+    pub fn deserialize<'de, D>(de: D) -> Result<[[u32; 256]; 3], D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let rows = Vec::<Vec<u32>>::deserialize(de)?;
+        let mut hist = [[0u32; 256]; 3];
+        for (row, src) in hist.iter_mut().zip(rows.iter()) {
+            let n = row.len().min(src.len());
+            row[..n].copy_from_slice(&src[..n]);
+        }
+        Ok(hist)
+    }
+}
+
+impl Session {
+    /// Frame `i` as a [`FrameSummary`], or `None` past the last frame.
+    pub fn frame_summary(&self, i: usize) -> Option<FrameSummary> {
+        let f = self.frames.get(i)?;
+        Some(FrameSummary {
+            path: f.path.clone(),
+            name: f.name.clone(),
+            flag: f.sc.flag,
+            settings: f.sc.settings.clone(),
+            metadata: f.sc.metadata.clone(),
+            converted: f.sc.is_converted(),
+            is_roll: f.is_roll(),
+            proxy: match &f.proxy {
+                ProxyState::NotLoaded => ProxyKind::NotLoaded,
+                ProxyState::Loading => ProxyKind::Loading,
+                ProxyState::Ready(_) => ProxyKind::Ready,
+                ProxyState::Failed(message) => ProxyKind::Failed {
+                    message: message.clone(),
+                },
+            },
+            exporting: f.exporting,
+            auto: f.auto,
+            convert_pending: f.convert_ticket.is_some(),
+            dirty: f.dirty_since.is_some(),
+            thumb_id: f.thumb_id,
+            thumb_neg_id: f.thumb_neg_id,
+        })
+    }
+
+    /// The whole roll screen as a [`RollSnapshot`].
+    pub fn roll_snapshot(&self) -> RollSnapshot {
+        RollSnapshot {
+            revision: self.revision(),
+            screen: self.screen(),
+            view: self.view,
+            folder: self.folder.clone(),
+            roll_name: self.roll_display_name(),
+            single_mode: self.single_mode,
+            frames: (0..self.frames.len())
+                .filter_map(|i| self.frame_summary(i))
+                .collect(),
+            shown: self.shown_frames(),
+            selected: self.sel_vec(),
+            anchor: self.anchor,
+            active: self.active,
+            filter: self.filter,
+            filter_counts: self.filter_counts(),
+            export_label: self.export_label(),
+            rejects_skipped: self.rejects_skipped(),
+            has_clipboard: self.clipboard.is_some(),
+            busy: self.jobs.busy(),
+            auto_busy: self.auto_busy(),
+            auto_pending: self.auto_pending(),
+            auto_progress: self.auto.progress,
+            roll_pass: self.auto.roll_pass,
+            exposure_note: self.auto.exposure_note,
+            export_progress: self.export_progress,
+            toasts: self.toasts.clone(),
+            convert_dialog: self.convert_dialog.clone(),
+            export_targets: self.export_targets.clone(),
+            exposure_prompt: self.exposure_prompt.as_ref().map(|(items, spread)| {
+                ExposurePromptSummary {
+                    count: items.len(),
+                    spread: *spread,
+                }
+            }),
+            roll_info: self.roll.info.clone(),
+            roll_dialog: self.roll.dialog.clone(),
+            roll_banner: self.roll.banner.clone(),
+            projects: self.defaults.projects.clone(),
+            has_modal: self.has_modal(),
+        }
+    }
+
+    /// The open editor frame as an [`EditorSnapshot`], or `None` when no
+    /// frame is open. Sections are compared against the frame's baseline
+    /// (its settings with every adjustment section reset).
+    pub fn editor_snapshot(&self, preview: &PreviewEngine) -> Option<EditorSnapshot> {
+        let index = self.editor_index()?;
+        let frame = self.frame_summary(index)?;
+        let baseline = self.baseline_settings(index, &self.frames[index].sc.settings);
+        let sections = [
+            EditSection::Basic,
+            EditSection::Colour,
+            EditSection::PrintCharacter,
+        ]
+        .into_iter()
+        .map(|section| SectionState {
+            section,
+            title: section.title().to_string(),
+            modified: section.modified(&frame.settings, &baseline),
+        })
+        .collect();
+        Some(EditorSnapshot {
+            revision: self.revision(),
+            index,
+            frame,
+            sections,
+            hist: preview.hist,
+            hist_frozen: preview.hist_frozen,
+            curves: preview.curves.clone(),
+            preview_size: preview.size,
+            gpu_neg_id: preview.gpu_neg.as_ref().map(|d| d.id),
+            gpu_view_id: preview.gpu_view.as_ref().map(|d| d.id),
+            gpu_before_id: preview.gpu_before.as_ref().map(|d| d.id),
+            gpu_local_id: preview
+                .gpu_view
+                .as_ref()
+                .and_then(|v| v.local.as_ref())
+                .map(|d| d.id),
+            can_paste_prev: self.prev_edit.is_some(),
+        })
+    }
+}

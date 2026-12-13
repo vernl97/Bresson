@@ -16,17 +16,21 @@ pub mod events;
 pub mod export;
 pub mod gpu_data;
 pub mod history;
+pub mod images;
 pub mod jobs;
 pub mod library;
 pub mod preview;
 pub mod proxy;
 pub mod results;
 pub mod roll;
+pub mod snapshot;
 pub mod tools;
 pub mod types;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wire_tests;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -37,6 +41,7 @@ use crate::engine::sidecar::{self, Defaults};
 pub use action::Action;
 pub use events::SessionEvent;
 pub use history::History;
+pub use images::{ImageRegistry, StoredImage, next_image_id};
 #[cfg(test)]
 pub use jobs::JobResult;
 pub use jobs::{Jobs, Wake};
@@ -44,6 +49,9 @@ pub use proxy::render_frame_preview;
 pub use roll::{COVER_FRAMES, roll_name, row_meta};
 #[cfg(test)]
 pub use roll::{pick_cover, pick_leads, time_ago};
+pub use snapshot::{
+    EditorSnapshot, ExposurePromptSummary, FrameSummary, ProxyKind, RollSnapshot, SectionState,
+};
 pub use types::{
     AutoConvert, AutoState, ConvertDialog, EditSection, Frame, GridFilter, Progress, ProxyState,
     RenderedImage, RgbaImage, RollDialog, RollPass, RollState, RollSummary, Screen, Toast, View,
@@ -95,6 +103,16 @@ pub struct Session {
     /// different frame (what "Previous" applies). Kept across frames.
     pub last_edit: Option<(PathBuf, Settings)>,
     pub prev_edit: Option<Settings>,
+    /// Session-owned images (thumbnails and overlays) by id; the UI holds
+    /// textures, never pixels, and releases ids when it drops them.
+    pub images: ImageRegistry,
+    /// The open editor's decoded preview image, while it is loaded.
+    pub editor_image: ProxyState,
+    /// Bumped whenever the session changes in a way a snapshot consumer
+    /// must re-read (currently: a tick that produced events).
+    revision: u64,
+    /// The config directory defaults were loaded from, when explicit.
+    pub(crate) config_dir: Option<PathBuf>,
     events: Vec<SessionEvent>,
 }
 
@@ -127,13 +145,40 @@ impl Session {
         session
     }
 
+    /// Start an interactive session against an explicit config directory
+    /// (a sandboxed app container, a test harness): like [`Session::new`]
+    /// but defaults load from `config`, which the session remembers.
+    pub fn open_with(wake: Wake, config: PathBuf, open: Option<PathBuf>) -> Self {
+        let mut defaults = sidecar::load_defaults_from(&config);
+        // Temp rolls that are gone (older test runs) don't belong in Projects.
+        let tmp = std::env::temp_dir();
+        defaults
+            .projects
+            .retain(|p| p.is_dir() || !p.starts_with(&tmp));
+        if defaults.projects.is_empty()
+            && let Some(last) = defaults.last_folder.clone().filter(|p| p.is_dir())
+        {
+            sidecar::remember_project(&mut defaults, &last);
+        }
+        let mut session = Self::with_defaults(wake, defaults);
+        session.config_dir = Some(config);
+        if open.is_none() {
+            session.dispatch(Action::ShowProjects);
+        }
+        if let Some(p) = open {
+            if p.is_dir() {
+                session.open_folder(&p);
+            } else if p.is_file() {
+                session.open_files(vec![p]);
+            }
+        }
+        session
+    }
+
     /// Construct a bare session with no persisted defaults and a no-op wake
     /// callback. Ideal for headless tests and non-GUI drivers.
-    #[cfg(test)]
     pub fn headless() -> Self {
-        let mut session = Self::with_defaults(std::sync::Arc::new(|| {}), Defaults::default());
-        session.jobs = Jobs::headless();
-        session
+        Self::with_defaults(std::sync::Arc::new(|| {}), Defaults::default())
     }
 
     /// Construct a session with explicit wake callback and defaults.
@@ -166,6 +211,10 @@ impl Session {
             edit_tx: None,
             last_edit: None,
             prev_edit: None,
+            images: ImageRegistry::default(),
+            editor_image: ProxyState::NotLoaded,
+            revision: 0,
+            config_dir: None,
             events: Vec::new(),
         }
     }
@@ -203,6 +252,7 @@ impl Session {
     /// Advance background orchestration: drain finished jobs, pump proxy/export
     /// queues, run auto-conversion, schedule dirty thumbnails, and autosave.
     pub fn tick(&mut self, visible_frames: &[usize], negatives_shown: bool) {
+        let events_before = self.events.len();
         self.poll_jobs();
         self.pump_proxies(visible_frames);
         self.pump_exports();
@@ -210,6 +260,33 @@ impl Session {
         self.render_thumbs();
         self.render_negative_thumbs(negatives_shown);
         self.autosave();
+        if self.events.len() > events_before {
+            self.bump_revision();
+        }
+    }
+
+    /// The session revision snapshot consumers compare against: it changes
+    /// whenever a tick produced events.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Mark the session changed for snapshot consumers.
+    pub fn bump_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Drop the image stored under `id`, once the UI has its texture.
+    pub fn release_image(&mut self, id: u64) -> bool {
+        self.images.release(id)
+    }
+
+    /// The open editor's decoded preview image, while it has loaded.
+    pub fn editor_source(&self) -> Option<&std::sync::Arc<crate::engine::decode::SourceImage>> {
+        match &self.editor_image {
+            ProxyState::Ready(s) => Some(s),
+            _ => None,
+        }
     }
 
     /// Whether background work or a pending auto batch wants periodic ticks.

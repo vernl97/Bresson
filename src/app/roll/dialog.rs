@@ -144,7 +144,7 @@ impl NlpApp {
         } else if close {
             // Skipping still writes the roll so the dialog doesn't come back.
             if d.new {
-                self.dispatch(Action::DismissNewRollDialog(d.dir));
+                self.dispatch(Action::DismissNewRollDialog { dir: d.dir });
             }
         } else {
             self.session.roll.dialog = Some(d);

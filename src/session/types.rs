@@ -7,48 +7,26 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::engine::decode::SourceImage;
 use crate::engine::pipeline::{self, AutoWb};
 use crate::engine::settings::{ExportSettings, Settings, Source, WbMode};
 use crate::engine::sidecar::{RollInfo, Sidecar};
 
+pub use super::images::{RenderedImage, RgbaImage};
+
 pub const THUMB_SIZE: usize = 360;
 
-/// A finished image ready for display: 8-bit RGB rows.
-#[derive(Clone, Debug)]
-pub struct RenderedImage {
-    pub width: usize,
-    pub height: usize,
-    pub rgb: Vec<u8>,
-}
-
-impl RenderedImage {
-    /// Quantise linear RGB pixels to 8-bit channels, clamping out-of-range
-    /// values. `width * height` should match `px.len()`.
-    pub fn from_linear_rgb(px: &[[f32; 3]], width: usize, height: usize) -> Self {
-        let rgb = px
-            .iter()
-            .flat_map(|p| p.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8))
-            .collect();
-        Self { width, height, rgb }
-    }
-}
-
-/// Unmultiplied RGBA8 pixel buffer (overlays such as clipping or dodge/burn).
-#[derive(Clone, Debug)]
-pub struct RgbaImage {
-    pub width: usize,
-    pub height: usize,
-    pub rgba: Vec<u8>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum View {
     Folder,
     Editor,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Screen {
     Welcome,
     /// The Rolls start screen.
@@ -58,7 +36,8 @@ pub enum Screen {
     Editor,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GridFilter {
     #[default]
     All,
@@ -68,7 +47,7 @@ pub enum GridFilter {
 }
 
 /// A progress bar's count over batches that may overlap.
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     pub total: usize,
     pub done: usize,
@@ -122,6 +101,7 @@ pub struct ConvertTicket {
     pub auto: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Toast {
     pub text: String,
     pub until: f64,
@@ -131,7 +111,8 @@ pub struct Toast {
 }
 
 /// Where the automatic roll pass is.
-#[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
+#[derive(Default, PartialEq, Eq, Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RollPass {
     #[default]
     Waiting,
@@ -140,7 +121,8 @@ pub enum RollPass {
 }
 
 /// Whether a frame converts by itself (`ConvertTicket::auto` marks in-flight work).
-#[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
+#[derive(Default, PartialEq, Eq, Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AutoConvert {
     /// Converted on open, or by hand: it waits for the user.
     #[default]
@@ -167,6 +149,7 @@ pub struct AutoState {
 }
 
 /// State of the Convert dialog shown before a folder-view conversion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ConvertDialog {
     pub targets: Vec<usize>,
     pub as_roll: bool,
@@ -174,6 +157,7 @@ pub struct ConvertDialog {
 }
 
 /// The roll-info dialog, for the open roll or a folder's first open.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RollDialog {
     pub dir: PathBuf,
     pub info: RollInfo,
@@ -182,6 +166,7 @@ pub struct RollDialog {
     pub source: Option<Source>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RollSummary {
     pub loaded: bool,
     pub exists: bool,
@@ -233,6 +218,8 @@ pub struct Frame {
     pub thumb_neg_ready: bool,
     /// The negative thumbnail is being rendered on the pool.
     pub thumb_neg_rendering: bool,
+    pub thumb_id: Option<u64>,
+    pub thumb_neg_id: Option<u64>,
     /// The conversion this frame waits for, if any.
     pub convert_ticket: Option<ConvertTicket>,
 }
@@ -295,7 +282,8 @@ impl Frame {
 }
 
 /// Sidebar sections that can be reset on their own.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EditSection {
     /// White balance and tone together.
     Basic,

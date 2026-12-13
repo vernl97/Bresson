@@ -97,6 +97,8 @@ impl Session {
             auto,
             thumb_neg_ready: false,
             thumb_neg_rendering: false,
+            thumb_id: None,
+            thumb_neg_id: None,
             convert_ticket: None,
         }
     }
@@ -135,6 +137,8 @@ impl Session {
         self.editor_path = None;
         self.editor_committed = None;
         self.edit_tx = None;
+        self.editor_image = ProxyState::NotLoaded;
+        self.images.clear();
         self.auto = Default::default();
         self.history = Default::default();
         // The old roll's images and editor belong to the frames just dropped.
@@ -165,6 +169,8 @@ impl Session {
         self.editor_path = None;
         self.editor_committed = None;
         self.edit_tx = None;
+        self.editor_image = ProxyState::NotLoaded;
+        self.images.clear();
         // No dangling undo/auto state points at the closed roll's frames.
         self.history = Default::default();
         self.auto = Default::default();

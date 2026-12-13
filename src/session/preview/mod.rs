@@ -203,9 +203,5 @@ pub fn clip_overlay(px: &[[f32; 3]], w: usize, h: usize) -> RgbaImage {
         };
         rgba.extend_from_slice(&pixel);
     }
-    RgbaImage {
-        width: w,
-        height: h,
-        rgba,
-    }
+    RgbaImage::new(w, h, rgba)
 }
