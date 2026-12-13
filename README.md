@@ -77,20 +77,24 @@ Press `?` in the app for the full shortcut sheet. A few to start: `Enter` opens 
 
 For each frame: decode to linear RGB, find the film base, convert to density, remove dye crosstalk, analyse levels on a 600 px proxy (neutral-axis fit, crossover bend, skin-aware midtone), then print through a tone profile with white-balance filtration, looks and an output colour space. The roll supplies the film's properties; Lab mode fades each frame towards the roll balance as its own confidence drops.
 
-Conversion quality is measured on a physically modelled ColorChecker negative (`testchart.rs`) and on real rolls. See [docs/conversion-engine.md](docs/conversion-engine.md) for the stage-by-stage walkthrough.
+Conversion quality is measured on a physically modelled ColorChecker negative (`src/engine/testchart/`) and on real rolls. See [docs/conversion-engine.md](docs/conversion-engine.md) for the stage-by-stage walkthrough and [ARCHITECTURE.md](ARCHITECTURE.md) for the system structure.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | `src/engine/` | Pure image processing: decode, density, analysis, print engine, looks, export |
+| `src/session/` | UI-free application state, roll/sidecar management, background jobs, export orchestration |
 | `src/app/` | The eframe / egui GUI: rolls, grid, editor, GPU preview |
 | `src/cli.rs` | The `convert`, `scan-prep` and `synth` commands |
 | `scanners/opticfilm` | Plustek OpticFilm driver: a parity-tested Rust port of pyopticfilm (GPL-3); standalone, excluded from the workspace |
 | `scanners/sane` | SANE bindings (libsane loaded at runtime) and a simulated flatbed; standalone, excluded from the workspace |
 | `attic/` | Parked app-side scanner integration (scan panel and worker), not built |
 | `crosstalk/` | Film dye crosstalk matrices (see its README) |
-| `docs/` | Engine documentation |
+| `docs/` | Engine documentation ([docs/conversion-engine.md](docs/conversion-engine.md)) |
+| `ARCHITECTURE.md` | Canonical architecture reference (structure, data stores, packaging, roadmap) |
+
+For the full layout and how the pieces fit together, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Tests
 

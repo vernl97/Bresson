@@ -1,10 +1,11 @@
 # opticfilm
 
 A Rust driver for Plustek OpticFilm USB film scanners (Genesys GL128, GL845,
-GL843 and GL842 ASICs). It is a port of the Python
-[pyopticfilm](../pyopticfilm) driver (v1.3.8), kept 1:1 so the two can be
-diffed transaction by transaction. NLP Studio will use it to scan straight
-into the app.
+GL843 and GL842 ASICs). It is a port of the Python `pyopticfilm` driver
+(v1.3.8; the untracked sibling checkout `scanners/pyopticfilm/` when
+present), kept 1:1 so the two can be diffed transaction by transaction.
+NLP Studio will use it to scan straight into the app. See the root
+[ARCHITECTURE.md](../../ARCHITECTURE.md) for the overall system.
 
 GPL-3.0-or-later, like pyopticfilm (which carries SANE genesys tables).
 
@@ -46,9 +47,9 @@ check `ir_tracks_image()` before using it on silver black-and-white film.
 The CLI wraps the same calls:
 
 ```bash
-cargo run -p opticfilm --release -- list
-cargo run -p opticfilm --release -- scan --dpi 3600 --me --out frame.tif
-cargo run -p opticfilm --release -- scan --fake 8200i-se --dpi 1800 --ir --out mock.tif
+cargo run --manifest-path scanners/opticfilm/Cargo.toml --release -- list
+cargo run --manifest-path scanners/opticfilm/Cargo.toml --release -- scan --dpi 3600 --me --out frame.tif
+cargo run --manifest-path scanners/opticfilm/Cargo.toml --release -- scan --fake 8200i-se --dpi 1800 --ir --out mock.tif
 ```
 
 ## Layout
@@ -98,7 +99,7 @@ traffic and outputs into `tests/fixtures/`. The tests:
   selection, registration, exposure, USB framing, TIFF I/O).
 
 ```bash
-cargo test -p opticfilm --release
+cargo test --manifest-path scanners/opticfilm/Cargo.toml --release
 cd ../pyopticfilm && python ../opticfilm/tools/gen_fixtures.py ../opticfilm/tests/fixtures   # regenerate
 ```
 

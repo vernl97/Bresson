@@ -1,8 +1,9 @@
 # AGENTS.md — NLP Studio (`nlp_studio`)
 
 Rust egui GUI + headless CLI for converting/editing film negatives.
-Single binary crate. Read `docs/conversion-engine.md` before engine
-changes and keep it in step with them.
+Single binary crate. Read `ARCHITECTURE.md` for the canonical system
+structure and `docs/conversion-engine.md` before engine changes; keep
+both in step with them.
 
 ## Directory map
 

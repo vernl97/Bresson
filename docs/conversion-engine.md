@@ -26,12 +26,12 @@ file ──decode──▶ SourceImage (linear camera RGB)
      levels_for ──▶ Levels the frame prints with
                     ▼
      Renderer:  CurveLut (print engine, + dodge & burn) → Look
-                → output colour space → [sharpening]  ──▶ export.rs
+                → output colour space → [sharpening]  ──▶ export/
 ```
 
 ---
 
-## 1. Decoding — `decode.rs`, `demosaic.rs`
+## 1. Decoding — `decode/`, `demosaic/`
 
 `decode::load(path, max_long_edge)` returns a `SourceImage`:
 
@@ -169,7 +169,7 @@ Geometry is not part of `AnalysisKey`; it is applied in step 4.
 
 ---
 
-## 4. The negative in density — `pipeline::prepare_negative`
+## 4. The negative in density — `pipeline/prepare/`, `pipeline::prepare_negative`
 
 For every pixel, in this order:
 
@@ -179,7 +179,7 @@ For every pixel, in this order:
    is sampled bilinearly and multiplied in at source resolution. (Uneven
    light is multiplicative, i.e. a spatially varying density offset the
    levels cannot absorb.)
-2. **Healed spots** (`heal.rs`, `Settings::heal`, only when there are any). Each
+2. **Healed spots** (`heal/`, `Settings::heal`, only when there are any). Each
    spot, in order, is seamless cloning on a disc: the source patch, whole pixels
    away so its grain stays sharp, plus the harmonic function taking it to the
    frame around the rim. On a disc that function is the Poisson integral of the
@@ -234,7 +234,7 @@ For every pixel, in this order:
      otherwise print.
 7. **Black & white** (colour model B+W): all three channels become the
    weighted density `0.30 R + 0.55 G + 0.15 B`.
-8. **Chroma noise reduction** (`denoise.rs`, `Settings::chroma_denoise`,
+8. **Chroma noise reduction** (`denoise/`, `Settings::chroma_denoise`,
    0..100, default 25; `pipeline::denoise_chroma`, skipped for B+W). Density
    splits into luma `Y = DENSITY_WEIGHTS · D` and colour differences
    `R − G`, `B − G`. Each difference is smoothed by a guided filter with `Y`
@@ -505,7 +505,7 @@ it decays exponentially towards black (or linearly to 0 if the first knot is
 0); above 1 it approaches paper white exponentially with the end tangent. So
 nothing hard‑clips inside the curve itself.
 
-### 6.4 Lookup tables — `CurveLut`
+### 6.4 Lookup tables — `CurveLut` (`curve/lut/`)
 
 `tone[c]` holds each channel's print tone `y` at **8192** densities from
 −0.5 to 4.5 D; `profile` holds the tone profile at 8192 values of `y` from
@@ -569,7 +569,7 @@ map), so it is not in `AnalysisKey` and never needs a Convert.
 
 ## 8. Looks, output space and sharpening
 
-### 8.1 Looks — `look/`, `assets/looks.json`
+### 8.1 Looks — `look/`, `look/data/`, `assets/looks.json`
 
 Applied to the encoded MelissaRGB positive (`Renderer::positive`) of
 converted frames. Each look (Natural, Frontier, Crystal, Pakon) has
@@ -609,7 +609,7 @@ gamut boundary along its direction from grey `g` (1 = on it: the largest of
 `d ≤ GAMUT_KNEE = 0.8` are untouched; beyond it the chroma is scaled by
 `(0.8 + 0.2·x/(1 + x))/d`, `x = (d − 0.8)/0.2`, so it approaches the boundary
 without reaching it. Luminance and hue are kept. The GPU preview does the
-same with the luminance weights in the output matrix rows' `w`. `export.rs` embeds a matching ICC profile and writes TIFF (8/16‑bit,
+same with the luminance weights in the output matrix rows' `w`. `export/` embeds a matching ICC profile and writes TIFF (8/16‑bit,
 optional ZIP) or JPEG with EXIF built from the film metadata.
 
 ### 8.3 Sharpening — `look::sharpen`
@@ -631,7 +631,7 @@ Presets: Lab = amount 0.9, radius 1.3, threshold 0.012; Scanner = 0.6, 1.0,
 strength capped at the equivalent of Lightroom 150, radius 1–3 px; the radius
 also scales with any export downsizing.
 
-### 8.4 HDR gain map — `curve::hdr_gain`, `Renderer::hdr_gain`, `gainmap.rs`
+### 8.4 HDR gain map — `curve::hdr_gain`, `Renderer::hdr_gain`, `gainmap/`
 
 With `ExportSettings::hdr` (the export dialog's "HDR (gain map)", `--hdr`)
 a JPEG export also carries a gain map: viewers without HDR show the SDR
@@ -653,7 +653,7 @@ dodge & burn's shift included. Unconverted and already positive prints have
 no gain map. One scalar gain in linear light keeps hue and is independent of
 the output primaries.
 
-**The file** (`gainmap.rs`). `encode_gain_map_from_negative` reads the
+**The file** (`gainmap/`). `encode_gain_map_from_negative` reads the
 8192‑entry log2 gain table directly across 4 × 4 blocks of the negative (in
 parallel with JPEG encoding) and stores it as an 8‑bit greyscale JPEG from 0
 to the frame's maximum (gamma 1, offsets 1/64). If the maximum is below
@@ -724,7 +724,7 @@ two qualify).
 
 ---
 
-## 10. Rendering — `pipeline::Renderer`
+## 10. Rendering — `pipeline/render/`, `pipeline::Renderer`
 
 `Renderer::new(settings, levels, output_space)` builds:
 
@@ -747,7 +747,7 @@ then sharpening over the whole buffer.
 
 Where it runs:
 
-- **Editor preview**: `app/gpu.rs` + `preview.wgsl` run curve LUTs, dodge & burn,
+- **Editor preview**: `app/gpu/` + `preview.wgsl` run curve LUTs, dodge & burn,
   the hue‑preserving tone profile, look and output in a shader (no
   sharpening) on the 2048‑px proxy; `gpu_preview_matches_the_cpu_renderer`
   keeps it in step. The CPU renders a 1024‑px copy for the histogram, readout
@@ -779,7 +779,7 @@ asking for a Convert. Chroma noise reduction is the same.
 
 ## 12. How quality is checked
 
-`testchart.rs` models a ColorChecker exposed onto C‑41‑like film (per‑layer
+`testchart/` models a ColorChecker exposed onto C‑41‑like film (per‑layer
 speed and H&D slope with a soft toe, dye crosstalk, an orange mask) and
 scanned by a camera with overlapping channels. Because the scene is known,
 `pipeline::tests::chart_quality` can gate the conversion against it:
