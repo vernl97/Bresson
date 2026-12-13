@@ -6,6 +6,7 @@ use super::super::HistView;
 use crate::app::NlpApp;
 use crate::app::widgets::{self, Icon, icon_button, theme};
 use crate::engine::settings::Settings;
+use crate::session::Action;
 
 impl NlpApp {
     /// The frame's bar, built like the grid's: where you are on the left,
@@ -15,17 +16,17 @@ impl NlpApp {
         let cropping = self.editor.crop().is_some();
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let back_tip = if self.single_mode {
+            let back_tip = if self.session.single_mode {
                 "Close image (Esc)"
             } else {
                 "Grid view (Esc)"
             };
             if widgets::bar_button(ui, Icon::Grid, back_tip, false, true, None).clicked() {
-                self.leave_editor();
+                self.dispatch(Action::LeaveEditor);
                 return;
             }
-            if !self.single_mode
-                && let Some(roll) = self.roll_display_name()
+            if !self.session.single_mode
+                && let Some(roll) = self.session.roll_display_name()
             {
                 let back = ui.scope(|ui| {
                     ui.set_max_width(220.0);
@@ -39,20 +40,20 @@ impl NlpApp {
                     .clicked()
                 });
                 if back.inner {
-                    self.leave_editor();
+                    self.dispatch(Action::LeaveEditor);
                     return;
                 }
                 ui.label(RichText::new("/").color(theme::MUTED));
             }
             // The frame's place in the roll, as "03 / 12"; its filename follows, secondary.
-            let n = self.frames.len();
+            let n = self.session.frames.len();
             let counter = if n > 1 {
                 format!("{:02} / {}", i + 1, n)
             } else {
                 format!("{:02}", i + 1)
             };
             ui.label(RichText::new(counter).font(theme::medium(13.5)));
-            let name = self.frames[i].name.clone();
+            let name = self.session.frames[i].name.clone();
             ui.scope(|ui| {
                 ui.set_max_width(240.0);
                 ui.add(
@@ -60,10 +61,11 @@ impl NlpApp {
                 );
             });
             // The frame's own stock, else the one it inherits from the roll.
-            let stock = Some(self.frames[i].sc.metadata.film_stock.clone())
+            let stock = Some(self.session.frames[i].sc.metadata.film_stock.clone())
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| {
-                    self.roll
+                    self.session
+                        .roll
                         .info
                         .as_ref()
                         .map(|r| r.metadata.film_stock.clone())
@@ -93,7 +95,7 @@ impl NlpApp {
                         .on_hover_text(tip)
                         .clicked()
                     {
-                        self.open_export_dialog(vec![i]);
+                        self.dispatch(Action::OpenExportDialog(vec![i]));
                     }
                     let more = icon_button(
                         ui,
@@ -104,7 +106,7 @@ impl NlpApp {
                     );
                     egui::Popup::menu(&more).show(|ui| self.defaults_menu(ui, i, s));
                 }
-                if self.editor.is_loading() || self.jobs.busy() > 0 {
+                if self.editor.is_loading() || self.session.jobs.busy() > 0 {
                     ui.add_space(8.0);
                     ui.add(egui::Spinner::new().size(14.0).color(theme::MUTED));
                 }
@@ -117,12 +119,12 @@ impl NlpApp {
         let ctx = ui.ctx().clone();
         let cmd = egui::Modifiers::COMMAND;
         let key = |m, k| RichText::new(widgets::shortcut(&ctx, m, k)).color(theme::MUTED);
-        let paste = self.clipboard.is_some();
+        let paste = self.session.clipboard.is_some();
         if ui
             .add(egui::Button::new("Copy settings").shortcut_text(key(cmd, egui::Key::C)))
             .clicked()
         {
-            self.copy_settings();
+            self.dispatch(Action::CopySettings);
             ui.close();
         }
         if ui
@@ -132,7 +134,7 @@ impl NlpApp {
             )
             .clicked()
         {
-            self.paste_settings_to(vec![i]);
+            self.dispatch(Action::PasteSettingsTo(vec![i]));
         }
         if ui
             .add_enabled(
@@ -143,7 +145,9 @@ impl NlpApp {
             .on_hover_text("Sync the copied edit to the whole roll")
             .clicked()
         {
-            self.paste_settings_to((0..self.frames.len()).collect());
+            self.dispatch(Action::PasteSettingsTo(
+                (0..self.session.frames.len()).collect(),
+            ));
         }
         ui.separator();
         if ui
@@ -160,9 +164,9 @@ impl NlpApp {
                 film_base_sample: d.film_base_sample,
                 ..Settings::default()
             });
-            self.defaults.settings = d;
-            let _ = crate::engine::sidecar::save_defaults(&self.defaults);
-            self.toast("Saved as default settings", false);
+            self.session.defaults.settings = d;
+            let _ = crate::engine::sidecar::save_defaults(&self.session.defaults);
+            self.session.toast("Saved as default settings", false);
             ui.close();
         }
         if ui
@@ -171,9 +175,9 @@ impl NlpApp {
             .clicked()
         {
             let keep = s.clone();
-            *s = self.defaults.settings.clone();
+            *s = self.session.defaults.settings.clone();
             s.keep_frame_fields(&keep);
-            self.refresh_wb(i, s);
+            self.session.refresh_wb(i, s);
             ui.close();
         }
         ui.separator();
@@ -208,23 +212,26 @@ impl NlpApp {
             self.shortcuts_open = true;
             ui.close();
         }
-        if self.frames[i].sc.is_converted()
+        if self.session.frames[i].sc.is_converted()
             && ui
                 .button("Re-convert…")
                 .on_hover_text("Choose the conversion options and analyse this frame again")
                 .clicked()
         {
-            self.frames[i].sc.settings = s.clone();
-            self.open_convert_dialog(vec![i], false);
+            self.session.frames[i].sc.settings = s.clone();
+            self.dispatch(Action::OpenConvertDialog {
+                targets: vec![i],
+                as_roll: false,
+            });
             ui.close();
         }
-        if self.frames[i].sc.is_converted()
+        if self.session.frames[i].sc.is_converted()
             && ui
                 .button("Unconvert")
                 .on_hover_text("Discard the analysis for this frame")
                 .clicked()
         {
-            self.unconvert(&[i]);
+            self.dispatch(Action::Unconvert(vec![i]));
             ui.close();
         }
     }

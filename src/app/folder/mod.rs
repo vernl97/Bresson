@@ -3,57 +3,26 @@
 
 use eframe::egui::{self, Color32, RichText, Sense, vec2};
 
-use super::convert_dialog::source_instructions;
-pub use super::grid::{GRID_VISIBLE, GridState};
+use super::NlpApp;
 use super::widgets::{self, Icon, theme};
-use super::{NlpApp, auto, editor};
 use crate::engine::settings::*;
+use crate::session::{Action, source_instructions, source_short};
 
-mod batch;
 mod menus;
 mod shortcuts;
 mod top_bar;
 
-pub(super) use top_bar::source_short;
-
 impl NlpApp {
-    /// The source most of the roll's frames use.
-    pub fn main_source(&self) -> Option<Source> {
-        Source::ALL
-            .iter()
-            .copied()
-            .max_by_key(|&s| {
-                self.frames
-                    .iter()
-                    .filter(|f| f.sc.settings.source == s)
-                    .count()
-            })
-            .filter(|_| !self.frames.is_empty())
-    }
-
     /// The roll's scan source, detected from the files: shows what was
     /// found and sets the source of every frame.
     pub fn source_chip(&mut self, ui: &mut egui::Ui) {
-        let mut counts: Vec<(Source, usize)> = Source::ALL
-            .iter()
-            .map(|&s| {
-                (
-                    s,
-                    self.frames
-                        .iter()
-                        .filter(|f| f.sc.settings.source == s)
-                        .count(),
-                )
-            })
-            .filter(|c| c.1 > 0)
-            .collect();
-        counts.sort_by(|a, b| b.1.cmp(&a.1));
+        let counts = self.session.source_counts();
         let Some(&(main, _)) = counts.first() else {
             return;
         };
         // Detected and rarely changed, so it lives in Roll info. The bar only
         // shows it when the roll is mixed, or a single file has no roll to open.
-        if counts.len() == 1 && !self.single_mode {
+        if counts.len() == 1 && !self.session.single_mode {
             return;
         }
         let text = match counts.len() {
@@ -84,7 +53,7 @@ impl NlpApp {
             for &s in Source::ALL {
                 let only = counts.len() == 1 && main == s;
                 if ui.selectable_label(only, s.label()).clicked() && !only {
-                    self.set_roll_source(s);
+                    self.dispatch(Action::SetRollSource(s));
                 }
             }
             ui.add_space(4.0);
@@ -94,22 +63,6 @@ impl NlpApp {
                     .color(theme::FAINT),
             );
         });
-    }
-
-    pub fn sel_vec(&self) -> Vec<usize> {
-        self.selected.iter().copied().collect()
-    }
-
-    /// Save and close the open folder, then show the Projects (rolls) list.
-    fn close_to_projects(&mut self) {
-        self.save_all();
-        self.frames.clear();
-        self.selected.clear();
-        self.active = None;
-        self.anchor = None;
-        self.single_mode = false;
-        self.editor = super::editor::Editor::default();
-        self.show_projects();
     }
 
     /// Start screen shown when there are no projects yet.
@@ -213,7 +166,7 @@ impl NlpApp {
                     .inner_margin(egui::Margin::same(16)),
             )
             .show(ui, |ui| {
-                if self.frames.is_empty() {
+                if self.session.frames.is_empty() {
                     self.empty_roll_ui(ui);
                 } else {
                     self.grid(ui);

@@ -13,10 +13,10 @@ impl NlpApp {
         let wb_mode = s.wb_mode;
         let basic_open = section(ui, Section::Basic, s, r, true);
         if s.wb_mode != wb_mode
-            && let Some(i) = self.editor_index()
+            && let Some(i) = self.session.editor_index()
         {
             // Reset to an auto mode: recompute its Temp / Tint.
-            self.refresh_wb(i, s);
+            self.session.refresh_wb(i, s);
         }
         if !basic_open {
             return;
@@ -195,7 +195,7 @@ impl NlpApp {
     /// Roll analysis: whether the frame is printed from the roll's balance,
     /// and how.
     pub(crate) fn roll_controls(&mut self, ui: &mut egui::Ui, i: usize, s: &mut Settings) {
-        if self.frames[i].sc.roll.is_none() || !self.frames[i].sc.is_converted() {
+        if self.session.frames[i].sc.roll.is_none() || !self.session.frames[i].sc.is_converted() {
             return;
         }
         ui.add_space(8.0);

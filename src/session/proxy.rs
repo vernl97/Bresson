@@ -3,16 +3,15 @@
 
 use std::sync::Arc;
 
-use eframe::egui;
-
-use super::frame::{ConvertTicket, ProxyState};
+use super::Session;
+use super::events::SessionEvent;
 use super::jobs::{self, JobResult};
-use super::{NlpApp, folder, to_color_image};
+use super::types::{ConvertTicket, Frame, ProxyState, RenderedImage};
 use crate::engine::decode::SourceImage;
 use crate::engine::pipeline::{self, Renderer};
 use crate::engine::settings::OutputSpace;
 
-impl NlpApp {
+impl Session {
     /// What a conversion of frame `i` needs, with a new ticket that makes any
     /// conversion of it still running stale.
     pub fn convert_item(&mut self, i: usize, auto: bool) -> jobs::ConvertItem {
@@ -36,7 +35,7 @@ impl NlpApp {
 
     /// Start proxy loads for the frames the grid shows first, then the rest in
     /// order, keeping only a few decodes in flight at once. Called every frame.
-    pub(super) fn pump_proxies(&mut self) {
+    pub fn pump_proxies(&mut self, visible: &[usize]) {
         let cap = jobs::proxy_concurrency();
         let mut loading = self
             .frames
@@ -46,11 +45,6 @@ impl NlpApp {
         if loading >= cap {
             return;
         }
-        let visible: Vec<usize> = self
-            .jobs
-            .ctx()
-            .data(|d| d.get_temp(egui::Id::new(folder::GRID_VISIBLE)))
-            .unwrap_or_default();
         let rest = (0..self.frames.len()).filter(|i| !visible.contains(i));
         let order: Vec<usize> = visible.iter().copied().chain(rest).collect();
         for i in order {
@@ -84,7 +78,7 @@ impl NlpApp {
 
     /// Read the cached thumbnail source of a frame. These jobs are cheap, so
     /// they are queued ahead of the proxies and the grid fills in first.
-    pub(super) fn request_thumb(&self, i: usize) {
+    pub fn request_thumb(&self, i: usize) {
         let path = self.frames[i].path.clone();
         self.jobs.spawn(move || {
             let thumb = jobs::read_thumb(&path);
@@ -94,28 +88,33 @@ impl NlpApp {
 
     /// Set the scan source of a frame without saved settings from its file
     /// (raw → digital camera, bitmap → TIF scan).
-    pub(super) fn auto_source(&mut self, i: usize, src: &SourceImage) {
-        let f = &mut self.frames[i];
-        if !f.source_auto {
-            return;
-        }
-        f.source_auto = false;
-        let detected = pipeline::detect_source(src);
-        if f.sc.settings.source != detected {
-            f.sc.settings.source = detected;
-            f.sc.settings.film_base = detected.default_film_base();
-            f.thumb_dirty = true;
-            if self.editor.path.as_ref() == Some(&f.path) {
-                self.editor.invalidate();
+    pub fn auto_source(&mut self, i: usize, src: &SourceImage) {
+        let mut invalidate = false;
+        {
+            let f = &mut self.frames[i];
+            if !f.source_auto {
+                return;
             }
+            f.source_auto = false;
+            let detected = pipeline::detect_source(src);
+            if f.sc.settings.source != detected {
+                f.sc.settings.source = detected;
+                f.sc.settings.film_base = detected.default_film_base();
+                f.thumb_dirty = true;
+                invalidate = self.editor_path.as_ref() == Some(&f.path);
+            }
+        }
+        if invalidate {
+            self.push_event(SessionEvent::InvalidateEditor);
         }
     }
 
     /// Start rendering the dirty thumbnails on the pool, a few at a time.
-    pub(super) fn render_thumbs(&mut self) {
+    pub fn render_thumbs(&mut self) {
         const MAX_IN_FLIGHT: usize = 8;
         let mut in_flight = self.frames.iter().filter(|f| f.thumb_rendering).count();
         let mut jobs = Vec::new();
+        let mut cleared = Vec::new();
         for f in self.frames.iter_mut() {
             if in_flight >= MAX_IN_FLIGHT {
                 break;
@@ -127,7 +126,8 @@ impl NlpApp {
             let base = f.base_for(src);
             f.thumb_dirty = false;
             f.thumb_rendering = true;
-            f.thumb_neg = None;
+            f.thumb_neg_ready = false;
+            cleared.push(f.path.clone());
             jobs.push((
                 f.path.clone(),
                 src.clone(),
@@ -138,13 +138,16 @@ impl NlpApp {
             ));
             in_flight += 1;
         }
+        for path in cleared {
+            self.push_event(SessionEvent::ClearNegativeThumb { path });
+        }
         for (path, src, settings, analysis, roll, base) in jobs {
             self.jobs.spawn(move || {
                 let neg = pipeline::prepare_negative(&src, &settings, base);
                 let levels = pipeline::levels_for(&settings, analysis.as_ref(), roll.as_ref());
                 let r = Renderer::new(&settings, levels.as_ref(), OutputSpace::Srgb);
                 let px = r.render(&neg, 0.0);
-                let image = to_color_image(&px, neg.width, neg.height);
+                let image = RenderedImage::from_linear_rgb(&px, neg.width, neg.height);
                 JobResult::ThumbRendered {
                     path,
                     negative: false,
@@ -153,4 +156,48 @@ impl NlpApp {
             });
         }
     }
+
+    /// Start rendering the negative thumbnails the grid needs on the pool.
+    pub fn render_negative_thumbs(&mut self, negatives_shown: bool) {
+        if !negatives_shown {
+            return;
+        }
+        const MAX_IN_FLIGHT: usize = 8;
+        let mut in_flight = self.frames.iter().filter(|f| f.thumb_neg_rendering).count();
+        let mut jobs = Vec::new();
+        for f in self.frames.iter_mut() {
+            if in_flight >= MAX_IN_FLIGHT {
+                break;
+            }
+            if f.thumb_neg_ready || f.thumb_neg_rendering {
+                continue;
+            }
+            let Some(src) = &f.thumb_src else { continue };
+            let base = f.base_for(src);
+            f.thumb_neg_rendering = true;
+            jobs.push((f.path.clone(), src.clone(), f.sc.settings.clone(), base));
+            in_flight += 1;
+        }
+        for (path, src, settings, base) in jobs {
+            self.jobs.spawn(move || {
+                let neg = pipeline::prepare_negative(&src, &settings, base);
+                let px = Renderer::new(&settings, None, OutputSpace::Srgb).render(&neg, 0.0);
+                let image = RenderedImage::from_linear_rgb(&px, neg.width, neg.height);
+                JobResult::ThumbRendered {
+                    path,
+                    negative: true,
+                    image,
+                }
+            });
+        }
+    }
+}
+
+/// Render a frame at thumbnail scale from a loaded source.
+pub fn render_frame_preview(frame: &Frame, src: &SourceImage) -> RenderedImage {
+    let s = &frame.sc.settings;
+    let neg = pipeline::prepare_negative(src, s, frame.base_for(src));
+    let levels = pipeline::levels_for(s, frame.sc.analysis.as_ref(), frame.sc.roll.as_ref());
+    let r = Renderer::new(s, levels.as_ref(), OutputSpace::Srgb);
+    RenderedImage::from_linear_rgb(&r.render(&neg, 0.0), neg.width, neg.height)
 }

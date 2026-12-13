@@ -4,14 +4,13 @@
 use eframe::egui::{self, RichText, Sense, pos2, vec2};
 
 use super::super::NlpApp;
-use super::super::grid::GridFilter;
 use super::super::widgets::{self, Icon, icon_button, theme};
-use crate::engine::settings::*;
+use crate::session::{Action, GridFilter};
 
 impl NlpApp {
     /// Slim notices under the top bar, each dismissible.
     pub(super) fn banners_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(spread) = self.auto.exposure_note else {
+        let Some(spread) = self.session.auto.exposure_note else {
             return;
         };
         egui::Panel::top("folder_banner")
@@ -41,12 +40,15 @@ impl NlpApp {
                         .color(theme::MUTED),
                     );
                     if ui.small_button("Use exposure data").clicked() {
-                        self.auto.exposure_note = None;
-                        self.convert((0..self.frames.len()).collect(), true);
+                        self.dispatch(Action::DismissExposureNote);
+                        self.dispatch(Action::Convert {
+                            indices: (0..self.session.frames.len()).collect(),
+                            as_roll: true,
+                        });
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if icon_button(ui, Icon::Close, "Dismiss", false, true).clicked() {
-                            self.auto.exposure_note = None;
+                            self.dispatch(Action::DismissExposureNote);
                         }
                     });
                 });
@@ -77,18 +79,19 @@ impl NlpApp {
             .on_hover_text("Back to all rolls")
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if back.clicked() {
-            self.close_to_projects();
+            self.dispatch(Action::CloseToProjects);
         }
-        if let Some(f) = self.folder.clone() {
+        if let Some(f) = self.session.folder.clone() {
             ui.label(RichText::new("/").color(theme::FAINT));
             let name = self
+                .session
                 .roll_display_name()
                 .unwrap_or_else(|| f.display().to_string());
             ui.scope(|ui| {
                 ui.set_max_width(280.0);
                 let label =
                     egui::Label::new(RichText::new(name).font(theme::medium(13.5))).truncate();
-                if self.single_mode {
+                if self.session.single_mode {
                     ui.add(label).on_hover_text(f.display().to_string());
                 } else if ui
                     .add(label.sense(Sense::click()))
@@ -99,7 +102,10 @@ impl NlpApp {
                     ))
                     .clicked()
                 {
-                    self.open_roll_dialog(&f, false);
+                    self.dispatch(Action::OpenRollDialog {
+                        dir: f.clone(),
+                        new: false,
+                    });
                 }
             });
             self.film_stock_chip(ui, &f);
@@ -108,12 +114,12 @@ impl NlpApp {
     }
 
     pub(super) fn folder_filter_tabs_ui(&mut self, ui: &mut egui::Ui) {
-        if self.frames.is_empty() {
+        if self.session.frames.is_empty() {
             return;
         }
-        let (picks, unflagged, rejected) = self.filter_counts();
+        let (picks, unflagged, rejected) = self.session.filter_counts();
         ui.add_space(14.0);
-        let n = self.frames.len();
+        let n = self.session.frames.len();
         let tabs = [
             (
                 GridFilter::All,
@@ -142,14 +148,14 @@ impl NlpApp {
             ),
         ];
         for (f, label, tip, show) in tabs {
-            if !show && self.grid.filter != f {
+            if !show && self.session.filter != f {
                 continue;
             }
-            if filter_tab(ui, self.grid.filter == f, &label)
+            if filter_tab(ui, self.session.filter == f, &label)
                 .on_hover_text(tip)
                 .clicked()
             {
-                self.grid.filter = f;
+                self.dispatch(Action::SetFilter(f));
             }
         }
     }
@@ -158,22 +164,22 @@ impl NlpApp {
         let cmd = egui::Modifiers::COMMAND;
         // Export, Convert and the contact sheet act on the selection, or else
         // on the frames on show. Selection changes their scope, never their place.
-        let shown = self.shown_frames();
-        let scope = self.export_scope();
-        let export_label = self.export_label();
-        let skipped = self.rejects_skipped();
-        let convert_targets = if self.selected.is_empty() {
+        let shown = self.session.shown_frames();
+        let scope = self.session.export_scope();
+        let export_label = self.session.export_label();
+        let skipped = self.session.rejects_skipped();
+        let convert_targets = if self.session.selected.is_empty() {
             shown.clone()
         } else {
-            self.sel_vec()
+            self.session.sel_vec()
         };
         let converted = convert_targets
             .iter()
-            .all(|&i| self.frames[i].sc.is_converted());
+            .all(|&i| self.session.frames[i].sc.is_converted());
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if !self.frames.is_empty() {
+            if !self.session.frames.is_empty() {
                 let mut tip = format!(
                     "Export positive copies ({})",
                     widgets::shortcut(ctx, cmd, egui::Key::E)
@@ -192,7 +198,7 @@ impl NlpApp {
                     .on_hover_text(tip)
                     .clicked()
                 {
-                    self.open_export_dialog(scope.clone());
+                    self.dispatch(Action::OpenExportDialog(scope.clone()));
                 }
             }
             let r = icon_button(ui, Icon::More, "More", false, true);
@@ -201,7 +207,7 @@ impl NlpApp {
             });
             // Fixed slot so the buttons don't shift when jobs start/finish.
             let (slot, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-            if self.jobs.busy() > 0 {
+            if self.session.jobs.busy() > 0 {
                 ui.put(slot, egui::Spinner::new().size(14.0).color(theme::MUTED));
             }
         });
@@ -210,6 +216,7 @@ impl NlpApp {
     pub(super) fn film_stock_chip(&mut self, ui: &mut egui::Ui, folder: &std::path::Path) {
         // The film stock reads with the name and opens the same dialog.
         let stock = self
+            .session
             .roll
             .info
             .as_ref()
@@ -224,7 +231,10 @@ impl NlpApp {
             "Film stock · click for roll info"
         };
         if widgets::dropdown_chip(ui, label, empty, true, tip).clicked() {
-            self.open_roll_dialog(folder, false);
+            self.dispatch(Action::OpenRollDialog {
+                dir: folder.to_path_buf(),
+                new: false,
+            });
         }
     }
 }
@@ -261,14 +271,4 @@ fn filter_tab(ui: &mut egui::Ui, on: bool, label: &str) -> egui::Response {
         col,
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// Short name for the scan source chip.
-pub(crate) fn source_short(s: Source) -> &'static str {
-    match s {
-        Source::DigitalCamera => "Camera scan",
-        Source::VueScanRaw => "VueScan / SilverFast",
-        Source::TifScan => "TIF scan",
-        Source::LinearScan => "Linear scan",
-    }
 }

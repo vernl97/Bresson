@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::*;
 use crate::engine::curve::ChannelLevels;
 use crate::engine::decode::{self, SourceImage};
 use crate::engine::pipeline::{Analysis, AutoWb};
-use crate::engine::settings::{CropAspect, ExportSettings};
+use crate::engine::settings::{CropAspect, ExportSettings, Settings};
 use crate::engine::sidecar::{self, Sidecar};
+use crate::session::{Action, AutoConvert, GridFilter, JobResult, RollPass, Session, jobs};
 
 #[test]
 fn converted_frame_base_is_fixed_on_crop() {
@@ -35,14 +37,13 @@ fn converted_frame_base_is_fixed_on_crop() {
         },
         proxy: ProxyState::NotLoaded,
         thumb_src: None,
-        thumb: None,
         thumb_dirty: false,
         thumb_rendering: false,
         dirty_since: None,
         exporting: false,
         source_auto: false,
-        auto: auto::AutoConvert::Off,
-        thumb_neg: None,
+        auto: AutoConvert::Off,
+        thumb_neg_ready: false,
         thumb_neg_rendering: false,
         convert_ticket: None,
     };
@@ -75,13 +76,14 @@ mod ui_tests {
         let t0 = std::time::Instant::now();
         loop {
             h.step();
-            let busy = h.state().jobs.busy() > 0
+            let busy = h.state().session.jobs.busy() > 0
                 || h.state()
+                    .session
                     .frames
                     .iter()
                     .any(|f| f.thumb_dirty && f.thumb_src.is_some())
                 || h.state().editor.is_loading()
-                || h.state().auto_busy();
+                || h.state().session.auto_busy();
             if (!busy && t0.elapsed().as_secs_f32() > 0.5) || t0.elapsed().as_secs_f32() > secs {
                 break;
             }
@@ -110,37 +112,38 @@ mod ui_tests {
         shot(&mut h, &out, "1_folder_unconverted");
         {
             let app = h.state_mut();
-            app.selected = (0..app.frames.len()).collect();
-            app.active = Some(0);
-            let idx = app.sel_vec();
-            app.convert(idx, false);
+            app.session.selected = (0..app.session.frames.len()).collect();
+            app.session.active = Some(0);
+            let idx = app.session.sel_vec();
+            app.session.convert(idx, false);
         }
         settle(&mut h, 60.0);
         shot(&mut h, &out, "2_folder_converted");
         {
             let app = h.state_mut();
             let i = app
+                .session
                 .frames
                 .iter()
                 .position(|f| f.name.ends_with(".dng"))
                 .unwrap_or(0);
-            app.selected = [i].into_iter().collect();
-            app.active = Some(i);
+            app.session.selected = [i].into_iter().collect();
+            app.session.active = Some(i);
         }
         h.run_steps(3);
         shot(&mut h, &out, "3_folder_edit_tab");
         {
             let app = h.state_mut();
-            let i = app.active.unwrap();
+            let i = app.session.active.unwrap();
             app.open_editor(i);
         }
         settle(&mut h, 60.0);
         shot(&mut h, &out, "4_editor_edit");
         {
             let app = h.state_mut();
-            let i = app.active.unwrap();
-            app.frames[i].sc.settings.rotation = 3;
-            app.frames[i].sc.settings.tone_profile =
+            let i = app.session.active.unwrap();
+            app.session.frames[i].sc.settings.rotation = 3;
+            app.session.frames[i].sc.settings.tone_profile =
                 crate::engine::settings::ToneProfile::LogarithmicRich;
             app.editor.invalidate();
         }
@@ -148,7 +151,7 @@ mod ui_tests {
         shot(&mut h, &out, "5_editor_rotated");
         {
             let app = h.state_mut();
-            let i = app.active.unwrap();
+            let i = app.session.active.unwrap();
             app.enter_crop(i);
             app.editor.set_pending_crop([6.0, 4.0, 5.0, 8.0], 2.5);
         }
@@ -176,8 +179,8 @@ mod ui_tests {
         h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::B);
         {
             let app = h.state_mut();
-            let i = app.active.unwrap();
-            app.open_export_dialog(vec![i]);
+            let i = app.session.active.unwrap();
+            app.session.open_export_dialog(vec![i]);
         }
         settle(&mut h, 30.0);
         shot(&mut h, &out, "11_export_dialog");
@@ -222,15 +225,15 @@ mod ui_tests {
         h.run_steps(3);
         assert!(!h.state().shortcuts_open, "Esc closes the shortcut sheet");
         assert!(
-            h.state().view == View::Editor,
+            h.state().session.view == View::Editor,
             "Esc on the sheet stays in the editor"
         );
         h.key_press(egui::Key::Num0);
         h.run_steps(2);
-        h.state_mut().unconvert(&[2]);
+        h.state_mut().session.unconvert(&[2]);
         settle(&mut h, 30.0);
         shot(&mut h, &out, "t2_editor_tall_unconverted");
-        h.state_mut().convert(vec![2], false);
+        h.state_mut().session.convert(vec![2], false);
         settle(&mut h, 60.0);
         h.key_press(egui::Key::B);
         settle(&mut h, 20.0);
@@ -240,32 +243,32 @@ mod ui_tests {
         settle(&mut h, 20.0);
         {
             let app = h.state_mut();
-            app.selected = (0..app.frames.len()).collect();
-            let idx = app.sel_vec();
-            app.open_convert_dialog(idx, true);
+            app.session.selected = (0..app.session.frames.len()).collect();
+            let idx = app.session.sel_vec();
+            app.session.open_convert_dialog(idx, true);
         }
         h.run_steps(4);
         shot(&mut h, &out, "t5_convert_dialog");
-        h.state_mut().convert_dialog = None;
+        h.state_mut().session.convert_dialog = None;
         h.run_steps(2);
         {
             let app = h.state_mut();
-            let idx = app.sel_vec();
-            app.open_export_dialog(idx);
+            let idx = app.session.sel_vec();
+            app.session.open_export_dialog(idx);
         }
         h.run_steps(4);
         shot(&mut h, &out, "t6_export_dialog_multi");
-        h.state_mut().export_targets = None;
+        h.state_mut().session.export_targets = None;
         h.run_steps(2);
         {
             let app = h.state_mut();
-            let f = app.folder.clone().unwrap();
-            app.roll.banner = None;
-            app.open_roll_dialog(&f, false);
+            let f = app.session.folder.clone().unwrap();
+            app.session.roll.banner = None;
+            app.session.open_roll_dialog(&f, false);
         }
         h.run_steps(4);
         shot(&mut h, &out, "t8_roll_dialog");
-        h.state_mut().roll.dialog = None;
+        h.state_mut().session.roll.dialog = None;
         h.run_steps(2);
         if let Some(n) = h.query_by_label("VueScan / SilverFast") {
             n.click();
@@ -289,54 +292,58 @@ mod ui_tests {
             .with_size(egui::vec2(1200.0, 700.0))
             .build_eframe(|cc| NlpApp::new(cc, Some(dir.clone())));
         h.run_steps(2);
-        assert_eq!(h.state().frames.len(), 3);
-        assert_eq!(h.state().export_label(), "Export all");
-        assert_eq!(h.state().export_scope(), vec![0, 1, 2]);
+        assert_eq!(h.state().session.frames.len(), 3);
+        assert_eq!(h.state().session.export_label(), "Export all");
+        assert_eq!(h.state().session.export_scope(), vec![0, 1, 2]);
 
-        h.state_mut().set_flag(&[1], Flag::Reject);
-        assert_eq!(h.state().export_scope(), vec![0, 2]);
-        assert_eq!(h.state().rejects_skipped(), 1);
-        assert_eq!(h.state().export_label(), "Export 2");
+        h.state_mut().session.set_flag(&[1], Flag::Reject);
+        assert_eq!(h.state().session.export_scope(), vec![0, 2]);
+        assert_eq!(h.state().session.rejects_skipped(), 1);
+        assert_eq!(h.state().session.export_label(), "Export 2");
 
-        h.state_mut().selected = [1].into_iter().collect();
-        assert_eq!(h.state().export_scope(), vec![1], "a selection is explicit");
-        assert_eq!(h.state().rejects_skipped(), 0);
-        assert_eq!(h.state().export_label(), "Export 1");
+        h.state_mut().session.selected = [1].into_iter().collect();
+        assert_eq!(
+            h.state().session.export_scope(),
+            vec![1],
+            "a selection is explicit"
+        );
+        assert_eq!(h.state().session.rejects_skipped(), 0);
+        assert_eq!(h.state().session.export_label(), "Export 1");
 
-        h.state_mut().selected.clear();
-        h.state_mut().set_flag(&[0], Flag::Pick);
-        h.state_mut().grid.filter = grid::GridFilter::Picks;
-        assert_eq!(h.state().export_label(), "Export picks");
+        h.state_mut().session.selected.clear();
+        h.state_mut().session.set_flag(&[0], Flag::Pick);
+        h.state_mut().session.filter = GridFilter::Picks;
+        assert_eq!(h.state().session.export_label(), "Export picks");
 
         // Frames 0 picked, 1 rejected, 2 undecided.
-        assert_eq!(h.state().filter_counts(), (1, 1, 1));
-        h.state_mut().grid.filter = grid::GridFilter::Rejected;
-        assert_eq!(h.state().shown_frames(), vec![1]);
+        assert_eq!(h.state().session.filter_counts(), (1, 1, 1));
+        h.state_mut().session.filter = GridFilter::Rejected;
+        assert_eq!(h.state().session.shown_frames(), vec![1]);
         assert_eq!(
-            h.state().export_label(),
+            h.state().session.export_label(),
             "Export",
             "rejects don't export by default"
         );
-        h.state_mut().grid.filter = grid::GridFilter::Unflagged;
-        assert_eq!(h.state().shown_frames(), vec![2]);
-        assert_eq!(h.state().export_label(), "Export 1");
+        h.state_mut().session.filter = GridFilter::Unflagged;
+        assert_eq!(h.state().session.shown_frames(), vec![2]);
+        assert_eq!(h.state().session.export_label(), "Export 1");
 
         // Culling from the keyboard moves on when the filter hides the frame,
         // and stops with nothing left.
-        h.state_mut().set_flag(&[0, 1], Flag::None);
-        h.state_mut().selected = [0].into_iter().collect();
-        h.state_mut().flag_selection(Flag::Pick);
-        assert_eq!(h.state().sel_vec(), vec![1]);
-        h.state_mut().flag_selection(Flag::Reject);
-        assert_eq!(h.state().sel_vec(), vec![2]);
-        h.state_mut().flag_selection(Flag::Pick);
-        assert!(h.state().selected.is_empty());
-        assert_eq!(h.state().active, None);
+        h.state_mut().session.set_flag(&[0, 1], Flag::None);
+        h.state_mut().session.selected = [0].into_iter().collect();
+        h.state_mut().session.flag_selection(Flag::Pick);
+        assert_eq!(h.state().session.sel_vec(), vec![1]);
+        h.state_mut().session.flag_selection(Flag::Reject);
+        assert_eq!(h.state().session.sel_vec(), vec![2]);
+        h.state_mut().session.flag_selection(Flag::Pick);
+        assert!(h.state().session.selected.is_empty());
+        assert_eq!(h.state().session.active, None);
         // Where the frame stays on show, the selection stays too.
-        h.state_mut().grid.filter = grid::GridFilter::All;
-        h.state_mut().selected = [1].into_iter().collect();
-        h.state_mut().flag_selection(Flag::None);
-        assert_eq!(h.state().sel_vec(), vec![1]);
+        h.state_mut().session.filter = GridFilter::All;
+        h.state_mut().session.selected = [1].into_iter().collect();
+        h.state_mut().session.flag_selection(Flag::None);
+        assert_eq!(h.state().session.sel_vec(), vec![1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -357,31 +364,31 @@ mod ui_tests {
         shot(&mut h, &out, "g1_grid");
         {
             let app = h.state_mut();
-            app.roll.banner = None;
-            app.set_flag(&[0, 2, 5], Flag::Pick);
-            app.set_flag(&[3], Flag::Reject);
-            app.selected = [1, 2].into_iter().collect();
+            app.session.roll.banner = None;
+            app.session.set_flag(&[0, 2, 5], Flag::Pick);
+            app.session.set_flag(&[3], Flag::Reject);
+            app.session.selected = [1, 2].into_iter().collect();
         }
         h.hover_at(egui::pos2(500.0, 160.0));
         h.run_steps(4);
         shot(&mut h, &out, "g2_flags_hover");
-        assert!(h.state().selected.len() == 2);
-        h.state_mut().grid.filter = grid::GridFilter::Picks;
+        assert!(h.state().session.selected.len() == 2);
+        h.state_mut().session.filter = GridFilter::Picks;
         h.run_steps(3);
         shot(&mut h, &out, "g3_picks");
-        assert_eq!(h.state().shown_frames(), vec![0, 2, 5]);
+        assert_eq!(h.state().session.shown_frames(), vec![0, 2, 5]);
         assert_eq!(
-            h.state().sel_vec(),
+            h.state().session.sel_vec(),
             vec![2],
             "hidden frames leave the selection"
         );
-        h.state_mut().grid.filter = grid::GridFilter::Rejected;
+        h.state_mut().session.filter = GridFilter::Rejected;
         h.run_steps(3);
         shot(&mut h, &out, "g3_rejected");
-        h.state_mut().grid.filter = grid::GridFilter::Unflagged;
+        h.state_mut().session.filter = GridFilter::Unflagged;
         h.run_steps(3);
         shot(&mut h, &out, "g3_unflagged");
-        h.state_mut().grid.filter = grid::GridFilter::All;
+        h.state_mut().session.filter = GridFilter::All;
         h.state_mut().grid.negatives = true;
         settle(&mut h, 20.0);
         shot(&mut h, &out, "g5_negatives");
@@ -396,11 +403,14 @@ mod ui_tests {
         shot(&mut h, &out, "g6_marquee");
         h.drop_at(egui::pos2(700.0, 400.0));
         h.run_steps(2);
-        assert!(h.state().selected.len() >= 2, "box selection picks frames");
+        assert!(
+            h.state().session.selected.len() >= 2,
+            "box selection picks frames"
+        );
         {
             let app = h.state_mut();
-            app.selected = [2].into_iter().collect();
-            app.active = Some(2);
+            app.session.selected = [2].into_iter().collect();
+            app.session.active = Some(2);
         }
         h.key_press(egui::Key::Space);
         settle(&mut h, 20.0);
@@ -409,11 +419,11 @@ mod ui_tests {
         h.key_press(egui::Key::ArrowRight);
         h.key_press(egui::Key::X);
         settle(&mut h, 20.0);
-        assert_eq!(h.state().active, Some(3));
+        assert_eq!(h.state().session.active, Some(3));
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
         assert!(!h.state().grid.quick_look);
-        assert_eq!(h.state().frames[3].sc.flag, Flag::Reject);
+        assert_eq!(h.state().session.frames[3].sc.flag, Flag::Reject);
         // The smallest tiles: the header still has to hold number, flags and warning.
         h.state_mut().thumb_size = 110.0;
         h.hover_at(egui::pos2(200.0, 120.0));
@@ -439,7 +449,7 @@ mod ui_tests {
                 .expect("editor sidebar")
         };
         let before = width(&h);
-        let i = h.state().active.unwrap();
+        let i = h.state().session.active.unwrap();
         h.state_mut().enter_crop(i);
         h.run_steps(30);
         let cropping = width(&h);
@@ -464,7 +474,7 @@ mod ui_tests {
         settle(&mut h, 60.0);
         h.state_mut().open_editor(0);
         settle(&mut h, 60.0);
-        let rotation = |h: &Harness<'_, NlpApp>| h.state().frames[0].sc.settings.rotation;
+        let rotation = |h: &Harness<'_, NlpApp>| h.state().session.frames[0].sc.settings.rotation;
         let start = rotation(&h);
         h.get_by_label_contains("Rotate right").click();
         settle(&mut h, 5.0);
@@ -505,15 +515,15 @@ mod ui_tests {
         assert!(h.state().editor.crop().is_none());
         h.key_press(egui::Key::ArrowRight);
         h.run_steps(5);
-        assert_eq!(h.state().active, Some(1));
+        assert_eq!(h.state().session.active, Some(1));
         h.key_press(egui::Key::ArrowLeft);
         h.run_steps(5);
-        assert_eq!(h.state().active, Some(0));
+        assert_eq!(h.state().session.active, Some(0));
         h.key_press(egui::Key::ArrowLeft);
         h.run_steps(5);
         assert_eq!(
-            h.state().active,
-            Some(h.state().frames.len() - 1),
+            h.state().session.active,
+            Some(h.state().session.frames.len() - 1),
             "wraps around"
         );
     }
@@ -549,7 +559,7 @@ mod ui_tests {
             );
         }
         // Expanding the Conversion section of a converted frame.
-        h.state_mut().convert(vec![0], false);
+        h.state_mut().session.convert(vec![0], false);
         settle(&mut h, 60.0);
         let w0 = width(&h, "editor_sidebar");
         let header = egui::pos2(1190.0, 204.0);
@@ -574,17 +584,21 @@ mod ui_tests {
             .with_size(egui::vec2(1480.0, 940.0))
             .build_eframe(|cc| NlpApp::new(cc, Some(file.clone())));
         settle(&mut h, 60.0);
-        assert_eq!(h.state().frames.len(), 1, "only the chosen file is opened");
+        assert_eq!(
+            h.state().session.frames.len(),
+            1,
+            "only the chosen file is opened"
+        );
         assert!(
-            h.state().view == View::Editor,
+            h.state().session.view == View::Editor,
             "single file goes straight to the editor"
         );
         // The Tones dropdown lives on the Edit tab, which needs a conversion.
-        if !h.state().frames[0].sc.is_converted() {
-            h.state_mut().convert(vec![0], false);
+        if !h.state().session.frames[0].sc.is_converted() {
+            h.state_mut().session.convert(vec![0], false);
             settle(&mut h, 60.0);
         }
-        let label = h.state().frames[0].sc.settings.tone_profile.label();
+        let label = h.state().session.frames[0].sc.settings.tone_profile.label();
         h.get_by_value(label).click();
         h.run_steps(4);
         assert!(
@@ -594,7 +608,7 @@ mod ui_tests {
         h.get_by_label("Cinematic - Rich").click();
         h.run_steps(4);
         assert_eq!(
-            h.state().frames[0].sc.settings.tone_profile,
+            h.state().session.frames[0].sc.settings.tone_profile,
             crate::engine::settings::ToneProfile::LogarithmicRich
         );
     }
@@ -613,16 +627,16 @@ mod ui_tests {
             .with_size(egui::vec2(1200.0, 800.0))
             .wgpu()
             .build_eframe(|cc| NlpApp::new(cc, None));
-        h.state_mut().defaults.projects = vec![
+        h.state_mut().session.defaults.projects = vec![
             scans,
             empty.clone(),
             PathBuf::from("/Volumes/Archive/Lisbon roll"),
         ];
-        h.state_mut().show_projects();
+        h.state_mut().dispatch(Action::ShowProjects);
         for _ in 0..200 {
             h.run_steps(3);
             std::thread::sleep(std::time::Duration::from_millis(50));
-            if h.state().jobs.busy() == 0 && !h.state().roll.covers.is_empty() {
+            if h.state().session.jobs.busy() == 0 && !h.state().session.roll.summaries.is_empty() {
                 break;
             }
         }
@@ -640,7 +654,7 @@ mod ui_tests {
             .wgpu()
             .build_eframe(|cc| NlpApp::new(cc, None));
         h.run_steps(3);
-        assert!(h.state().frames.is_empty());
+        assert!(h.state().session.frames.is_empty());
         shot(&mut h, &out, "0_welcome");
     }
 
@@ -652,7 +666,7 @@ mod ui_tests {
             .with_size(egui::vec2(1200.0, 800.0))
             .build_eframe(|cc| NlpApp::new(cc, Some(dir.join("testphoto.dng"))));
         settle(&mut h, 60.0);
-        assert!(h.state().view == View::Editor);
+        assert!(h.state().session.view == View::Editor);
         // Click the toolbar's back icon (top-left).
         let pos = egui::pos2(29.0, 27.0);
         h.hover_at(pos);
@@ -672,17 +686,17 @@ mod ui_tests {
         });
         h.run_steps(3);
         assert!(
-            h.state().view == View::Folder && h.state().frames.is_empty(),
+            h.state().session.view == View::Folder && h.state().session.frames.is_empty(),
             "back from a lone image shows the welcome screen"
         );
         // Folder: back returns to the grid.
-        h.state_mut().open_folder(&dir);
+        h.state_mut().session.open_folder(&dir);
         settle(&mut h, 60.0);
         h.state_mut().open_editor(0);
         settle(&mut h, 60.0);
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
-        assert!(h.state().view == View::Folder && !h.state().frames.is_empty());
+        assert!(h.state().session.view == View::Folder && !h.state().session.frames.is_empty());
     }
 
     /// The crop panel and bar: Done and Close apply the pending crop, Esc drops it, Reset
@@ -704,11 +718,11 @@ mod ui_tests {
         let d = dir.clone();
         let mut h = builder.build_eframe(move |cc| NlpApp::new(cc, Some(d.clone())));
         settle(&mut h, 30.0);
-        h.state_mut().roll.dialog = None;
+        h.state_mut().session.roll.dialog = None;
         h.state_mut().open_editor(0);
         settle(&mut h, 30.0);
-        let i = h.state().active.unwrap();
-        let start = h.state().frames[i].sc.settings.clone();
+        let i = h.state().session.active.unwrap();
+        let start = h.state().session.frames[i].sc.settings.clone();
         let pending = [6.0, 4.0, 5.0, 8.0];
 
         h.key_press(egui::Key::C);
@@ -722,7 +736,7 @@ mod ui_tests {
         h.run_steps(3);
         assert!(h.state().editor.crop().is_none(), "Esc leaves crop mode");
         assert_eq!(
-            h.state().frames[i].sc.settings.crop,
+            h.state().session.frames[i].sc.settings.crop,
             start.crop,
             "Esc cancels"
         );
@@ -733,7 +747,7 @@ mod ui_tests {
         h.run_steps(2);
         h.get_by_label("Done").click();
         h.run_steps(3);
-        let s = &h.state().frames[i].sc.settings;
+        let s = &h.state().session.frames[i].sc.settings;
         assert!(h.state().editor.crop().is_none(), "Done leaves crop mode");
         assert_eq!((s.crop, s.straighten), (pending, 2.5), "Done applies");
 
@@ -743,7 +757,7 @@ mod ui_tests {
         h.run_steps(3);
         h.get_by_label("Close").click();
         h.run_steps(3);
-        let s = &h.state().frames[i].sc.settings;
+        let s = &h.state().session.frames[i].sc.settings;
         assert!(h.state().editor.crop().is_none(), "Close leaves crop mode");
         assert_eq!((s.crop, s.straighten), ([0.0; 4], 0.0), "Reset, then Close");
         let _ = std::fs::remove_dir_all(&dir);
@@ -770,11 +784,11 @@ mod ui_tests {
         let d = dir.clone();
         let mut h = builder.build_eframe(move |cc| NlpApp::new(cc, Some(d.clone())));
         settle(&mut h, 30.0);
-        h.state_mut().roll.dialog = None;
+        h.state_mut().session.roll.dialog = None;
         h.state_mut().open_editor(0);
         settle(&mut h, 30.0);
-        let i = h.state().active.unwrap();
-        let spots = |h: &Harness<'_, NlpApp>| h.state().frames[i].sc.settings.heal.clone();
+        let i = h.state().session.active.unwrap();
+        let spots = |h: &Harness<'_, NlpApp>| h.state().session.frames[i].sc.settings.heal.clone();
         let snap = |h: &mut Harness<'_, NlpApp>, name: &str| {
             if let Some(out) = &out {
                 shot(h, out, name);
@@ -909,8 +923,8 @@ mod ui_tests {
         assert_eq!(spots(&h).len(), 1, "one undo takes the stroke back");
 
         // Pasting an edit leaves a frame's spots alone: dust belongs to its frame.
-        let mut other = h.state().frames[1].sc.settings.clone();
-        other.copy_edit_from(&h.state().frames[i].sc.settings);
+        let mut other = h.state().session.frames[1].sc.settings.clone();
+        other.copy_edit_from(&h.state().session.frames[i].sc.settings);
         assert!(other.heal.is_empty());
 
         // The tool follows to the next frame, and Esc leaves the tool, not the editor.
@@ -920,7 +934,7 @@ mod ui_tests {
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
         assert!(h.state().editor.heal().is_none());
-        assert!(matches!(h.state().view, View::Editor));
+        assert!(matches!(h.state().session.view, View::Editor));
 
         // Crop and heal don't run together.
         h.key_press(egui::Key::Q);
@@ -968,11 +982,12 @@ mod ui_tests {
         let d = dir.clone();
         let mut h = builder.build_eframe(move |cc| NlpApp::new(cc, Some(d.clone())));
         settle(&mut h, 30.0);
-        h.state_mut().roll.dialog = None;
+        h.state_mut().session.roll.dialog = None;
         h.state_mut().open_editor(0);
         settle(&mut h, 30.0);
-        let i = h.state().active.unwrap();
-        let strokes = |h: &Harness<'_, NlpApp>| h.state().frames[i].sc.settings.burn.clone();
+        let i = h.state().session.active.unwrap();
+        let strokes =
+            |h: &Harness<'_, NlpApp>| h.state().session.frames[i].sc.settings.burn.clone();
         let snap = |h: &mut Harness<'_, NlpApp>, name: &str| {
             if let Some(out) = &out {
                 shot(h, out, name);
@@ -1034,8 +1049,8 @@ mod ui_tests {
         assert_eq!(strokes(&h).len(), 1, "undo takes one stroke back");
 
         // Pasting an edit leaves a frame's strokes alone.
-        let mut other = h.state().frames[1].sc.settings.clone();
-        other.copy_edit_from(&h.state().frames[i].sc.settings);
+        let mut other = h.state().session.frames[1].sc.settings.clone();
+        other.copy_edit_from(&h.state().session.frames[i].sc.settings);
         assert!(other.burn.is_empty());
 
         // Heal, crop and the brush take turns; Esc leaves the brush, not the editor.
@@ -1054,7 +1069,7 @@ mod ui_tests {
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
         assert!(h.state().editor.burn().is_none());
-        assert!(matches!(h.state().view, View::Editor));
+        assert!(matches!(h.state().session.view, View::Editor));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1080,37 +1095,49 @@ mod ui_tests {
             .build_eframe(|cc| NlpApp::new(cc, Some(dir.clone())));
         settle(&mut h, 120.0);
         let app = h.state();
-        assert_eq!(app.frames.len(), 3);
-        for f in &app.frames {
+        assert_eq!(app.session.frames.len(), 3);
+        for f in &app.session.frames {
             assert!(f.sc.is_converted(), "{} converted", f.name);
             assert!(f.sc.roll.is_some(), "{} balanced as a roll", f.name);
-            assert!(f.auto != auto::AutoConvert::Off);
+            assert!(f.auto != AutoConvert::Off);
         }
-        assert_eq!(app.auto.roll_pass, auto::RollPass::Done);
-        assert!(app.convert_dialog.is_none() && app.exposure_prompt.is_none());
+        assert_eq!(app.session.auto.roll_pass, RollPass::Done);
+        assert!(app.session.convert_dialog.is_none() && app.session.exposure_prompt.is_none());
 
         // A paste to the whole roll undoes and redoes in one step.
         let app = h.state_mut();
         let before: Vec<f32> = app
+            .session
             .frames
             .iter()
             .map(|f| f.sc.settings.brightness)
             .collect();
-        let mut c = app.frames[0].sc.settings.clone();
+        let mut c = app.session.frames[0].sc.settings.clone();
         c.brightness = 17.0;
-        app.clipboard = Some(c);
-        app.selected = (0..3).collect();
-        app.paste_settings();
-        assert!(app.frames.iter().all(|f| f.sc.settings.brightness == 17.0));
-        assert!(app.history_step(true));
+        app.session.clipboard = Some(c);
+        app.session.selected = (0..3).collect();
+        app.session.paste_settings();
+        assert!(
+            app.session
+                .frames
+                .iter()
+                .all(|f| f.sc.settings.brightness == 17.0)
+        );
+        assert!(app.session.history_step(true));
         let undone: Vec<f32> = app
+            .session
             .frames
             .iter()
             .map(|f| f.sc.settings.brightness)
             .collect();
         assert_eq!(undone, before);
-        assert!(app.history_step(false));
-        assert!(app.frames.iter().all(|f| f.sc.settings.brightness == 17.0));
+        assert!(app.session.history_step(false));
+        assert!(
+            app.session
+                .frames
+                .iter()
+                .all(|f| f.sc.settings.brightness == 17.0)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1124,11 +1151,11 @@ mod ui_tests {
             .wgpu()
             .build_eframe(|cc| NlpApp::new(cc, Some(dir.clone())));
         settle(&mut h, 60.0);
-        h.state_mut().unconvert(&[1]);
+        h.state_mut().session.unconvert(&[1]);
         h.state_mut().open_editor(1);
         settle(&mut h, 60.0);
         shot(&mut h, &out, "7_editor_unconverted");
-        h.state_mut().convert(vec![1], false);
+        h.state_mut().session.convert(vec![1], false);
         settle(&mut h, 60.0);
         shot(&mut h, &out, "8_editor_after_convert");
     }
@@ -1166,135 +1193,56 @@ mod ui_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let img = dir.join("frame_01.tif");
         std::fs::write(&img, b"").unwrap();
-        let mut app = NlpApp {
-            view: View::Folder,
-            folder: None,
-            frames: Vec::new(),
-            selected: BTreeSet::new(),
-            anchor: None,
-            active: None,
-            jobs: Jobs::new(egui::Context::default()),
-            defaults: Default::default(),
-            clipboard: None,
-            editor: editor::Editor::default(),
-            toasts: Vec::new(),
-            shortcuts_open: false,
-            export_progress: Progress::default(),
-            export_queue: Default::default(),
-            exports_running: 0,
-            thumb_size: 180.0,
-            grid: Default::default(),
-            time: 0.0,
-            single_mode: false,
-            export_targets: None,
-            convert_dialog: None,
-            auto: Default::default(),
-            history: Default::default(),
-            exposure_prompt: None,
-            preset_draft: None,
-            roll: Default::default(),
-            gpu: false,
-        };
+        let mut app = bare_app();
         // (open_folder would also write the user's defaults.json.)
-        app.load_frames(vec![img.clone()], &dir);
-        assert!(app.roll.info.is_none(), "new folder has no roll info");
-        app.open_roll_dialog(&dir, true);
-        let mut info = app.roll.dialog.take().unwrap().info;
+        app.session.load_frames(vec![img.clone()], &dir);
+        app.sync_events();
+        assert!(
+            app.session.roll.info.is_none(),
+            "new folder has no roll info"
+        );
+        app.session.open_roll_dialog(&dir, true);
+        let mut info = app.session.roll.dialog.take().unwrap().info;
         info.metadata.film_stock = "Portra 400".into();
-        app.save_roll_info(&dir, info);
+        app.session.save_roll_info(&dir, info);
         assert!(sidecar::roll_info_path(&dir).is_file());
-        assert_eq!(app.frames[0].sc.metadata.film_stock, "Portra 400");
+        assert_eq!(app.session.frames[0].sc.metadata.film_stock, "Portra 400");
 
         // Reopening reads it back and new frames inherit it.
-        app.frames.clear();
-        app.load_frames(vec![img], &dir);
-        let r = app.roll.info.as_ref().expect("roll info reloaded");
+        app.session.frames.clear();
+        app.session.load_frames(vec![img], &dir);
+        app.sync_events();
+        let r = app.session.roll.info.as_ref().expect("roll info reloaded");
         assert_eq!(r.metadata.film_stock, "Portra 400");
-        assert_eq!(app.frames[0].sc.metadata.film_stock, "Portra 400");
+        assert_eq!(app.session.frames[0].sc.metadata.film_stock, "Portra 400");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn export_dialog_state_management() {
-        let mut app = NlpApp {
-            view: View::Folder,
-            folder: None,
-            frames: Vec::new(),
-            selected: BTreeSet::new(),
-            anchor: None,
-            active: None,
-            jobs: Jobs::new(egui::Context::default()),
-            defaults: Default::default(),
-            clipboard: None,
-            editor: editor::Editor::default(),
-            toasts: Vec::new(),
-            shortcuts_open: false,
-            export_progress: Progress::default(),
-            export_queue: Default::default(),
-            exports_running: 0,
-            thumb_size: 180.0,
-            grid: Default::default(),
-            time: 0.0,
-            single_mode: false,
-            export_targets: None,
-            convert_dialog: None,
-            auto: Default::default(),
-            history: Default::default(),
-            exposure_prompt: None,
-            preset_draft: None,
-            roll: Default::default(),
-            gpu: false,
-        };
+        let mut app = bare_app();
 
         // Empty targets is a no-op
-        app.open_export_dialog(vec![]);
-        assert!(app.export_targets.is_none());
+        app.session.open_export_dialog(vec![]);
+        assert!(app.session.export_targets.is_none());
 
         // Open dialog for indices
-        app.open_export_dialog(vec![0, 2]);
-        assert_eq!(app.export_targets, Some(vec![0, 2]));
+        app.session.open_export_dialog(vec![0, 2]);
+        assert_eq!(app.session.export_targets, Some(vec![0, 2]));
     }
 
     #[test]
     fn convert_buttons_open_the_options_dialog() {
-        let mut app = NlpApp {
-            view: View::Folder,
-            folder: None,
-            frames: Vec::new(),
-            selected: BTreeSet::new(),
-            anchor: None,
-            active: None,
-            jobs: Jobs::new(egui::Context::default()),
-            defaults: Default::default(),
-            clipboard: None,
-            editor: editor::Editor::default(),
-            toasts: Vec::new(),
-            shortcuts_open: false,
-            export_progress: Progress::default(),
-            export_queue: Default::default(),
-            exports_running: 0,
-            thumb_size: 180.0,
-            grid: Default::default(),
-            time: 0.0,
-            single_mode: false,
-            export_targets: None,
-            convert_dialog: None,
-            auto: Default::default(),
-            history: Default::default(),
-            exposure_prompt: None,
-            preset_draft: None,
-            roll: Default::default(),
-            gpu: false,
-        };
-        app.open_convert_dialog(vec![], true);
-        assert!(app.convert_dialog.is_none());
-        app.open_convert_dialog(vec![0], true);
+        let mut app = bare_app();
+        app.session.open_convert_dialog(vec![], true);
+        assert!(app.session.convert_dialog.is_none());
+        app.session.open_convert_dialog(vec![0], true);
         assert!(
-            !app.convert_dialog.as_ref().unwrap().as_roll,
+            !app.session.convert_dialog.as_ref().unwrap().as_roll,
             "one frame is never a roll"
         );
-        app.open_convert_dialog(vec![0, 1], true);
-        let d = app.convert_dialog.as_ref().unwrap();
+        app.session.open_convert_dialog(vec![0, 1], true);
+        let d = app.session.convert_dialog.as_ref().unwrap();
         assert!(d.as_roll);
         assert_eq!(d.targets, vec![0, 1]);
     }
@@ -1340,49 +1288,25 @@ mod ui_tests {
 
     #[test]
     fn single_image_open_routes_to_editor() {
-        let mut app = NlpApp {
-            view: View::Folder,
-            folder: None,
-            frames: Vec::new(),
-            selected: BTreeSet::new(),
-            anchor: None,
-            active: None,
-            jobs: Jobs::new(egui::Context::default()),
-            defaults: Default::default(),
-            clipboard: None,
-            editor: editor::Editor::default(),
-            toasts: Vec::new(),
-            shortcuts_open: false,
-            export_progress: Progress::default(),
-            export_queue: Default::default(),
-            exports_running: 0,
-            thumb_size: 180.0,
-            grid: Default::default(),
-            time: 0.0,
-            single_mode: false,
-            export_targets: None,
-            convert_dialog: None,
-            auto: Default::default(),
-            history: Default::default(),
-            exposure_prompt: None,
-            preset_draft: None,
-            roll: Default::default(),
-            gpu: false,
-        };
+        let mut app = bare_app();
 
         let tmp = std::env::temp_dir().join("test_picker_single.tif");
         let img = image::RgbImage::new(10, 10);
         let _ = img.save(&tmp);
 
         if tmp.exists() {
-            app.open_files(vec![tmp.clone()]);
-            assert!(app.single_mode, "single image should set single_mode");
+            app.session.open_files(vec![tmp.clone()]);
+            app.sync_events();
+            assert!(
+                app.session.single_mode,
+                "single image should set single_mode"
+            );
             assert_eq!(
-                app.view,
+                app.session.view,
                 View::Editor,
                 "single image should immediately open editor"
             );
-            assert_eq!(app.frames.len(), 1);
+            assert_eq!(app.session.frames.len(), 1);
             let _ = std::fs::remove_file(tmp);
         }
     }
@@ -1407,32 +1331,13 @@ mod ui_tests {
 
     fn bare_app() -> NlpApp {
         NlpApp {
-            view: View::Folder,
-            folder: None,
-            frames: Vec::new(),
-            selected: BTreeSet::new(),
-            anchor: None,
-            active: None,
-            jobs: Jobs::new(egui::Context::default()),
-            defaults: Default::default(),
-            clipboard: None,
+            session: Session::headless(),
+            textures: TextureStore::default(),
             editor: editor::Editor::default(),
-            toasts: Vec::new(),
             shortcuts_open: false,
-            export_progress: Progress::default(),
-            export_queue: Default::default(),
-            exports_running: 0,
             thumb_size: 180.0,
-            grid: Default::default(),
-            time: 0.0,
-            single_mode: false,
-            export_targets: None,
-            convert_dialog: None,
-            auto: Default::default(),
-            history: Default::default(),
-            exposure_prompt: None,
+            grid: grid::GridUi::default(),
             preset_draft: None,
-            roll: Default::default(),
             gpu: false,
         }
     }
@@ -1445,8 +1350,9 @@ mod ui_tests {
         let img = dir.join("a.tif");
         crate::cli::synth_negative(&img, 0.0).unwrap();
         let mut app = bare_app();
-        app.load_frames(vec![img.clone()], &dir);
-        app.frames[0].proxy = ProxyState::Ready(Arc::new(jobs::load_proxy(&img).unwrap()));
+        app.session.load_frames(vec![img.clone()], &dir);
+        app.sync_events();
+        app.session.frames[0].proxy = ProxyState::Ready(Arc::new(jobs::load_proxy(&img).unwrap()));
         (dir, app)
     }
 
@@ -1458,7 +1364,7 @@ mod ui_tests {
                 roll,
                 errors,
                 auto,
-            } => app.on_converted(frames, roll, errors, auto),
+            } => app.session.on_converted(frames, roll, errors, auto),
             _ => panic!("expected a conversion result"),
         }
     }
@@ -1467,7 +1373,8 @@ mod ui_tests {
     fn wait_editor(app: &mut NlpApp) {
         let t0 = std::time::Instant::now();
         while app.editor.is_loading() && t0.elapsed().as_secs() < 30 {
-            app.poll_jobs();
+            app.session.poll_jobs();
+            app.sync_events();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(!app.editor.is_loading(), "editor load never came back");
@@ -1482,7 +1389,8 @@ mod ui_tests {
         let img = dir.join("a.tif");
         std::fs::write(&img, b"not a tiff").unwrap();
         let mut app = bare_app();
-        app.load_frames(vec![img.clone()], &dir);
+        app.session.load_frames(vec![img.clone()], &dir);
+        app.sync_events();
         app.open_editor(0);
         wait_editor(&mut app);
         assert!(app.editor.src().is_none() && app.editor.load_error().is_some());
@@ -1490,7 +1398,7 @@ mod ui_tests {
         // The file is readable now (a network folder came back): back to the
         // grid and in again loads it.
         crate::cli::synth_negative(&img, 0.0).unwrap();
-        app.view = View::Folder;
+        app.session.view = View::Folder;
         app.open_editor(0);
         assert!(app.editor.is_loading(), "opening the frame again retries");
         wait_editor(&mut app);
@@ -1502,14 +1410,14 @@ mod ui_tests {
     #[test]
     fn conversion_result_keeps_a_crop_made_meanwhile() {
         let (dir, mut app) = roll_of_one("crop");
-        app.frames[0].sc.settings.auto_crop = true;
-        let item = app.convert_item(0, false);
-        let s = &mut app.frames[0].sc.settings;
+        app.session.frames[0].sc.settings.auto_crop = true;
+        let item = app.session.convert_item(0, false);
+        let s = &mut app.session.frames[0].sc.settings;
         s.crop = [5.0, 6.0, 7.0, 8.0];
         s.straighten = 1.5;
         s.crop_aspect = CropAspect::TwoThree;
         finish_convert(&mut app, vec![item]);
-        let f = &app.frames[0];
+        let f = &app.session.frames[0];
         assert!(f.sc.is_converted());
         assert_eq!(
             (f.sc.settings.crop, f.sc.settings.straighten),
@@ -1524,13 +1432,13 @@ mod ui_tests {
     #[test]
     fn conversion_keeps_the_aspect_of_a_cropped_frame() {
         let (dir, mut app) = roll_of_one("aspect");
-        let s = &mut app.frames[0].sc.settings;
+        let s = &mut app.session.frames[0].sc.settings;
         s.auto_crop = true;
         s.crop = [4.0; 4];
         s.crop_aspect = CropAspect::TwoThree;
-        let item = app.convert_item(0, false);
+        let item = app.session.convert_item(0, false);
         finish_convert(&mut app, vec![item]);
-        let f = &app.frames[0];
+        let f = &app.session.frames[0];
         assert!(f.sc.is_converted());
         assert_eq!(f.sc.settings.crop, [4.0; 4]);
         assert_eq!(f.sc.settings.crop_aspect, CropAspect::TwoThree);
@@ -1542,19 +1450,24 @@ mod ui_tests {
     #[test]
     fn unconvert_during_a_conversion_sticks() {
         let (dir, mut app) = roll_of_one("unconvert");
-        let item = app.convert_item(0, false);
-        app.frames[0].exporting = true;
-        app.export_progress.start(1);
-        let ex = app.defaults.export.clone();
-        app.auto
-            .export_waiting
-            .push((app.frames[0].path.clone(), dir.join("out.jpg"), ex));
-        app.unconvert(&[0]);
+        let item = app.session.convert_item(0, false);
+        app.session.frames[0].exporting = true;
+        app.session.export_progress.start(1);
+        let ex = app.session.defaults.export.clone();
+        app.session.auto.export_waiting.push((
+            app.session.frames[0].path.clone(),
+            dir.join("out.jpg"),
+            ex,
+        ));
+        app.session.unconvert(&[0]);
         finish_convert(&mut app, vec![item]);
-        let f = &app.frames[0];
+        let f = &app.session.frames[0];
         assert!(!f.sc.is_converted(), "the old conversion came back");
-        assert!(!f.exporting && app.auto.export_waiting.is_empty());
-        assert_eq!(app.export_progress.done, 1, "the export is counted out");
+        assert!(!f.exporting && app.session.auto.export_waiting.is_empty());
+        assert_eq!(
+            app.session.export_progress.done, 1,
+            "the export is counted out"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1562,13 +1475,13 @@ mod ui_tests {
     #[test]
     fn older_conversion_does_not_overwrite_a_newer_one() {
         let (dir, mut app) = roll_of_one("newer");
-        let old = app.convert_item(0, false);
-        app.frames[0].sc.settings.crosstalk_strength -= 10.0;
-        let new = app.convert_item(0, false);
-        let key = app.frames[0].sc.settings.analysis_key();
+        let old = app.session.convert_item(0, false);
+        app.session.frames[0].sc.settings.crosstalk_strength -= 10.0;
+        let new = app.session.convert_item(0, false);
+        let key = app.session.frames[0].sc.settings.analysis_key();
         finish_convert(&mut app, vec![new]);
         finish_convert(&mut app, vec![old]);
-        let a = app.frames[0].sc.analysis.as_ref().unwrap();
+        let a = app.session.frames[0].sc.analysis.as_ref().unwrap();
         assert!(a.key == key, "the newer analysis stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1579,17 +1492,18 @@ mod ui_tests {
     #[test]
     fn source_change_during_auto_conversion_requeues() {
         let (dir, mut app) = roll_of_one("source");
-        app.frames[0].auto = auto::AutoConvert::On;
-        let item = app.convert_item(0, true);
-        assert!(app.auto_busy(), "in flight");
-        app.set_roll_source(crate::engine::settings::Source::LinearScan);
-        assert_eq!(app.frames[0].auto, auto::AutoConvert::Queued);
+        app.session.frames[0].auto = AutoConvert::On;
+        let item = app.session.convert_item(0, true);
+        assert!(app.session.auto_busy(), "in flight");
+        app.session
+            .set_roll_source(crate::engine::settings::Source::LinearScan);
+        assert_eq!(app.session.frames[0].auto, AutoConvert::Queued);
         finish_convert(&mut app, vec![item]);
         assert!(
-            !app.frames[0].sc.is_converted(),
+            !app.session.frames[0].sc.is_converted(),
             "old-source analysis dropped"
         );
-        assert_eq!(app.frames[0].auto, auto::AutoConvert::Queued);
+        assert_eq!(app.session.frames[0].auto, AutoConvert::Queued);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -7,6 +7,7 @@ use eframe::egui;
 use super::Tool;
 use crate::app::NlpApp;
 use crate::engine::settings::*;
+use crate::session::rotate_insets;
 
 mod overlay;
 mod panel;
@@ -151,18 +152,9 @@ pub(super) fn lock_aspect(ins: &mut [f32; 4], h: Handle, k: f32) {
     }
 }
 
-/// Rotate crop insets [l, t, r, b] with the image.
-pub(crate) fn rotate_insets(c: [f32; 4], clockwise: bool) -> [f32; 4] {
-    if clockwise {
-        [c[3], c[0], c[1], c[2]]
-    } else {
-        [c[1], c[2], c[3], c[0]]
-    }
-}
-
 impl NlpApp {
     pub(crate) fn enter_crop(&mut self, i: usize) {
-        let s = &self.frames[i].sc.settings;
+        let s = &self.session.frames[i].sc.settings;
         let mut c = CropEdit {
             insets: s.crop,
             angle: s.straighten,
@@ -197,14 +189,16 @@ impl NlpApp {
     pub(super) fn apply_crop(&mut self, i: usize) {
         if let Some(c) = self.editor.crop().copied() {
             self.editor.close_tool();
-            let before = self.frames[i].sc.settings.clone();
+            let before = self.session.frames[i].sc.settings.clone();
             let mut s = before.clone();
             s.crop = c.insets;
             s.straighten = c.angle;
             s.crop_aspect = c.aspect;
             s.rotation = c.rotation;
             s.flip_h = c.flip_h;
-            self.apply_change(i, &before, s);
+            if self.session.apply_editor_change(i, &before, s) {
+                self.editor.preview.dirty = true;
+            }
         }
         self.editor.preview.dirty = true;
     }
@@ -215,8 +209,9 @@ impl NlpApp {
         let rotation = match self.editor.crop() {
             Some(c) => c.rotation,
             None => self
+                .session
                 .active
-                .and_then(|i| self.frames.get(i))
+                .and_then(|i| self.session.frames.get(i))
                 .map_or(0, |f| f.sc.settings.rotation),
         };
         self.frame_aspect_for(rotation)
@@ -265,7 +260,7 @@ impl NlpApp {
         let Some(src) = self.editor.src().cloned() else {
             return;
         };
-        let f = &self.frames[i];
+        let f = &self.session.frames[i];
         let mut settings = f.sc.settings.clone();
         settings.crop_aspect = CropAspect::Free;
         if let Some(c) = self.editor.crop() {
@@ -274,6 +269,7 @@ impl NlpApp {
         }
         let found = crate::engine::frame::detect(&src, &settings, f.base_for(&src));
         let shared = self
+            .session
             .stored_roll_shapes()
             .of(crate::engine::frame::is_landscape(&src, &settings));
         match crate::engine::frame::settle(found, shared) {
@@ -285,7 +281,7 @@ impl NlpApp {
                     self.editor.preview.dirty = true;
                 }
             }
-            None => self.toast("No frame edge found", false),
+            None => self.session.toast("No frame edge found", false),
         }
     }
 

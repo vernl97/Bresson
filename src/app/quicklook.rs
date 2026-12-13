@@ -4,12 +4,11 @@
 
 use eframe::egui::{self, Color32, Rect, RichText, Sense, pos2, vec2};
 
+use super::NlpApp;
 use super::grid::paint_flag;
 use super::widgets::{self, Icon, theme};
-use super::{NlpApp, to_color_image};
-use crate::engine::pipeline::{self, Renderer};
-use crate::engine::settings::OutputSpace;
 use crate::engine::sidecar::Flag;
+use crate::session::Action;
 
 impl NlpApp {
     /// Space over the grid: the selected frame large, arrows to move, P / X / U
@@ -18,31 +17,35 @@ impl NlpApp {
         if !self.grid.quick_look {
             return;
         }
-        let Some(i) = self.active.filter(|i| *i < self.frames.len()) else {
+        let Some(i) = self
+            .session
+            .active
+            .filter(|i| *i < self.session.frames.len())
+        else {
             self.grid.quick_look = false;
             return;
         };
         let ctx = ui.ctx().clone();
         // A render from the 1024 px proxy, redone when the frame or its edit changes.
-        let f = &self.frames[i];
+        let f = &self.session.frames[i];
         let stale = self
-            .grid
-            .ql
+            .textures
+            .quick_look
             .as_ref()
             .is_none_or(|(p, s, _)| *p != f.path || *s != f.sc.settings);
         if stale && let Some(src) = f.proxy() {
-            let s = &f.sc.settings;
-            let neg = pipeline::prepare_negative(&src, s, f.base_for(&src));
-            let levels = pipeline::levels_for(s, f.sc.analysis.as_ref(), f.sc.roll.as_ref());
-            let r = Renderer::new(s, levels.as_ref(), OutputSpace::Srgb);
-            let img = to_color_image(&r.render(&neg, 0.0), neg.width, neg.height);
-            let tex = ctx.load_texture("quick-look", img, egui::TextureOptions::LINEAR);
-            self.grid.ql = Some((f.path.clone(), s.clone(), tex));
+            let img = crate::session::render_frame_preview(f, &src);
+            let tex = ctx.load_texture(
+                "quick-look",
+                super::from_rendered_image(img),
+                egui::TextureOptions::LINEAR,
+            );
+            self.textures.quick_look = Some((f.path.clone(), f.sc.settings.clone(), tex));
         }
-        let f = &self.frames[i];
-        let tex = match &self.grid.ql {
+        let f = &self.session.frames[i];
+        let tex = match &self.textures.quick_look {
             Some((p, _, t)) if *p == f.path => Some(t.clone()),
-            _ => f.thumb.clone(),
+            _ => self.textures.thumb(&f.path).cloned(),
         };
         let area = ui.max_rect();
         let flag = f.sc.flag;
@@ -95,12 +98,12 @@ impl NlpApp {
     /// The selection's part of the status strip: its count and what you do
     /// frame by frame while culling. The rest is in the ⋯ menu and on right-click.
     pub fn selection_strip_ui(&mut self, ui: &mut egui::Ui) {
-        let n = self.selected.len();
+        let n = self.session.selected.len();
         let ctx = ui.ctx().clone();
-        let sel = self.sel_vec();
+        let sel = self.session.sel_vec();
         let cmd = egui::Modifiers::COMMAND;
         let key = |m, k| widgets::shortcut(&ctx, m, k);
-        let all = |f: Flag| sel.iter().all(|&i| self.frames[i].sc.flag == f);
+        let all = |f: Flag| sel.iter().all(|&i| self.session.frames[i].sc.flag == f);
         let (picked, rejected) = (all(Flag::Pick), all(Flag::Reject));
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(
@@ -117,7 +120,10 @@ impl NlpApp {
         )
         .clicked()
         {
-            self.set_flag(&sel, if picked { Flag::None } else { Flag::Pick });
+            self.dispatch(Action::SetFlag {
+                indices: sel.clone(),
+                flag: if picked { Flag::None } else { Flag::Pick },
+            });
         }
         if bar_icon(
             ui,
@@ -130,7 +136,10 @@ impl NlpApp {
         )
         .clicked()
         {
-            self.set_flag(&sel, if rejected { Flag::None } else { Flag::Reject });
+            self.dispatch(Action::SetFlag {
+                indices: sel.clone(),
+                flag: if rejected { Flag::None } else { Flag::Reject },
+            });
         }
         divider(ui);
         let left = format!("Rotate left ({})", key(cmd, egui::Key::OpenBracket));
@@ -140,14 +149,20 @@ impl NlpApp {
         })
         .clicked()
         {
-            self.rotate_frames(&sel, false);
+            self.dispatch(Action::RotateFrames {
+                indices: sel.clone(),
+                clockwise: false,
+            });
         }
         if bar_icon(ui, &right, false, |p, r, c| {
             widgets::paint_icon(p, r.shrink(5.0), Icon::RotateRight, c)
         })
         .clicked()
         {
-            self.rotate_frames(&sel, true);
+            self.dispatch(Action::RotateFrames {
+                indices: sel.clone(),
+                clockwise: true,
+            });
         }
         divider(ui);
         if ui
@@ -155,7 +170,7 @@ impl NlpApp {
             .on_hover_text("Clear the selection (Esc)")
             .clicked()
         {
-            self.selected.clear();
+            self.dispatch(Action::ClearSelection);
         }
         divider(ui);
         ui.label(

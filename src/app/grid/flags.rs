@@ -1,5 +1,5 @@
-//! Pick / reject marks: the flag state changes, their keys, and the
-//! hover buttons and header icons that set them.
+//! Pick / reject marks: their keys, and the hover buttons and header
+//! icons that set them.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, pos2, vec2};
 
@@ -8,44 +8,6 @@ use super::{CellAction, FLAG_SIZE, FLAG_TARGET, HEADER_H, NUMBER_W, NlpApp};
 use crate::engine::sidecar::Flag;
 
 impl NlpApp {
-    /// Mark frames as picked, rejected or neither (as one undo-free step:
-    /// flags are not edits).
-    pub fn set_flag(&mut self, idx: &[usize], flag: Flag) {
-        for &i in idx {
-            if self.frames[i].sc.flag != flag {
-                self.frames[i].sc.flag = flag;
-                self.frames[i].dirty_since = Some(self.time);
-            }
-        }
-    }
-
-    /// Flag the selection from the keyboard. Where the filter then hides it,
-    /// move on to the next frame on show, so culling carries on without a click.
-    pub fn flag_selection(&mut self, flag: Flag) {
-        let idx = self.sel_vec();
-        let before = self.shown_frames();
-        self.set_flag(&idx, flag);
-        let after = self.shown_frames();
-        if idx.is_empty() || idx.iter().any(|i| after.contains(i)) {
-            return;
-        }
-        let last = idx
-            .iter()
-            .filter_map(|i| before.iter().position(|b| b == i))
-            .max();
-        let next = last.and_then(|k| {
-            let later = before[k + 1..].iter().find(|b| after.contains(b));
-            later.or(before[..k].iter().rev().find(|b| after.contains(b)))
-        });
-        self.selected.clear();
-        self.active = next.copied();
-        if let Some(&n) = next {
-            self.selected.insert(n);
-            self.anchor = Some(n);
-            self.grid.scroll_to = Some(n);
-        }
-    }
-
     /// P / X / U pressed this frame.
     pub fn flag_key(ctx: &egui::Context) -> Option<Flag> {
         ctx.input(|i| {

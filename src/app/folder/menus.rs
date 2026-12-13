@@ -5,13 +5,14 @@ use eframe::egui::{self, RichText};
 
 use super::super::NlpApp;
 use super::super::widgets::{self, theme};
+use crate::session::{Action, RollPass};
 
 impl NlpApp {
     pub(super) fn folder_more_menu(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        shown: &[usize],
+        _shown: &[usize],
         scope: &[usize],
         convert_targets: &[usize],
         converted: bool,
@@ -30,27 +31,27 @@ impl NlpApp {
             .add(egui::Button::new("Select all").shortcut_text(key_text(cmd, egui::Key::A)))
             .clicked()
         {
-            self.selected = shown.iter().copied().collect();
+            self.dispatch(Action::SelectAllShown);
         }
         if ui
             .add_enabled(
-                self.selected.len() == 1,
+                self.session.selected.len() == 1,
                 egui::Button::new("Copy settings").shortcut_text(key_text(cmd, egui::Key::C)),
             )
             .on_disabled_hover_text("Select one frame to copy from")
             .clicked()
         {
-            self.copy_settings();
+            self.dispatch(Action::CopySettings);
         }
         if ui
             .add_enabled(
-                self.clipboard.is_some() && !self.selected.is_empty(),
+                self.session.clipboard.is_some() && !self.session.selected.is_empty(),
                 egui::Button::new("Paste settings").shortcut_text(key_text(cmd, egui::Key::V)),
             )
             .on_disabled_hover_text("Copy a frame's settings, then select where to paste them")
             .clicked()
         {
-            self.paste_settings();
+            self.dispatch(Action::PasteSettings);
         }
         ui.separator();
         if ui
@@ -67,7 +68,7 @@ impl NlpApp {
             )
             .clicked()
         {
-            self.open_convert_for(convert_targets.to_vec());
+            self.dispatch(Action::OpenConvertFor(convert_targets.to_vec()));
         }
         if ui
             .add_enabled(!scope.is_empty(), egui::Button::new("Contact sheet"))
@@ -76,7 +77,7 @@ impl NlpApp {
             )
             .clicked()
         {
-            self.make_contact_sheet(scope.to_vec());
+            self.dispatch(Action::MakeContactSheet(scope.to_vec()));
         }
         ui.separator();
         let mut neg = self.grid.negatives;
@@ -112,11 +113,16 @@ impl NlpApp {
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     // Left: what's selected and what to do with it, or a hint.
-                    if !self.selected.is_empty() {
+                    if !self.session.selected.is_empty() {
                         self.selection_strip_ui(ui);
-                    } else if !self.frames.is_empty() {
-                        let waiting = self.frames.iter().filter(|f| !f.sc.is_converted()).count();
-                        let hint = if waiting > 0 && !self.auto_busy() {
+                    } else if !self.session.frames.is_empty() {
+                        let waiting = self
+                            .session
+                            .frames
+                            .iter()
+                            .filter(|f| !f.sc.is_converted())
+                            .count();
+                        let hint = if waiting > 0 && !self.session.auto_busy() {
                             format!("{waiting} not converted · Space to preview · ? for shortcuts")
                         } else {
                             "Space to preview · ? for shortcuts".to_string()
@@ -130,18 +136,18 @@ impl NlpApp {
                         widgets::mini_slider(ui, &mut self.thumb_size, 110.0..=340.0, 90.0)
                             .on_hover_text("Thumbnail size");
                         ui.label(tiny("Size"));
-                        let conv = self.auto.progress;
-                        if self.auto_busy() || conv.running() {
+                        let conv = self.session.auto.progress;
+                        if self.session.auto_busy() || conv.running() {
                             ui.add_space(12.0);
-                            if self.auto_pending()
+                            if self.session.auto_pending()
                                 && ui
                                     .add(egui::Button::new(tiny("Stop")).frame(false))
                                     .on_hover_text("Stop converting new frames by themselves")
                                     .clicked()
                             {
-                                self.stop_auto();
+                                self.dispatch(Action::StopAuto);
                             }
-                            let label = if self.auto.roll_pass == super::auto::RollPass::Running {
+                            let label = if self.session.auto.roll_pass == RollPass::Running {
                                 "Balancing the roll…".to_string()
                             } else {
                                 format!(
@@ -158,7 +164,7 @@ impl NlpApp {
                             );
                             ui.label(RichText::new(label).small().color(theme::MUTED));
                         }
-                        let ex = self.export_progress;
+                        let ex = self.session.export_progress;
                         if ex.running() {
                             ui.add_space(12.0);
                             ui.add(

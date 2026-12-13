@@ -1,0 +1,200 @@
+//! User actions forwarded from the UI layer into [`Session`].
+//!
+//! UI widgets translate clicks, drags, menus, and keyboard shortcuts into
+//! [`Action`] values and dispatch them through [`Session::dispatch`].
+
+use std::path::PathBuf;
+
+use crate::engine::settings::{ExportSettings, Settings, Source};
+use crate::engine::sidecar::{Flag, RollInfo};
+
+use super::Session;
+use super::jobs::ConvertItem;
+use super::types::{ConvertDialog, GridFilter};
+
+/// High-level user intent handled by [`Session`].
+pub enum Action {
+    // ---- Library & navigation ---------------------------------------------
+    OpenFolder(PathBuf),
+    OpenFiles(Vec<PathBuf>),
+    OpenDropped(Vec<PathBuf>),
+    CloseToProjects,
+    ShowProjects,
+
+    // ---- Selection & culling ----------------------------------------------
+    SetFilter(GridFilter),
+    SelectAllShown,
+    ClearSelection,
+    SetFlag {
+        indices: Vec<usize>,
+        flag: Flag,
+    },
+    FlagSelection(Flag),
+
+    // ---- Batch edits & history --------------------------------------------
+    CopySettings,
+    PasteSettings,
+    PasteSettingsTo(Vec<usize>),
+    PasteEditTo {
+        indices: Vec<usize>,
+        settings: Settings,
+    },
+    RotateFrames {
+        indices: Vec<usize>,
+        clockwise: bool,
+    },
+    DetectFrames(Vec<usize>),
+    Undo,
+    Redo,
+    UndoFrame(PathBuf),
+    RedoFrame(PathBuf),
+
+    // ---- Conversion & auto ------------------------------------------------
+    OpenConvertDialog {
+        targets: Vec<usize>,
+        as_roll: bool,
+    },
+    OpenConvertFor(Vec<usize>),
+    ConfirmConvertDialog(ConvertDialog),
+    ContinueExposureVariance(Vec<ConvertItem>),
+    Convert {
+        indices: Vec<usize>,
+        as_roll: bool,
+    },
+    Unconvert(Vec<usize>),
+    StopAuto,
+    DismissExposureNote,
+    SetRollSource(Source),
+    MakeContactSheet(Vec<usize>),
+
+    // ---- Export -----------------------------------------------------------
+    OpenExportDialog(Vec<usize>),
+    ConfirmExport {
+        targets: Vec<usize>,
+        settings: ExportSettings,
+    },
+    SetExportDir(Option<PathBuf>),
+
+    // ---- Roll & projects --------------------------------------------------
+    OpenRollDialog {
+        dir: PathBuf,
+        new: bool,
+    },
+    ConfirmRollDialog {
+        dir: PathBuf,
+        info: RollInfo,
+        source: Option<Source>,
+    },
+    DismissNewRollDialog(PathBuf),
+    SaveRollInfo {
+        dir: PathBuf,
+        info: RollInfo,
+    },
+    RemoveProject(PathBuf),
+    RelocateProject {
+        old: PathBuf,
+        new: PathBuf,
+    },
+    RequestRollCover(PathBuf),
+
+    // ---- Editor -----------------------------------------------------------
+    OpenEditor {
+        index: usize,
+        retry_if_failed: bool,
+    },
+    LeaveEditor,
+    GotoFrame {
+        current: usize,
+        delta: isize,
+    },
+    FlipFrameHorizontal(usize),
+    RotateFrame {
+        index: usize,
+        clockwise: bool,
+    },
+    FlagFrame {
+        index: usize,
+        flag: Flag,
+    },
+    FrameMetadataChanged(usize),
+    ApplyMetadataToRoll(usize),
+    SaveAll,
+}
+
+impl Session {
+    /// Execute a user action against session state.
+    pub fn dispatch(&mut self, action: Action) {
+        match action {
+            Action::OpenFolder(dir) => self.open_folder(&dir),
+            Action::OpenFiles(files) => self.open_files(files),
+            Action::OpenDropped(dropped) => self.open_dropped(dropped),
+            Action::CloseToProjects => self.close_to_projects(),
+            Action::ShowProjects => self.show_projects(),
+
+            Action::SetFilter(filter) => self.filter = filter,
+            Action::SelectAllShown => self.select_all_shown(),
+            Action::ClearSelection => self.clear_selection(),
+            Action::SetFlag { indices, flag } => self.set_flag(&indices, flag),
+            Action::FlagSelection(flag) => self.flag_selection(flag),
+
+            Action::CopySettings => self.copy_settings(),
+            Action::PasteSettings => self.paste_settings(),
+            Action::PasteSettingsTo(indices) => self.paste_settings_to(indices),
+            Action::PasteEditTo { indices, settings } => self.paste_edit_to(indices, &settings),
+            Action::RotateFrames { indices, clockwise } => self.rotate_frames(&indices, clockwise),
+            Action::DetectFrames(indices) => self.detect_frames(&indices),
+            Action::Undo => {
+                self.history_step(true);
+            }
+            Action::Redo => {
+                self.history_step(false);
+            }
+            Action::UndoFrame(path) => {
+                self.history_step_for(&path, true);
+            }
+            Action::RedoFrame(path) => {
+                self.history_step_for(&path, false);
+            }
+
+            Action::OpenConvertDialog { targets, as_roll } => {
+                self.open_convert_dialog(targets, as_roll)
+            }
+            Action::OpenConvertFor(targets) => self.open_convert_for(targets),
+            Action::ConfirmConvertDialog(dialog) => self.confirm_convert_dialog(dialog),
+            Action::ContinueExposureVariance(items) => self.continue_exposure_variance(items),
+            Action::Convert { indices, as_roll } => self.convert(indices, as_roll),
+            Action::Unconvert(indices) => self.unconvert(&indices),
+            Action::StopAuto => self.stop_auto(),
+            Action::DismissExposureNote => self.auto.exposure_note = None,
+            Action::SetRollSource(source) => self.set_roll_source(source),
+            Action::MakeContactSheet(indices) => self.make_contact_sheet(indices),
+
+            Action::OpenExportDialog(targets) => self.open_export_dialog(targets),
+            Action::ConfirmExport { targets, settings } => self.confirm_export(targets, settings),
+            Action::SetExportDir(dir) => self.set_export_dir(dir),
+
+            Action::OpenRollDialog { dir, new } => self.open_roll_dialog(&dir, new),
+            Action::ConfirmRollDialog { dir, info, source } => {
+                self.confirm_roll_dialog(dir, info, source)
+            }
+            Action::DismissNewRollDialog(dir) => self.dismiss_new_roll_dialog(&dir),
+            Action::SaveRollInfo { dir, info } => self.save_roll_info(&dir, info),
+            Action::RemoveProject(dir) => self.remove_project(&dir),
+            Action::RelocateProject { old, new } => self.relocate_project(&old, &new),
+            Action::RequestRollCover(dir) => self.request_cover(&dir),
+
+            Action::OpenEditor {
+                index,
+                retry_if_failed,
+            } => self.open_editor(index, retry_if_failed),
+            Action::LeaveEditor => self.leave_editor(),
+            Action::GotoFrame { current, delta } => self.goto_frame(current, delta),
+            Action::FlipFrameHorizontal(i) => self.flip_frame_horizontal(i),
+            Action::RotateFrame { index, clockwise } => self.rotate_frame(index, clockwise),
+            Action::FlagFrame { index, flag } => self.flag_frame_with_toast(index, flag),
+            Action::FrameMetadataChanged(i) => self.on_frame_metadata_changed(i),
+            Action::ApplyMetadataToRoll(i) => self.apply_metadata_to_roll(i),
+            Action::SaveAll => self.save_all(),
+        }
+    }
+}

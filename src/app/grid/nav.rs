@@ -26,9 +26,10 @@ impl NlpApp {
         }
         let cells = &self.grid.cells;
         let cur = self
+            .session
             .active
-            .filter(|i| self.selected.contains(i))
-            .or(self.selected.last().copied())
+            .filter(|i| self.session.selected.contains(i))
+            .or(self.session.selected.last().copied())
             .and_then(|i| cells.iter().position(|c| c.idx == i));
         let next = match cur {
             None => 0,
@@ -60,21 +61,21 @@ impl NlpApp {
         };
         let next = cells[next].idx;
         if shift {
-            let a = self.anchor.unwrap_or(next);
+            let a = self.session.anchor.unwrap_or(next);
             let (pa, pn) = (
                 cells.iter().position(|c| c.idx == a).unwrap_or(0),
                 cells.iter().position(|c| c.idx == next).unwrap_or(0),
             );
-            self.selected = cells[pa.min(pn)..=pa.max(pn)]
+            self.session.selected = cells[pa.min(pn)..=pa.max(pn)]
                 .iter()
                 .map(|c| c.idx)
                 .collect();
         } else {
-            self.selected.clear();
-            self.selected.insert(next);
-            self.anchor = Some(next);
+            self.session.selected.clear();
+            self.session.selected.insert(next);
+            self.session.anchor = Some(next);
         }
-        self.active = Some(next);
+        self.session.active = Some(next);
         self.grid.scroll_to = Some(next);
     }
 }

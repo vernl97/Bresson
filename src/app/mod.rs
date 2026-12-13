@@ -1,246 +1,211 @@
 //! NLP Studio GUI: a Folder View for browsing / batch-editing a set of scans
 //! and an Editor View for fine-tuning a single frame.
 
-mod auto;
 mod convert_dialog;
 mod editor;
 mod export_dialog;
 mod folder;
-mod frame;
 mod gpu;
 mod grid;
-mod history;
-mod jobs;
 mod picker;
 mod quicklook;
 mod roll;
 mod shortcuts;
 #[cfg(test)]
 mod tests;
+mod textures;
 mod widgets;
 
-mod convert;
-mod export;
-mod proxy;
-mod results;
-mod session;
-
-use std::collections::{BTreeSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui;
 
-use crate::engine::settings::{ExportSettings, Settings};
-use crate::engine::sidecar::{self, Defaults};
-use jobs::{JobResult, Jobs};
+use crate::session::{Action, Session, SessionEvent, Wake};
 
-pub use frame::{Frame, Progress, ProxyState, Screen, THUMB_SIZE, Toast, View};
+#[cfg(test)]
+pub use crate::session::Frame;
+pub use crate::session::{ProxyState, Screen, View};
+pub use textures::{TextureStore, from_rendered_image};
 
 pub struct NlpApp {
-    pub view: View,
-    pub folder: Option<PathBuf>,
-    pub frames: Vec<Frame>,
-    pub selected: BTreeSet<usize>,
-    pub anchor: Option<usize>,
-    pub active: Option<usize>,
-    pub jobs: Jobs,
-    pub defaults: Defaults,
-    pub clipboard: Option<Settings>,
+    pub session: Session,
+    pub textures: TextureStore,
     pub editor: editor::Editor,
-    pub toasts: Vec<Toast>,
     /// The keyboard shortcut sheet is showing.
     pub shortcuts_open: bool,
-    /// Exports sent and finished, for the progress bar.
-    pub export_progress: Progress,
-    /// Exports waiting for a free slot on the pool: `(frame, target, settings)`.
-    pub export_queue: VecDeque<(PathBuf, PathBuf, ExportSettings)>,
-    /// Exports on the pool now, capped so their peak memory fits.
-    pub exports_running: usize,
     pub thumb_size: f32,
-    /// Grid filter, quick look and the other grid view state.
-    pub grid: folder::GridState,
-    pub time: f64,
-    /// Opened as a lone image: "back" returns to the welcome screen.
-    pub single_mode: bool,
-    pub export_targets: Option<Vec<usize>>,
-    /// Open "Convert" dialog: the conversion options before analysis runs.
-    pub convert_dialog: Option<convert_dialog::ConvertDialog>,
-    /// A roll conversion paused because its frames' exposures differ by
-    /// more than 1 EV: the frames and the spread.
-    pub exposure_prompt: Option<(Vec<jobs::ConvertItem>, f64)>,
+    /// Grid view state: quick look, negatives and the visible frames.
+    pub grid: grid::GridUi,
     /// Name being typed for a new export preset.
     pub preset_draft: Option<String>,
-    /// Roll info, its dialog and the Projects screen.
-    pub roll: roll::RollState,
     /// The editor preview is drawn on the GPU (wgpu available).
     pub gpu: bool,
-    /// Conversions and exports the app runs by itself.
-    pub auto: auto::AutoState,
-    /// Undo / redo of settings edits, editor and grid alike.
-    pub history: history::History,
 }
 
 impl NlpApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
         widgets::theme::apply(&cc.egui_ctx);
-        let mut defaults = sidecar::load_defaults();
-        // Temp rolls that are gone (older test runs) don't belong in Projects.
-        let tmp = std::env::temp_dir();
-        defaults
-            .projects
-            .retain(|p| p.is_dir() || !p.starts_with(&tmp));
-        if defaults.projects.is_empty()
-            && let Some(last) = defaults.last_folder.clone().filter(|p| p.is_dir())
-        {
-            sidecar::remember_project(&mut defaults, &last);
-        }
+        let wake_ctx = cc.egui_ctx.clone();
+        let wake: Wake = Arc::new(move || wake_ctx.request_repaint());
+        let session = Session::new(wake, open);
         let mut app = Self {
-            view: View::Folder,
-            folder: None,
-            frames: Vec::new(),
-            selected: BTreeSet::new(),
-            anchor: None,
-            active: None,
-            jobs: Jobs::new(cc.egui_ctx.clone()),
-            defaults,
-            clipboard: None,
+            session,
+            textures: TextureStore::default(),
             editor: editor::Editor::default(),
-            toasts: Vec::new(),
             shortcuts_open: false,
-            export_progress: Progress::default(),
-            export_queue: VecDeque::new(),
-            exports_running: 0,
             thumb_size: 180.0,
             grid: Default::default(),
-            time: 0.0,
-            single_mode: false,
-            export_targets: None,
-            convert_dialog: None,
-            auto: Default::default(),
-            history: Default::default(),
-            exposure_prompt: None,
             preset_draft: None,
-            roll: Default::default(),
             gpu: gpu::install(cc),
         };
-        if open.is_none() {
-            app.show_projects();
-        }
-        if let Some(p) = open {
-            if p.is_dir() {
-                app.open_folder(&p);
-            } else if p.is_file() {
-                app.open_files(vec![p]);
-            }
-        }
+        app.sync_events();
         app
     }
 
-    pub fn screen(&self) -> Screen {
-        if self.view == View::Editor {
-            return Screen::Editor;
+    pub fn dispatch(&mut self, action: Action) {
+        self.session.dispatch(action);
+        self.sync_events();
+    }
+
+    pub fn sync_events(&mut self) {
+        for event in self.session.take_events() {
+            match event {
+                SessionEvent::ThumbRendered {
+                    path,
+                    negative,
+                    image,
+                } => self.textures.queue_thumb(path, negative, image),
+                SessionEvent::ClearNegativeThumb { path } => {
+                    self.textures.clear_neg_thumb(&path);
+                }
+                SessionEvent::RollCoverRendered { dir, frames } => {
+                    self.textures.queue_roll_cover(dir, frames);
+                }
+                SessionEvent::ClearRollCover { dir } => {
+                    self.textures.clear_roll_cover(&dir);
+                }
+                SessionEvent::ClearAllRollCovers => {
+                    self.textures.clear_all_roll_covers();
+                }
+                SessionEvent::EditorOpened { path, retry_load } => {
+                    if retry_load {
+                        self.editor.image = ProxyState::Loading;
+                    } else {
+                        self.editor.load(&path);
+                    }
+                }
+                SessionEvent::EditorImageLoaded { path, result } => {
+                    if self.editor.path.as_ref() == Some(&path) {
+                        match result {
+                            Ok(src) => {
+                                self.editor.image = ProxyState::Ready(src);
+                                self.editor.invalidate();
+                            }
+                            Err(e) => {
+                                self.editor.image = ProxyState::Failed(e);
+                            }
+                        }
+                    }
+                }
+                SessionEvent::EditorCommitted { path } => {
+                    if self.editor.path.as_ref() == Some(&path) {
+                        self.editor.invalidate();
+                    }
+                }
+                SessionEvent::EditorClosed { reset } => {
+                    if reset {
+                        self.editor = editor::Editor::default();
+                    } else {
+                        self.editor.close_tool();
+                    }
+                }
+                SessionEvent::InvalidateEditor => self.editor.invalidate(),
+                SessionEvent::ScrollGridTo(i) => self.grid.scroll_to = Some(i),
+                SessionEvent::ResetGridForRoll => self.grid.reset_for_roll(),
+                SessionEvent::ClearAllFrameTextures => self.textures.clear_all_frames(),
+            }
         }
-        // An open roll shows its (maybe still empty) grid, so its Scan button is reachable.
-        let open_roll = self.folder.is_some() && !self.single_mode && !self.roll.projects_open;
-        if !self.frames.is_empty() || open_roll {
-            Screen::Roll
-        } else if self.roll.projects_open && !self.defaults.projects.is_empty() {
-            Screen::Projects
-        } else {
-            Screen::Welcome
-        }
+    }
+
+    pub fn apply_events(&mut self, ctx: &egui::Context) {
+        self.sync_events();
+        self.textures.flush(ctx);
     }
 
     /// A modal dialog is up: the keyboard shortcuts of the screen under it
     /// wait. Every modal belongs here.
     pub fn modal_open(&self) -> bool {
-        self.shortcuts_open
-            || self.export_targets.is_some()
-            || self.convert_dialog.is_some()
-            || self.exposure_prompt.is_some()
-            || self.roll.dialog.is_some()
-            || self.editor.film_open
+        self.shortcuts_open || self.editor.film_open || self.session.has_modal()
     }
-
-    pub fn toast(&mut self, text: impl Into<String>, error: bool) {
-        let until = self.time + if error { 8.0 } else { 4.0 };
-        self.toasts.push(Toast {
-            text: text.into(),
-            until,
-            error,
-            reveal: None,
-        });
-    }
-
-    /// Report a file that couldn't be read. Failures arriving together
-    /// share one toast instead of one each.
-    fn read_failed(&mut self, name: String) {
-        let until = self.time + 8.0;
-        self.auto.read_failures.push(name);
-        let names = &self.auto.read_failures;
-        let text = match names.len() {
-            1 => format!("Couldn't read {}", names[0]),
-            n => format!("Couldn't read {n} files: {}", names.join(", ")),
-        };
-        let live = self
-            .toasts
-            .iter_mut()
-            .find(|t| t.error && t.text.starts_with("Couldn't read"));
-        match live {
-            Some(t) => (t.text, t.until) = (text, until),
-            None => self.toasts.push(Toast {
-                text,
-                until,
-                error: true,
-                reveal: None,
-            }),
-        }
-    }
-
-    // ---- library --------------------------------------------------------------
-
-    // ---- conversion -----------------------------------------------------------
-
-    // ---- export -------------------------------------------------------------------
-
-    // ---- job results ------------------------------------------------------------
 
     pub fn open_editor(&mut self, i: usize) {
-        self.active = Some(i);
-        if !self.selected.contains(&i) {
-            self.selected.clear();
-            self.selected.insert(i);
-        }
-        let path = self.frames[i].path.clone();
-        if self.editor.path.as_ref() != Some(&path) {
-            self.editor.load(&path, self.frames[i].sc.settings.clone());
-            self.load_editor_image(i);
-        } else if self.editor.load_error().is_some() {
-            // It failed last time (a network folder that was away, say): try again.
-            self.load_editor_image(i);
-        }
-        self.request_proxy(i);
-        self.view = View::Editor;
+        let retry_if_failed = self.editor.path.as_ref()
+            == self.session.frames.get(i).map(|f| &f.path)
+            && self.editor.load_error().is_some();
+        self.dispatch(Action::OpenEditor {
+            index: i,
+            retry_if_failed,
+        });
     }
 
-    /// Decode frame `i`'s editor preview in the background.
-    pub fn load_editor_image(&mut self, i: usize) {
-        self.editor.image = ProxyState::Loading;
-        let p = self.frames[i].path.clone();
-        self.jobs.spawn(move || {
-            let result = jobs::load_editor(&p)
-                .map(Arc::new)
-                .map_err(|e| format!("{e:#}"));
-            JobResult::Editor { path: p, result }
-        });
+    /// One chooser for files or a folder (welcome screen).
+    pub fn choose_anything(&mut self) {
+        let start = self
+            .session
+            .folder
+            .clone()
+            .or_else(|| self.session.defaults.last_folder.clone());
+        let picked = picker::pick_files_or_folder(start.as_deref());
+        if let Some(dir) = picked.iter().find(|p| p.is_dir()).cloned() {
+            self.dispatch(Action::OpenFolder(dir));
+        } else if !picked.is_empty() {
+            self.dispatch(Action::OpenFiles(picked));
+        }
+    }
+
+    pub fn choose_files(&mut self) {
+        let start = self
+            .session
+            .folder
+            .clone()
+            .or_else(|| self.session.defaults.last_folder.clone());
+        let files = picker::pick_files(start.as_deref());
+        if !files.is_empty() {
+            self.dispatch(Action::OpenFiles(files));
+        }
+    }
+
+    pub fn choose_folder(&mut self) {
+        let start = self
+            .session
+            .folder
+            .clone()
+            .or_else(|| self.session.defaults.last_folder.clone());
+        if let Some(p) = picker::pick_folder(start.as_deref(), Some("Open")) {
+            self.dispatch(Action::OpenFolder(p));
+        }
+    }
+
+    /// Choose or create a folder and open it as a roll: its empty grid is
+    /// where the Scan button lives.
+    pub fn choose_new_roll(&mut self) {
+        let start = self
+            .session
+            .defaults
+            .last_folder
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        if let Some(dir) = picker::pick_folder(start.as_deref(), Some(picker::NEW_ROLL_PROMPT)) {
+            self.dispatch(Action::OpenFolder(dir));
+        }
     }
 
     fn toasts_ui(&mut self, ctx: &egui::Context) {
         use widgets::theme;
-        let now = self.time;
-        self.toasts.retain(|t| t.until > now);
-        if self.toasts.is_empty() {
+        self.session.prune_toasts();
+        if self.session.toasts.is_empty() {
             return;
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
@@ -249,9 +214,9 @@ impl NlpApp {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    let n = self.toasts.len();
+                    let n = self.session.toasts.len();
                     let mut reveal = None;
-                    for t in self.toasts.iter().skip(n.saturating_sub(3)) {
+                    for t in self.session.toasts.iter().skip(n.saturating_sub(3)) {
                         egui::Frame::new()
                             .fill(theme::SURFACE)
                             .stroke(egui::Stroke::new(1.0, theme::LINE))
@@ -322,7 +287,7 @@ pub fn to_color_image(px: &[[f32; 3]], w: usize, h: usize) -> egui::ColorImage {
 
 impl eframe::App for NlpApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.time = ctx.input(|i| i.time);
+        self.session.set_time(ctx.input(|i| i.time));
         // Drag & drop of a folder or image files anywhere in the window.
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -331,29 +296,21 @@ impl eframe::App for NlpApp {
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
-        if let Some(first) = dropped.first() {
-            if first.is_dir() {
-                let d = first.clone();
-                self.open_folder(&d);
-            } else {
-                self.open_files(dropped);
-            }
+        if !dropped.is_empty() {
+            self.dispatch(Action::OpenDropped(dropped));
         }
-        self.poll_jobs();
-        self.pump_proxies();
-        self.pump_exports();
-        self.auto_tick();
-        self.render_thumbs();
-        self.render_negative_thumbs(ctx);
-        self.autosave();
-        if self.jobs.busy() > 0 || self.auto.queued_since.is_some() {
+        let negatives = self.negatives_shown(ctx);
+        let visible = self.grid.visible.clone();
+        self.session.tick(&visible, negatives);
+        self.apply_events(ctx);
+        if self.session.needs_repaint() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        match self.screen() {
+        match self.session.screen() {
             Screen::Welcome => {
                 self.open_shortcut(&ctx);
                 self.welcome_ui(ui);
@@ -372,8 +329,7 @@ impl eframe::App for NlpApp {
         self.exposure_prompt_ui(&ctx);
         self.shortcuts_ui(&ctx);
         if ctx.input(|i| i.viewport().close_requested()) {
-            self.save_all();
-            sidecar::flush();
+            self.session.flush_on_close();
         }
     }
 }

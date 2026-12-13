@@ -1,47 +1,17 @@
 //! The roll dialog and its banner: naming a roll, its film stock and
 //! metadata, and saving `NLP/roll.json`.
 
-use std::path::{Path, PathBuf};
-
 use eframe::egui::{self, RichText};
 
 use super::*;
+use crate::engine::settings::Source;
+use crate::session::{Action, RollDialog};
 
 impl NlpApp {
-    /// Open the roll info dialog for `dir`, pre-filled from its `roll.json`.
-    pub(crate) fn open_roll_dialog(&mut self, dir: &Path, new: bool) {
-        let info = self.roll.info.clone().unwrap_or_else(|| RollInfo {
-            name: folder_name(dir),
-            ..Default::default()
-        });
-        let source = self
-            .main_source()
-            .filter(|_| self.folder.as_deref() == Some(dir));
-        self.roll.dialog = Some(RollDialog {
-            dir: dir.to_path_buf(),
-            info,
-            new,
-            source,
-        });
-    }
-
-    /// Show the "New roll" banner for a folder opened for the first time.
-    pub(crate) fn offer_new_roll(&mut self, dir: &Path) {
-        self.roll.banner = Some(RollDialog {
-            dir: dir.to_path_buf(),
-            info: RollInfo {
-                name: folder_name(dir),
-                ..Default::default()
-            },
-            new: true,
-            source: None,
-        });
-    }
-
     /// The "New roll" banner: the film stock inline, the rest in the
     /// roll dialog. Dismissing it keeps the folder name as the roll name.
     pub(crate) fn roll_banner_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(mut d) = self.roll.banner.take() else {
+        let Some(mut d) = self.session.roll.banner.take() else {
             return;
         };
         let (mut save, mut more, mut dismiss) = (false, false, false);
@@ -97,78 +67,16 @@ impl NlpApp {
             });
         if save || dismiss {
             let RollDialog { dir, info, .. } = d;
-            self.save_roll_info(&dir, info);
+            self.dispatch(Action::SaveRollInfo { dir, info });
         } else if more {
-            self.roll.dialog = Some(d);
+            self.session.roll.dialog = Some(d);
         } else {
-            self.roll.banner = Some(d);
+            self.session.roll.banner = Some(d);
         }
-    }
-
-    /// The open roll's custom export folder.
-    pub(crate) fn roll_export_dir(&self) -> Option<PathBuf> {
-        self.roll.info.as_ref().and_then(|r| r.export_dir.clone())
-    }
-
-    /// Remember a custom export folder (`None`: next to the scans), with
-    /// the roll when a folder is open, else as the app default.
-    pub(crate) fn set_export_dir(&mut self, dir: Option<PathBuf>) {
-        match self.folder.clone().filter(|_| !self.single_mode) {
-            Some(f) => {
-                let mut info = self.roll.info.clone().unwrap_or_else(|| RollInfo {
-                    name: folder_name(&f),
-                    ..Default::default()
-                });
-                info.export_dir = dir;
-                self.save_roll_info(&f, info);
-                self.defaults.export.output_dir = None;
-            }
-            None => self.defaults.export.output_dir = dir,
-        }
-        let _ = sidecar::save_defaults(&self.defaults);
-    }
-
-    /// Write the roll info and give it to frames without film details of their own.
-    pub(crate) fn save_roll_info(&mut self, dir: &Path, mut info: RollInfo) {
-        if info.created == 0 {
-            info.created = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-        }
-        if let Err(e) = sidecar::save_roll_info(dir, &info) {
-            self.toast(format!("Could not save roll info: {e}"), true);
-            return;
-        }
-        let old = self
-            .roll
-            .info
-            .as_ref()
-            .map(|r| r.metadata.clone())
-            .unwrap_or_default();
-        // A stock from the list also selects that film's crosstalk matrix.
-        let crosstalk = (info.metadata.film_stock != old.film_stock)
-            .then(|| crate::engine::presets::crosstalk_id_for_stock(&info.metadata.film_stock))
-            .flatten();
-        for f in &mut self.frames {
-            if f.sc.metadata == FilmMetadata::default() || f.sc.metadata == old {
-                f.sc.metadata = info.metadata.clone();
-                f.dirty_since = Some(self.time);
-                if let Some(id) = crosstalk {
-                    f.sc.settings.crosstalk = id.to_string();
-                    f.thumb_dirty = true;
-                }
-            }
-        }
-        if crosstalk.is_some() {
-            // The frame open in the editor re-prepares with the new matrix.
-            self.editor.invalidate();
-        }
-        self.roll.covers.remove(dir);
-        self.roll.info = Some(info);
     }
 
     pub(crate) fn roll_dialog_ui(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.roll.dialog.take() else {
+        let Some(mut d) = self.session.roll.dialog.take() else {
             return;
         };
         let mut save = false;
@@ -232,21 +140,14 @@ impl NlpApp {
             let RollDialog {
                 dir, info, source, ..
             } = d;
-            self.save_roll_info(&dir, info);
-            if let Some(source) = source.filter(|&s| Some(s) != self.main_source()) {
-                self.set_roll_source(source);
-            }
+            self.dispatch(Action::ConfirmRollDialog { dir, info, source });
         } else if close {
             // Skipping still writes the roll so the dialog doesn't come back.
             if d.new {
-                let info = RollInfo {
-                    name: folder_name(&d.dir),
-                    ..Default::default()
-                };
-                self.save_roll_info(&d.dir, info);
+                self.dispatch(Action::DismissNewRollDialog(d.dir));
             }
         } else {
-            self.roll.dialog = Some(d);
+            self.session.roll.dialog = Some(d);
         }
     }
 }

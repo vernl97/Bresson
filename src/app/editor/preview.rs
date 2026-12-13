@@ -7,11 +7,11 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use eframe::egui::{self, Color32};
 
 use super::heal::SpotMap;
-use crate::app::jobs::Jobs;
 use crate::app::{NlpApp, gpu, to_color_image};
 use crate::engine::decode::{self, SourceImage};
 use crate::engine::pipeline::{self, Negative, Renderer};
 use crate::engine::settings::{AnalysisKey, BurnStroke, HealSpot, OutputSpace, Settings};
+use crate::session::jobs::Jobs;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct NegCacheKey {
@@ -369,13 +369,13 @@ impl NlpApp {
             return;
         }
         let s = self.preview_settings(i);
-        let base_s =
-            (self.editor.before || self.editor.split).then(|| self.baseline_settings(i, &s));
+        let base_s = (self.editor.before || self.editor.split)
+            .then(|| self.session.baseline_settings(i, &s));
         // `auto_base` costs ~18 ms on the editor source and depends only on its
         // pixels, so an unconverted frame reuses its estimate across preview
         // updates instead of recomputing it on every slider change.
         let (analysis_base, roll_base) = {
-            let f = &self.frames[i];
+            let f = &self.session.frames[i];
             (
                 f.sc.analysis.as_ref().map(|a| a.base),
                 f.is_roll().then(|| f.sc.roll.as_ref().unwrap().base),
@@ -384,7 +384,7 @@ impl NlpApp {
         let base = match analysis_base {
             Some(a) => a,
             None => {
-                let settings = &self.frames[i].sc.settings;
+                let settings = &self.session.frames[i].sc.settings;
                 let cache = &mut self.editor.preview.own_base;
                 pipeline::resolve_base_with(settings, roll_base, || {
                     if let Some((_, base)) =
@@ -398,7 +398,7 @@ impl NlpApp {
                 })
             }
         };
-        let f = &self.frames[i];
+        let f = &self.session.frames[i];
         // Dragging the angle re-straightens on every frame, so do it on a
         // small copy and redo it at full size once the drag ends.
         let low = dragging
@@ -408,7 +408,7 @@ impl NlpApp {
         let prep_src = self.editor.preview.prep_source(&src, low);
         self.editor
             .preview
-            .ensure_negative(&prep_src, &s, base, low, self.gpu, &self.jobs);
+            .ensure_negative(&prep_src, &s, base, low, self.gpu, &self.session.jobs);
 
         let full = self.editor.preview.neg.as_ref().unwrap();
         let small = self.editor.preview.neg_small.as_ref().unwrap().clone();
@@ -454,7 +454,7 @@ impl NlpApp {
                     let neg = small.clone();
                     let scale = scale.min(1.0);
                     let (w, h) = (neg.width, neg.height);
-                    self.jobs.spawn_detached(move || {
+                    self.session.jobs.spawn_detached(move || {
                         let px = r.render(&neg, scale);
                         let mut hist = [[0u32; 256]; 3];
                         for p in &px {
@@ -588,10 +588,10 @@ mod tests {
     use eframe::egui;
 
     use super::PreviewCache;
-    use crate::app::jobs::Jobs;
     use crate::engine::decode::SourceImage;
     use crate::engine::pipeline;
     use crate::engine::settings::Settings;
+    use crate::session::jobs::Jobs;
 
     /// A deterministic 64x48 source; `seed` picks different pixels.
     fn source(seed: usize) -> Arc<SourceImage> {
@@ -649,8 +649,7 @@ mod tests {
 
     #[test]
     fn first_negative_is_built_at_once() {
-        let ctx = egui::Context::default();
-        let jobs = Jobs::new(ctx.clone());
+        let jobs = Jobs::headless();
         let a = source(1);
         let s = Settings::default();
         let base = [0.9, 0.7, 0.5];
@@ -664,8 +663,7 @@ mod tests {
 
     #[test]
     fn a_new_image_never_shows_the_previous_one() {
-        let ctx = egui::Context::default();
-        let jobs = Jobs::new(ctx.clone());
+        let jobs = Jobs::headless();
         let a = source(1);
         let b = source(2);
         let s = Settings::default();
@@ -685,7 +683,7 @@ mod tests {
     #[test]
     fn same_image_rebuilds_on_the_pool() {
         let ctx = egui::Context::default();
-        let jobs = Jobs::new(ctx.clone());
+        let jobs = Jobs::headless();
         let a = source(1);
         let s = Settings::default();
         let base = [0.9, 0.7, 0.5];
@@ -712,7 +710,7 @@ mod tests {
     #[test]
     fn stale_rebuild_is_dropped() {
         let ctx = egui::Context::default();
-        let jobs = Jobs::new(ctx.clone());
+        let jobs = Jobs::headless();
         let a = source(1);
         let s = Settings::default();
         let base = [0.9, 0.7, 0.5];
@@ -758,7 +756,7 @@ mod tests {
     #[test]
     fn invalidate_on_same_settings_rebuilds() {
         let ctx = egui::Context::default();
-        let jobs = Jobs::new(ctx.clone());
+        let jobs = Jobs::headless();
         let a = source(1);
         let s = Settings::default();
         let base = [0.9, 0.7, 0.5];

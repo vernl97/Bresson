@@ -316,12 +316,16 @@ fn srgb_u8_lut() -> &'static [f32; 256] {
     })
 }
 
-/// 16-bit sRGB → linear, evaluated once.
+/// 16-bit sRGB → linear, evaluated once (heap-allocated so debug builds don't
+/// blow the stack constructing a 256 KB array by value).
 fn srgb_u16_lut() -> &'static [f32; 65536] {
-    static L: OnceLock<[f32; 65536]> = OnceLock::new();
+    static L: OnceLock<Box<[f32; 65536]>> = OnceLock::new();
     L.get_or_init(|| {
         let dec = color::srgb_decode_lut();
-        std::array::from_fn(|i| dec.get(i as f32 / 65535.0))
+        let v: Vec<f32> = (0..65536).map(|i| dec.get(i as f32 / 65535.0)).collect();
+        v.into_boxed_slice()
+            .try_into()
+            .expect("65536 entries for u16 LUT")
     })
 }
 

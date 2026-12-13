@@ -1,59 +1,20 @@
-//! Work the app does by itself: new frames are cropped and converted as
+//! Work the session does by itself: new frames are cropped and converted as
 //! their proxies load, then balanced together as a roll, and exports wait
 //! for their frame's conversion.
 
-use std::path::PathBuf;
+use crate::engine::settings::Source;
 
-use crate::engine::settings::{ExportSettings, Source};
-
+use super::Session;
+use super::events::SessionEvent;
 use super::jobs::{self, ConvertItem};
-use super::{NlpApp, ProxyState};
+use super::types::{AutoConvert, ProxyState, RollPass};
 
 /// Frames queued for longer than this are converted even if the batch
 /// isn't full.
 const BATCH_WAIT: f64 = 0.25;
 const BATCH_SIZE: usize = 8;
 
-#[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
-pub enum RollPass {
-    /// Waiting for every frame to load and convert on its own.
-    #[default]
-    Waiting,
-    Running,
-    Done,
-}
-
-/// Whether a frame converts by itself. A frame is in flight while its
-/// [`ConvertTicket`](super::ConvertTicket) is an automatic one.
-#[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
-pub enum AutoConvert {
-    /// Converted when the folder opened, or converted or unconverted by
-    /// hand: it waits for the user.
-    #[default]
-    Off,
-    /// Converts by itself once its proxy loads, and stays so afterwards: the
-    /// roll pass balances these frames together.
-    On,
-    /// On, and waiting for the next batch (`auto_tick`).
-    Queued,
-}
-
-#[derive(Default)]
-pub struct AutoState {
-    /// When the oldest frame now [`AutoConvert::Queued`] was queued.
-    pub queued_since: Option<f64>,
-    pub roll_pass: RollPass,
-    /// The roll pass ignored the exposure metadata: the frames' spread in EV.
-    pub exposure_note: Option<f64>,
-    /// Frames sent to conversion and come back, for the progress bar.
-    pub progress: super::Progress,
-    /// Files of this folder that couldn't be read, for the shared toast.
-    pub read_failures: Vec<String>,
-    /// Exports waiting for their frame to be converted: frame, target, settings.
-    pub export_waiting: Vec<(PathBuf, PathBuf, ExportSettings)>,
-}
-
-impl NlpApp {
+impl Session {
     /// Frames waiting for the next automatic batch.
     fn auto_queued(&self) -> Vec<usize> {
         (0..self.frames.len())
@@ -71,7 +32,7 @@ impl NlpApp {
                 .any(|f| f.auto == AutoConvert::Queued || f.convert_ticket.is_some_and(|t| t.auto))
     }
 
-    /// The app has work of its own lined up that Stop would cancel.
+    /// The session has work of its own lined up that Stop would cancel.
     pub fn auto_pending(&self) -> bool {
         self.auto.roll_pass == RollPass::Running
             || self.frames.iter().any(|f| f.auto == AutoConvert::Queued)
@@ -94,12 +55,7 @@ impl NlpApp {
     }
 
     /// Whether every frame the grid shows has its proxy (or failed to load).
-    fn visible_loaded(&self) -> bool {
-        let visible: Vec<usize> = self
-            .jobs
-            .ctx()
-            .data(|d| d.get_temp(eframe::egui::Id::new(super::folder::GRID_VISIBLE)))
-            .unwrap_or_default();
+    fn visible_loaded(&self, visible: &[usize]) -> bool {
         visible.iter().all(|&i| {
             self.frames
                 .get(i)
@@ -109,7 +65,7 @@ impl NlpApp {
 
     /// Run queued conversions in batches, then the roll pass once the
     /// whole folder has loaded.
-    pub fn auto_tick(&mut self) {
+    pub fn auto_tick(&mut self, visible: &[usize]) {
         if let Some(t) = self.auto.queued_since {
             let queued = self.auto_queued();
             let due = self.time - t > BATCH_WAIT || queued.len() >= BATCH_SIZE;
@@ -117,7 +73,7 @@ impl NlpApp {
             // screen load first.
             if queued.is_empty() {
                 self.auto.queued_since = None;
-            } else if due && self.visible_loaded() {
+            } else if due && self.visible_loaded(visible) {
                 self.auto.queued_since = None;
                 self.spawn_auto_convert(queued, false);
             }
@@ -229,7 +185,7 @@ impl NlpApp {
         }
         self.auto.roll_pass = RollPass::Waiting;
         self.auto.exposure_note = None;
-        self.editor.invalidate();
+        self.push_event(SessionEvent::InvalidateEditor);
     }
 
     /// A conversion of frame `i` came back after something made it stale. If

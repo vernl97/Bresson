@@ -3,9 +3,9 @@
 use eframe::egui;
 
 use super::canvas::ZoomReq;
-use super::{Pick, Tool, crop::Level, rotate_insets};
+use super::{Pick, Tool, crop::Level};
 use crate::app::NlpApp;
-use crate::engine::sidecar::Flag;
+use crate::session::Action;
 
 impl NlpApp {
     /// Returns true when the view changed and drawing should stop.
@@ -37,49 +37,46 @@ impl NlpApp {
             )
         });
         if copy {
-            self.copy_settings();
+            self.dispatch(Action::CopySettings);
         }
         if paste {
-            self.paste_settings_to(vec![i]);
+            self.dispatch(Action::PasteSettingsTo(vec![i]));
         }
         if sync {
-            self.paste_settings_to((0..self.frames.len()).collect());
+            self.dispatch(Action::PasteSettingsTo(
+                (0..self.session.frames.len()).collect(),
+            ));
         }
         if (rot_left || rot_right || flip) && self.editor.crop().is_some() {
             self.crop_transform(if flip { None } else { Some(rot_right) });
         } else if rot_left || rot_right || flip {
-            let s = &mut self.frames[i].sc.settings;
             if flip {
-                s.flip_h = !s.flip_h;
-                s.crop = [s.crop[2], s.crop[1], s.crop[0], s.crop[3]];
+                self.dispatch(Action::FlipFrameHorizontal(i));
             } else if rot_right {
-                s.rotation = (s.rotation + 1) % 4;
-                s.crop = rotate_insets(s.crop, true);
+                self.dispatch(Action::RotateFrame {
+                    index: i,
+                    clockwise: true,
+                });
             } else {
-                s.rotation = (s.rotation + 3) % 4;
-                s.crop = rotate_insets(s.crop, false);
+                self.dispatch(Action::RotateFrame {
+                    index: i,
+                    clockwise: false,
+                });
             }
-            self.mark_changed(i);
             self.editor.preview.dirty = true;
         }
         if export {
-            self.open_export_dialog(vec![i]);
+            self.dispatch(Action::OpenExportDialog(vec![i]));
         }
         if let Some(flag) = Self::flag_key(ctx) {
-            self.set_flag(&[i], flag);
-            let what = match flag {
-                Flag::Pick => "Picked",
-                Flag::Reject => "Rejected",
-                Flag::None => "Unflagged",
-            };
-            self.toast(format!("{what} {}", self.frames[i].name), false);
+            self.dispatch(Action::FlagFrame { index: i, flag });
         }
-        let path = self.frames[i].path.clone();
+        let path = self.session.frames[i].path.clone();
         if undo {
-            self.history_step_for(&path, true);
+            self.dispatch(Action::UndoFrame(path.clone()));
         }
         if redo {
-            self.history_step_for(&path, false);
+            self.dispatch(Action::RedoFrame(path));
         }
     }
 
@@ -192,16 +189,22 @@ impl NlpApp {
             } else if !matches!(self.editor.tool, Tool::None) {
                 self.editor.close_tool();
             } else {
-                self.leave_editor();
+                self.dispatch(Action::LeaveEditor);
                 return true;
             }
         }
         if left && self.editor.crop().is_none() {
-            self.goto(i, -1);
+            self.dispatch(Action::GotoFrame {
+                current: i,
+                delta: -1,
+            });
             return true;
         }
         if right && self.editor.crop().is_none() {
-            self.goto(i, 1);
+            self.dispatch(Action::GotoFrame {
+                current: i,
+                delta: 1,
+            });
             return true;
         }
         false

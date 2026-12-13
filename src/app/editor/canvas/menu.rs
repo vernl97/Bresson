@@ -2,7 +2,7 @@
 
 use eframe::egui;
 
-use super::super::{Pick, rotate_insets};
+use super::super::Pick;
 use super::ZoomReq;
 use super::sample;
 use crate::app::NlpApp;
@@ -10,13 +10,12 @@ use crate::app::widgets;
 use crate::engine::decode;
 use crate::engine::pipeline;
 use crate::engine::settings::{FilmBase, WbMode};
+use crate::session::Action;
 
 impl NlpApp {
     /// Right-click menu on the preview.
     pub(super) fn canvas_menu(&mut self, ui: &mut egui::Ui, i: usize) {
-        let before = self.frames[i].sc.settings.clone();
-        let mut s = before.clone();
-        let converted = self.frames[i].sc.is_converted();
+        let converted = self.session.frames[i].sc.is_converted();
         if ui
             .button("Auto")
             .on_hover_text("Detect the frame and open it in Crop & straighten")
@@ -32,18 +31,24 @@ impl NlpApp {
         }
         ui.separator();
         if ui.button("Rotate left").clicked() {
-            s.rotation = (s.rotation + 3) % 4;
-            s.crop = rotate_insets(s.crop, false);
+            self.dispatch(Action::RotateFrame {
+                index: i,
+                clockwise: false,
+            });
+            self.editor.preview.dirty = true;
             ui.close();
         }
         if ui.button("Rotate right").clicked() {
-            s.rotation = (s.rotation + 1) % 4;
-            s.crop = rotate_insets(s.crop, true);
+            self.dispatch(Action::RotateFrame {
+                index: i,
+                clockwise: true,
+            });
+            self.editor.preview.dirty = true;
             ui.close();
         }
         if ui.button("Flip horizontally").clicked() {
-            s.flip_h = !s.flip_h;
-            s.crop = [s.crop[2], s.crop[1], s.crop[0], s.crop[3]];
+            self.dispatch(Action::FlipFrameHorizontal(i));
+            self.editor.preview.dirty = true;
             ui.close();
         }
         ui.separator();
@@ -92,25 +97,30 @@ impl NlpApp {
         }
         ui.separator();
         if ui.button("Reset edits").clicked() {
-            self.reset_edits(i, &mut s);
+            let before = self.session.frames[i].sc.settings.clone();
+            let mut s = before.clone();
+            self.session.reset_edits(i, &mut s);
+            if self.session.apply_editor_change(i, &before, s) {
+                self.editor.preview.dirty = true;
+            }
             ui.close();
         }
-        self.apply_change(i, &before, s);
     }
 
     pub(super) fn do_pick(&mut self, i: usize, pick: Pick, u: f32, v: f32) {
-        let before = self.frames[i].sc.settings.clone();
+        let before = self.session.frames[i].sc.settings.clone();
         let mut s = before.clone();
         match pick {
             Pick::WhiteBalance => {
                 let Some(neg) = &self.editor.preview.neg else {
                     return;
                 };
-                let f = &self.frames[i];
+                let f = &self.session.frames[i];
                 let Some(levels) =
                     pipeline::levels_for(&s, f.sc.analysis.as_ref(), f.sc.roll.as_ref())
                 else {
-                    self.toast("Convert the negative first, then pick a neutral.", true);
+                    self.session
+                        .toast("Convert the negative first, then pick a neutral.", true);
                     return;
                 };
                 let avg = sample(&neg.data, neg.width, neg.height, u, v, 3).map(|d| d as f64);
@@ -121,7 +131,7 @@ impl NlpApp {
                         s.wb_mode = WbMode::Custom;
                     }
                     Err(msg) => {
-                        self.toast(msg, true);
+                        self.session.toast(msg, true);
                         return;
                     }
                 }
@@ -141,6 +151,8 @@ impl NlpApp {
                 s.film_base = FilmBase::Sampled;
             }
         }
-        self.apply_change(i, &before, s);
+        if self.session.apply_editor_change(i, &before, s) {
+            self.editor.preview.dirty = true;
+        }
     }
 }

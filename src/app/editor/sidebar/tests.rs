@@ -1,5 +1,5 @@
-use super::Section;
 use crate::engine::settings::Settings;
+use crate::session::EditSection as Section;
 
 #[test]
 fn sections_mark_and_reset_only_their_own_fields() {

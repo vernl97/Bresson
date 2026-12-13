@@ -1,8 +1,11 @@
+use std::path::Path;
+
 use crate::app::widgets::theme;
+use crate::engine::sidecar::Flag;
+use crate::session::{RollSummary, pick_cover, pick_leads, time_ago};
 
 use super::cards::{RowAction, roll_card};
 use super::*;
-use crate::engine::sidecar::Flag;
 
 #[test]
 fn cover_prefers_picks_and_skips_rejects_and_unusable() {
@@ -28,7 +31,7 @@ fn row_clicks_reach_the_right_control() {
         rect: Option<egui::Rect>,
         action: Option<&'static str>,
     }
-    let cover = RollCover {
+    let cover = RollSummary {
         loaded: true,
         count: 36,
         ..Default::default()
@@ -46,7 +49,7 @@ fn row_clicks_reach_the_right_control() {
                 let min = ui.next_widget_position();
                 let r = egui::Rect::from_min_size(min, grid_layout(360.0).1);
                 let mut card = ui.new_child(egui::UiBuilder::new().max_rect(r));
-                let (a, _) = roll_card(&mut card, r, Path::new("/rolls/one"), Some(&cover));
+                let (a, _) = roll_card(&mut card, r, Path::new("/rolls/one"), Some(&cover), &[]);
                 st.rect = Some(r);
                 if let Some(a) = a {
                     st.action = Some(match a {

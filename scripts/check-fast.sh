@@ -30,9 +30,10 @@ step clippy    cargo clippy --workspace --all-targets --quiet -- -D warnings
 step check     cargo check --workspace --all-targets --quiet
 
 # Architecture boundaries grep cannot enforce via types (single binary crate):
-# engine is pure image processing; scanner crates never depend on the app.
+# engine is pure image processing; session is UI-free application logic;
+# scanner crates never depend on the app.
 boundaries() {
-  ! grep -rnE 'crate::app|eframe|egui' src/engine --include='*.rs' >/dev/null &&
+  ! grep -rnE 'crate::app|eframe|egui' src/engine src/session --include='*.rs' >/dev/null &&
   ! grep -rn 'nlp_studio' scanners/opticfilm/src scanners/sane/src --include='*.rs' >/dev/null
 }
 step boundaries boundaries

@@ -1,17 +1,16 @@
 //! Results coming back from the job pool.
 
-use eframe::egui;
-
-use super::frame::ProxyState;
+use super::Session;
+use super::events::SessionEvent;
 use super::jobs::{self, JobResult};
-use super::{NlpApp, auto};
+use super::types::{ProxyState, RollPass};
 use crate::engine::settings::{CropAspect, WbMode};
-use crate::engine::sidecar::{self};
+use crate::engine::sidecar;
 
-impl NlpApp {
+impl Session {
     /// A conversion came back. Frames whose ticket has moved on since it was
     /// asked for keep what happened in the meantime; see [`ConvertTicket`].
-    pub(super) fn on_converted(
+    pub fn on_converted(
         &mut self,
         frames: Vec<jobs::ConvertedFrame>,
         roll: Option<sidecar::RollData>,
@@ -28,8 +27,8 @@ impl NlpApp {
             return;
         }
         self.auto.progress.finish(frames.len() + errors.len());
-        if auto && roll.is_some() && self.auto.roll_pass == auto::RollPass::Running {
-            self.auto.roll_pass = auto::RollPass::Done;
+        if auto && roll.is_some() && self.auto.roll_pass == RollPass::Running {
+            self.auto.roll_pass = RollPass::Done;
         }
         // Frames that couldn't be read: nothing is in flight for them any
         // more, and exports waiting for them are cancelled below.
@@ -97,11 +96,11 @@ impl NlpApp {
         } else if n > 0 && roll.is_some() {
             self.toast(format!("Balanced {n} frames as a roll"), false);
         }
-        self.editor.invalidate();
+        self.push_event(SessionEvent::InvalidateEditor);
         self.flush_waiting_exports();
     }
 
-    pub(super) fn poll_jobs(&mut self) {
+    pub fn poll_jobs(&mut self) {
         while let Ok(r) = self.jobs.rx.try_recv() {
             match r {
                 JobResult::ExposureVariance { items, spread } => {
@@ -122,8 +121,9 @@ impl NlpApp {
                     edited,
                 } => self.roll.set_summary(&dir, exists, info, count, edited),
                 JobResult::RollCover { dir, frames } => {
-                    let ctx = self.jobs.ctx().clone();
-                    self.roll.set_frames(&ctx, &dir, frames);
+                    if self.roll.summaries.contains_key(&dir) {
+                        self.push_event(SessionEvent::RollCoverRendered { dir, frames });
+                    }
                 }
                 JobResult::Thumb { path, thumb } => {
                     let (Some(i), Some(thumb)) = (self.index_of(&path), thumb) else {
@@ -143,28 +143,17 @@ impl NlpApp {
                     let Some(i) = self.index_of(&path) else {
                         continue;
                     };
-                    let ctx = self.jobs.ctx().clone();
-                    let f = &mut self.frames[i];
                     if negative {
-                        f.thumb_neg_rendering = false;
-                        f.thumb_neg = Some(ctx.load_texture(
-                            format!("thumb-neg-{}", path.display()),
-                            image,
-                            egui::TextureOptions::LINEAR,
-                        ));
+                        self.frames[i].thumb_neg_rendering = false;
+                        self.frames[i].thumb_neg_ready = true;
                     } else {
-                        f.thumb_rendering = false;
-                        match &mut f.thumb {
-                            Some(t) => t.set(image, egui::TextureOptions::LINEAR),
-                            None => {
-                                f.thumb = Some(ctx.load_texture(
-                                    format!("thumb-{}", path.display()),
-                                    image,
-                                    egui::TextureOptions::LINEAR,
-                                ))
-                            }
-                        }
+                        self.frames[i].thumb_rendering = false;
                     }
+                    self.push_event(SessionEvent::ThumbRendered {
+                        path,
+                        negative,
+                        image,
+                    });
                 }
                 JobResult::Proxy { path, result } => {
                     let Some(i) = self.index_of(&path) else {
@@ -188,17 +177,23 @@ impl NlpApp {
                     }
                 }
                 JobResult::Editor { path, result } => {
-                    if self.editor.path.as_ref() == Some(&path) {
+                    if self.editor_path.as_ref() == Some(&path) {
                         match result {
                             Ok(src) => {
                                 if let Some(i) = self.index_of(&path) {
                                     self.auto_source(i, &src);
                                 }
-                                self.editor.image = ProxyState::Ready(src);
-                                self.editor.invalidate();
+                                self.push_event(SessionEvent::EditorImageLoaded {
+                                    path,
+                                    result: Ok(src),
+                                });
+                                self.push_event(SessionEvent::InvalidateEditor);
                             }
                             Err(e) => {
-                                self.editor.image = ProxyState::Failed(e.clone());
+                                self.push_event(SessionEvent::EditorImageLoaded {
+                                    path,
+                                    result: Err(e.clone()),
+                                });
                                 self.toast(e, true);
                             }
                         }

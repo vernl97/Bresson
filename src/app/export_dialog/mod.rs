@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 
 use super::{NlpApp, View, widgets};
+use crate::session::Action;
 use widgets::theme;
 
 mod advanced;
@@ -17,25 +18,26 @@ use fields::{export_footer_buttons, export_format_fields};
 
 impl NlpApp {
     pub fn export_dialog(&mut self, ctx: &egui::Context) {
-        let Some(targets) = self.export_targets.clone() else {
+        let Some(targets) = self.session.export_targets.clone() else {
             return;
         };
         if targets.is_empty() {
-            self.export_targets = None;
+            self.session.export_targets = None;
             return;
         }
 
         let scan_dir = targets
             .first()
-            .and_then(|&idx| self.frames.get(idx))
+            .and_then(|&idx| self.session.frames.get(idx))
             .and_then(|f| f.path.parent())
             .map(Path::to_path_buf)
-            .or_else(|| self.folder.clone())
+            .or_else(|| self.session.folder.clone())
             .unwrap_or_else(|| PathBuf::from("."));
         // A custom folder: the roll's own, else the last one chosen.
         let custom_dir = self
+            .session
             .roll_export_dir()
-            .or_else(|| self.defaults.export.output_dir.clone())
+            .or_else(|| self.session.defaults.export.output_dir.clone())
             .filter(|d| !d.as_os_str().is_empty() && d.exists());
 
         let mut go = false;
@@ -43,13 +45,13 @@ impl NlpApp {
         let mut picked_dir: Option<PathBuf> = None;
         let mut save = false;
         let count = targets.len();
-        let skipped = if matches!(self.view, View::Folder) {
-            self.rejects_skipped()
+        let skipped = if matches!(self.session.view, View::Folder) {
+            self.session.rejects_skipped()
         } else {
             0
         };
         // The first target, for the file name preview.
-        let first = &self.frames[targets[0]];
+        let first = &self.session.frames[targets[0]];
         let (first_path, first_meta) = (first.path.clone(), first.sc.metadata.clone());
 
         let r = widgets::modal(ctx, "export_modal", 420.0, |ui| {
@@ -75,8 +77,8 @@ impl NlpApp {
             }
             ui.add_space(16.0);
 
-            let ex = &mut self.defaults.export;
-            let custom_presets = &mut self.defaults.export_presets;
+            let ex = &mut self.session.defaults.export;
+            let custom_presets = &mut self.session.defaults.export_presets;
             let preset_draft = &mut self.preset_draft;
             let first_ref = (first_path.as_path(), &first_meta);
 
@@ -98,31 +100,29 @@ impl NlpApp {
         });
 
         if save {
-            let _ = crate::engine::sidecar::save_defaults(&self.defaults);
+            self.session.save_defaults();
         }
         // An empty path clears the custom folder.
         if let Some(picked) = picked_dir {
             let dir = (!picked.as_os_str().is_empty()).then_some(picked);
-            self.set_export_dir(dir);
+            self.dispatch(Action::SetExportDir(dir));
         }
 
         if r.should_close() || should_close || go {
             self.preset_draft = None;
         }
         if r.should_close() || should_close {
-            self.export_targets = None;
+            self.session.export_targets = None;
         }
 
         if go {
-            self.export_targets = None;
-
-            let mut ex = self.defaults.export.clone();
+            let mut ex = self.session.defaults.export.clone();
             ex.output_dir = custom_dir;
 
-            for &t in &targets {
-                self.save_frame(t);
-            }
-            self.export_with_settings(targets, ex);
+            self.dispatch(Action::ConfirmExport {
+                targets,
+                settings: ex,
+            });
         }
     }
 }

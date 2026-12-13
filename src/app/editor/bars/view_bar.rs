@@ -6,6 +6,7 @@ use super::super::canvas::ZoomReq;
 use crate::app::NlpApp;
 use crate::app::widgets::{self, Icon, icon_button, icon_button_tinted, theme};
 use crate::engine::sidecar::Flag;
+use crate::session::Action;
 
 impl NlpApp {
     /// The strip under the canvas: compare and flags on the left, zoom on the
@@ -87,7 +88,7 @@ impl NlpApp {
             }
             divider(ui);
             // Flags: a click sets, a second click clears (P / X / U).
-            let flag = self.frames[i].sc.flag;
+            let flag = self.session.frames[i].sc.flag;
             for (f, icon, tip) in [
                 (Flag::Pick, Icon::Flag, "Pick (P)"),
                 (Flag::Reject, Icon::Reject, "Reject (X)"),
@@ -98,7 +99,10 @@ impl NlpApp {
                     _ => theme::ERR,
                 };
                 if icon_button_tinted(ui, icon, tip, on, true, on.then_some(tint)).clicked() {
-                    self.set_flag(&[i], if on { Flag::None } else { f });
+                    self.dispatch(Action::FlagFrame {
+                        index: i,
+                        flag: if on { Flag::None } else { f },
+                    });
                 }
             }
             divider(ui);
@@ -108,10 +112,18 @@ impl NlpApp {
             let left = format!("Rotate left ({})", key(egui::Key::OpenBracket));
             let right = format!("Rotate right ({})", key(egui::Key::CloseBracket));
             if ib(ui, Icon::RotateLeft, &left, false) {
-                self.rotate_frames(&[i], false);
+                self.dispatch(Action::RotateFrame {
+                    index: i,
+                    clockwise: false,
+                });
+                self.editor.preview.dirty = true;
             }
             if ib(ui, Icon::RotateRight, &right, false) {
-                self.rotate_frames(&[i], true);
+                self.dispatch(Action::RotateFrame {
+                    index: i,
+                    clockwise: true,
+                });
+                self.editor.preview.dirty = true;
             }
             // Zoom presets in the same button style, right-aligned (laid out
             // right to left, so listed from the last).

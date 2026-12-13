@@ -5,6 +5,7 @@ use eframe::egui::{self, RichText};
 use crate::app::NlpApp;
 use crate::app::widgets::{self, theme};
 use crate::engine::settings::*;
+use crate::session::Action;
 
 impl NlpApp {
     /// The ⋯ menu's "Film & roll…" dialog: film details and roll controls.
@@ -35,28 +36,26 @@ impl NlpApp {
     /// Film and capture details: written to the exported EXIF and used by
     /// the export file name tokens.
     pub(crate) fn film_details(&mut self, ui: &mut egui::Ui, i: usize) {
-        let changed =
-            crate::app::roll::film_fields(ui, "film_meta", &mut self.frames[i].sc.metadata, true);
+        let changed = crate::app::roll::film_fields(
+            ui,
+            "film_meta",
+            &mut self.session.frames[i].sc.metadata,
+            true,
+        );
         if changed {
-            self.frames[i].dirty_since = Some(self.time);
-            // A stock from the list selects that film's crosstalk matrix.
-            let id = crate::engine::presets::crosstalk_id_for_stock(
-                &self.frames[i].sc.metadata.film_stock,
-            );
-            if let Some(id) = id
-                && self.frames[i].sc.settings.crosstalk != id
-            {
-                self.frames[i].sc.settings.crosstalk = id.to_string();
-                self.mark_changed(i);
-                self.editor.invalidate();
-            }
+            self.dispatch(Action::FrameMetadataChanged(i));
         }
         // Copy to the frame's roll, or to the whole folder.
-        let roll = self.frames[i].sc.roll.as_ref().map(|r| r.id.clone());
-        let others: Vec<usize> = (0..self.frames.len())
+        let roll = self.session.frames[i]
+            .sc
+            .roll
+            .as_ref()
+            .map(|r| r.id.clone());
+        let others: Vec<usize> = (0..self.session.frames.len())
             .filter(|&k| k != i)
             .filter(|&k| {
-                roll.is_none() || self.frames[k].sc.roll.as_ref().map(|r| &r.id) == roll.as_ref()
+                roll.is_none()
+                    || self.session.frames[k].sc.roll.as_ref().map(|r| &r.id) == roll.as_ref()
             })
             .collect();
         if !others.is_empty() {
@@ -71,22 +70,7 @@ impl NlpApp {
                 ))
                 .clicked()
             {
-                let m = self.frames[i].sc.metadata.clone();
-                let crosstalk = self.frames[i].sc.settings.crosstalk.clone();
-                let matched =
-                    crate::engine::presets::crosstalk_id_for_stock(&m.film_stock).is_some();
-                for &k in &others {
-                    self.frames[k].sc.metadata = m.clone();
-                    self.frames[k].dirty_since = Some(self.time);
-                    if matched {
-                        self.frames[k].sc.settings.crosstalk = crosstalk.clone();
-                        self.frames[k].thumb_dirty = true;
-                    }
-                }
-                self.toast(
-                    format!("Film details copied to {} frame(s)", others.len()),
-                    false,
-                );
+                self.dispatch(Action::ApplyMetadataToRoll(i));
             }
         }
         ui.add_space(8.0);

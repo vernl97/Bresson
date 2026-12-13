@@ -25,7 +25,7 @@ impl NlpApp {
         let Some(mut h) = self.editor.heal().cloned() else {
             return;
         };
-        let s = &self.frames[i].sc.settings;
+        let s = &self.session.frames[i].sc.settings;
         let canvas = CanvasMap::new(&src, s, rect);
         let mut spots = s.heal.clone();
         // An undo can take the selected spot away.

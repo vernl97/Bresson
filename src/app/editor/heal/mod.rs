@@ -163,9 +163,11 @@ impl HealEdit {
 
 impl NlpApp {
     fn edit_spots(&mut self, i: usize, edit: impl FnOnce(&mut Vec<HealSpot>)) {
-        let before = self.frames[i].sc.settings.clone();
+        let before = self.session.frames[i].sc.settings.clone();
         let mut s = before.clone();
         edit(&mut s.heal);
-        self.apply_change(i, &before, s);
+        if self.session.apply_editor_change(i, &before, s) {
+            self.editor.preview.dirty = true;
+        }
     }
 }

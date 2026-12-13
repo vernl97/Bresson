@@ -22,7 +22,7 @@ impl NlpApp {
                     ui.spacing_mut().item_spacing.x = 1.0;
                     // Square cells like Lightroom's filmstrip: number and flag on
                     // top, the picture centred in its own shape.
-                    for (j, f) in self.frames.iter().enumerate() {
+                    for (j, f) in self.session.frames.iter().enumerate() {
                         let (rect, resp) = ui.allocate_exact_size(vec2(h, h), egui::Sense::click());
                         if j == i && scrolled_to != Some(i) {
                             resp.scroll_to_me(Some(egui::Align::Center));
@@ -42,7 +42,7 @@ impl NlpApp {
                         let head = (h * 0.2).clamp(12.0, 18.0);
                         // Symmetric padding keeps the picture vertically centred in the cell.
                         let area = rect.shrink2(vec2(6.0, head));
-                        if let Some(t) = &f.thumb {
+                        if let Some(t) = self.textures.thumb(&f.path) {
                             let a = t.size_vec2().x / t.size_vec2().y;
                             let fit = vec2(
                                 area.width().min(area.height() * a),
@@ -101,9 +101,6 @@ impl NlpApp {
             });
         ui.data_mut(|d| d.insert_temp(scroll_id, i));
         if let Some(j) = open {
-            self.save_frame(i);
-            self.selected.clear();
-            self.selected.insert(j);
             self.open_editor(j);
         }
     }

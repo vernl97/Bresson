@@ -264,7 +264,7 @@ impl NlpApp {
         let Some(mut b) = self.editor.burn().cloned() else {
             return;
         };
-        let canvas = CanvasMap::new(&src, &self.frames[i].sc.settings, rect);
+        let canvas = CanvasMap::new(&src, &self.session.frames[i].sc.settings, rect);
         let (alt, space) = ui.input(|inp| (inp.modifiers.alt, inp.key_down(egui::Key::Space)));
         let mode = match (b.mode, alt) {
             (BurnMode::Dodge, true) => BurnMode::Burn,
@@ -343,7 +343,7 @@ impl NlpApp {
                 Color32::from_white_alpha(200),
             );
         }
-        if self.frames[i].sc.settings.burn.is_empty() && b.stroke.is_none() {
+        if self.session.frames[i].sc.settings.burn.is_empty() && b.stroke.is_none() {
             pill(
                 ui.painter(),
                 pos2(avail.center().x, avail.top() + 22.0),
@@ -352,10 +352,12 @@ impl NlpApp {
         }
         self.editor.put_back(Tool::Burn(b), true);
         if let Some(stroke) = commit {
-            let before = self.frames[i].sc.settings.clone();
+            let before = self.session.frames[i].sc.settings.clone();
             let mut s = before.clone();
             s.burn.push(stroke);
-            self.apply_change(i, &before, s);
+            if self.session.apply_editor_change(i, &before, s) {
+                self.editor.preview.dirty = true;
+            }
         }
     }
 }

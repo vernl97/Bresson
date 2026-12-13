@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 
-use super::{NlpApp, ProxyState, View};
+use super::{NlpApp, ProxyState};
 use crate::engine::decode::SourceImage;
 use crate::engine::settings::*;
 
@@ -18,7 +18,6 @@ mod canvas;
 mod crop;
 mod heal;
 mod preview;
-mod session;
 mod shortcuts;
 mod sidebar;
 mod view;
@@ -27,11 +26,9 @@ use burn::BurnEdit;
 #[cfg(test)]
 pub(crate) use burn::BurnMode;
 use canvas::{ZoomAnim, ZoomReq};
-pub(super) use crop::rotate_insets;
 use crop::{CropEdit, CropGrid};
 use heal::HealEdit;
 use preview::PreviewCache;
-use sidebar::Section;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ColorTab {
@@ -69,7 +66,6 @@ pub struct Editor {
     epoch: u32,
     /// The tool that has the canvas (see [`Tool`]).
     tool: Tool,
-    committed: Option<Settings>,
     /// Display scale (screen points per preview pixel); `None` = fit.
     zoom: Option<f32>,
     pan: egui::Vec2,
@@ -77,10 +73,6 @@ pub struct Editor {
     /// The Finishing section, across frames (section states reset per frame).
     finishing_open: bool,
     zoom_req: Option<ZoomReq>,
-    /// The frame edited last and its settings, and the edit before that on a
-    /// different frame (what "Previous" applies). Kept across frames.
-    last_edit: Option<(PathBuf, Settings)>,
-    prev_edit: Option<Settings>,
     zoom_anim: Option<ZoomAnim>,
     /// Paint clipped highlights red and blocked shadows blue (J).
     pub clip_view: bool,
@@ -228,14 +220,11 @@ impl Default for Editor {
             film_open: false,
             epoch: 0,
             tool: Tool::None,
-            committed: None,
             zoom: None,
             pan: egui::Vec2::ZERO,
             crop_grid: CropGrid::default(),
             finishing_open: false,
             zoom_req: None,
-            last_edit: None,
-            prev_edit: None,
             zoom_anim: None,
             clip_view: false,
             info: false,
@@ -258,14 +247,13 @@ impl Editor {
         self.zoom_req = Some(ZoomReq::Toggle(pos));
     }
 
-    pub fn load(&mut self, path: &Path, settings: Settings) {
+    pub fn load(&mut self, path: &Path) {
         let (keep, view, strip, epoch) = (
             self.color_tab,
             self.hist_view,
             self.filmstrip,
             self.epoch + 1,
         );
-        let edits = (self.last_edit.take(), self.prev_edit.take());
         // Heal and dodge & burn stay on; the eyedropper and a pending crop
         // belong to the frame left.
         let tool = match std::mem::take(&mut self.tool) {
@@ -275,11 +263,8 @@ impl Editor {
         };
         let crop_grid = self.crop_grid;
         *self = Editor {
-            last_edit: edits.0,
-            prev_edit: edits.1,
             path: Some(path.to_path_buf()),
             image: ProxyState::Loading,
-            committed: Some(settings),
             epoch,
             tool,
             crop_grid,
@@ -300,12 +285,6 @@ impl Editor {
         )
     }
 
-    /// The settings an undo step brought back: the base for the next one.
-    pub fn set_committed(&mut self, s: Settings) {
-        self.committed = Some(s);
-        self.invalidate();
-    }
-
     /// Force the negative to be re-prepared and the preview re-rendered.
     pub fn invalidate(&mut self) {
         self.preview.invalidate();
@@ -319,4 +298,32 @@ const FILMSTRIP_H_RANGE: std::ops::RangeInclusive<f32> = 48.0..=320.0;
 /// Height of the bar under the canvas.
 const VIEW_BAR_H: f32 = 36.0;
 
-impl NlpApp {}
+impl NlpApp {
+    /// Start or stop an eyedropper. The eyedropper, crop and heal each take
+    /// over the canvas, so one is on at a time: picking closes heal, and
+    /// waits for the crop to close.
+    pub(super) fn set_pick(&mut self, pick: Option<Pick>) {
+        match pick {
+            Some(_) if self.editor.crop().is_some() => {}
+            Some(p) => self.editor.set_tool(Tool::Pick(p)),
+            None if self.editor.pick().is_some() => self.editor.close_tool(),
+            None => {}
+        }
+    }
+
+    /// Settings the preview renders with (crop mode shows the uncropped,
+    /// live-straightened frame).
+    pub(crate) fn preview_settings(&self, i: usize) -> Settings {
+        let mut s = self.session.frames[i].sc.settings.clone();
+        if let Some(stroke) = self.editor.burn().and_then(|b| b.pending()) {
+            s.burn.push(stroke.clone());
+        }
+        if let Some(c) = self.editor.crop() {
+            s.crop = [0.0; 4];
+            s.straighten = c.angle;
+            s.rotation = c.rotation;
+            s.flip_h = c.flip_h;
+        }
+        s
+    }
+}

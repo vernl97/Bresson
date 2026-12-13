@@ -6,8 +6,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use eframe::egui;
-
 use crate::engine::batch::{self, BatchOptions, BatchOutcome, ExposurePolicy, FrameInput};
 use crate::engine::decode::{self, SourceImage};
 use crate::engine::frame::Detected;
@@ -15,12 +13,15 @@ use crate::engine::pipeline::Analysis;
 use crate::engine::settings::Settings;
 use crate::engine::sidecar::{self, RollData};
 
-use super::frame::THUMB_SIZE;
+use super::types::{RenderedImage, THUMB_SIZE};
 
 /// Long edge of the per-frame proxy used for thumbnails and analysis.
 pub const PROXY_SIZE: usize = 1024;
 /// Long edge of the editor preview.
 pub const EDITOR_SIZE: usize = 2048;
+
+/// Called when a job finishes, to wake the UI.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 mod cache;
 mod proxy;
@@ -47,7 +48,7 @@ pub enum JobResult {
     ThumbRendered {
         path: PathBuf,
         negative: bool,
-        image: egui::ColorImage,
+        image: RenderedImage,
     },
     Editor {
         path: PathBuf,
@@ -84,7 +85,7 @@ pub enum JobResult {
     /// A few rendered frames of a roll for the Projects screen.
     RollCover {
         dir: PathBuf,
-        frames: Vec<egui::ColorImage>,
+        frames: Vec<RenderedImage>,
     },
     Message(String),
 }
@@ -92,19 +93,24 @@ pub enum JobResult {
 pub struct Jobs {
     tx: Sender<JobResult>,
     pub rx: Receiver<JobResult>,
-    ctx: egui::Context,
+    wake: Wake,
     pub active: Arc<AtomicUsize>,
 }
 
 impl Jobs {
-    pub fn new(ctx: egui::Context) -> Self {
+    pub fn new(wake: Wake) -> Self {
         let (tx, rx) = channel();
         Self {
             tx,
             rx,
-            ctx,
+            wake,
             active: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Without a UI to wake, for the headless CLI.
+    pub fn headless() -> Self {
+        Self::new(Arc::new(|| {}))
     }
 
     /// For long-lived workers that report through the job channel.
@@ -112,8 +118,9 @@ impl Jobs {
         self.tx.clone()
     }
 
-    pub fn ctx(&self) -> &egui::Context {
-        &self.ctx
+    /// A wake handle for work that runs outside [`Self::spawn`].
+    pub fn wake_handle(&self) -> Wake {
+        self.wake.clone()
     }
 
     pub fn busy(&self) -> usize {
@@ -122,7 +129,7 @@ impl Jobs {
 
     pub fn spawn(&self, f: impl FnOnce() -> JobResult + Send + 'static) {
         let tx = self.tx.clone();
-        let ctx = self.ctx.clone();
+        let wake = self.wake.clone();
         let active = self.active.clone();
         active.fetch_add(1, Ordering::Relaxed);
         rayon::spawn(move || {
@@ -130,7 +137,7 @@ impl Jobs {
                 .unwrap_or_else(|_| JobResult::Message("A background task crashed".into()));
             let _ = tx.send(r);
             active.fetch_sub(1, Ordering::Relaxed);
-            ctx.request_repaint();
+            (wake)();
         });
     }
 
@@ -138,13 +145,13 @@ impl Jobs {
     /// counted in [`Self::busy`], a panic is swallowed (the work's sender is
     /// dropped, so its receiver sees it as disconnected), then a repaint.
     pub fn spawn_detached(&self, f: impl FnOnce() + Send + 'static) {
-        let ctx = self.ctx.clone();
+        let wake = self.wake.clone();
         let active = self.active.clone();
         active.fetch_add(1, Ordering::Relaxed);
         rayon::spawn(move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
             active.fetch_sub(1, Ordering::Relaxed);
-            ctx.request_repaint();
+            (wake)();
         });
     }
 }

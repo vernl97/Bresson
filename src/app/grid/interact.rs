@@ -8,14 +8,17 @@ use eframe::egui::{self, Rect, RichText};
 use super::widgets::theme;
 use super::{CellAction, NlpApp};
 use crate::engine::sidecar::Flag;
+use crate::session::Action;
 
 impl NlpApp {
     pub(super) fn cell_aspect(&self, i: usize, negatives: bool) -> f32 {
-        let f = &self.frames[i];
+        let f = &self.session.frames[i];
         let t = if negatives {
-            f.thumb_neg.as_ref().or(f.thumb.as_ref())
+            self.textures
+                .thumb_neg(&f.path)
+                .or_else(|| self.textures.thumb(&f.path))
         } else {
-            f.thumb.as_ref()
+            self.textures.thumb(&f.path)
         };
         match t {
             Some(t) => {
@@ -92,7 +95,7 @@ impl NlpApp {
         {
             let keep = ui.input(|i| i.modifiers.shift || i.modifiers.command);
             let base = if keep {
-                self.selected.clone()
+                self.session.selected.clone()
             } else {
                 BTreeSet::new()
             };
@@ -108,7 +111,7 @@ impl NlpApp {
                         .filter(|(_, c)| c.intersects(r))
                         .map(|(i, _)| *i),
                 );
-                self.selected = sel;
+                self.session.selected = sel;
                 ui.painter().rect(
                     r,
                     2.0,
@@ -132,60 +135,75 @@ impl NlpApp {
         ctx_action: Option<(usize, CellAction)>,
     ) {
         if bg_click && clicked.is_none() {
-            self.selected.clear();
+            self.session.selected.clear();
         }
         if let Some((i, m)) = clicked {
             let order: Vec<usize> = self.grid.cells.iter().map(|c| c.idx).collect();
             if m.shift {
-                let a = self.anchor.unwrap_or(i);
+                let a = self.session.anchor.unwrap_or(i);
                 let pos = |x: usize| order.iter().position(|&o| o == x).unwrap_or(0);
                 let (lo, hi) = (pos(a).min(pos(i)), pos(a).max(pos(i)));
                 if !m.command {
-                    self.selected.clear();
+                    self.session.selected.clear();
                 }
-                self.selected.extend(order[lo..=hi].iter().copied());
+                self.session.selected.extend(order[lo..=hi].iter().copied());
             } else if m.command {
-                if !self.selected.remove(&i) {
-                    self.selected.insert(i);
+                if !self.session.selected.remove(&i) {
+                    self.session.selected.insert(i);
                 }
-                self.anchor = Some(i);
+                self.session.anchor = Some(i);
             } else {
-                self.selected.clear();
-                self.selected.insert(i);
-                self.anchor = Some(i);
+                self.session.selected.clear();
+                self.session.selected.insert(i);
+                self.session.anchor = Some(i);
             }
-            self.active = Some(i);
+            self.session.active = Some(i);
         }
         if let Some(i) = double {
             self.open_editor(i);
         }
         // Hover buttons act on that frame alone, or on the selection it is part of.
         if let Some((i, act)) = hover_action {
-            let idx = if self.selected.contains(&i) {
-                self.sel_vec()
+            let idx = if self.session.selected.contains(&i) {
+                self.session.sel_vec()
             } else {
                 vec![i]
             };
             if let CellAction::Flag(f) = act {
-                self.set_flag(&idx, f);
+                self.dispatch(Action::SetFlag {
+                    indices: idx,
+                    flag: f,
+                });
             }
         }
         if let Some((i, act)) = ctx_action {
-            if !self.selected.contains(&i) {
-                self.selected.clear();
-                self.selected.insert(i);
+            if !self.session.selected.contains(&i) {
+                self.session.selected.clear();
+                self.session.selected.insert(i);
             }
-            self.active = Some(i);
+            self.session.active = Some(i);
             match act {
                 CellAction::Open => self.open_editor(i),
-                CellAction::Convert => self.open_convert_for(self.sel_vec()),
-                CellAction::Export => self.open_export_dialog(self.sel_vec()),
-                CellAction::Copy => self.copy_settings(),
-                CellAction::Paste => self.paste_settings(),
-                CellAction::Unconvert => self.unconvert(&self.sel_vec()),
-                CellAction::DetectFrame => self.detect_frames(&self.sel_vec()),
-                CellAction::Rotate(cw) => self.rotate_frames(&self.sel_vec(), cw),
-                CellAction::Flag(f) => self.set_flag(&self.sel_vec(), f),
+                CellAction::Convert => {
+                    self.dispatch(Action::OpenConvertFor(self.session.sel_vec()))
+                }
+                CellAction::Export => {
+                    self.dispatch(Action::OpenExportDialog(self.session.sel_vec()))
+                }
+                CellAction::Copy => self.dispatch(Action::CopySettings),
+                CellAction::Paste => self.dispatch(Action::PasteSettings),
+                CellAction::Unconvert => self.dispatch(Action::Unconvert(self.session.sel_vec())),
+                CellAction::DetectFrame => {
+                    self.dispatch(Action::DetectFrames(self.session.sel_vec()))
+                }
+                CellAction::Rotate(cw) => self.dispatch(Action::RotateFrames {
+                    indices: self.session.sel_vec(),
+                    clockwise: cw,
+                }),
+                CellAction::Flag(f) => self.dispatch(Action::SetFlag {
+                    indices: self.session.sel_vec(),
+                    flag: f,
+                }),
             }
         }
     }

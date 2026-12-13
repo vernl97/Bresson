@@ -1,16 +1,14 @@
 //! Painting one cell: ground, picture, number, flags and hover
-//! actions; plus the on-demand negative thumbnails.
+//! actions.
 
 use eframe::egui::{self, Color32, Rect, Sense, pos2, vec2};
 
+use super::NlpApp;
 use super::flags::{flag_slot, paint_flag_icon};
 use super::widgets::{self, Icon, theme};
-use super::{GridFilter, HEADER_H, HEADER_TEXT, TILE_RADIUS};
-use super::{NlpApp, ProxyState, to_color_image};
-use crate::app::jobs::JobResult;
-use crate::engine::pipeline::{self, Renderer};
-use crate::engine::settings::*;
+use super::{HEADER_H, HEADER_TEXT, TILE_RADIUS};
 use crate::engine::sidecar::Flag;
+use crate::session::{AutoConvert, GridFilter, ProxyState};
 
 impl NlpApp {
     /// One tile: its ground, the picture and the header row.
@@ -28,13 +26,13 @@ impl NlpApp {
             roll_frames,
             now,
         } = cx;
-        let f = &self.frames[i];
-        let sel = self.selected.contains(&i);
+        let f = &self.session.frames[i];
+        let sel = self.session.selected.contains(&i);
         let p = ui.painter();
         // Rejected frames are dimmed among the others, not where they are
         // being reviewed.
-        let dimmed = f.sc.flag == Flag::Reject && self.grid.filter != GridFilter::Rejected;
-        let active = sel && self.active == Some(i);
+        let dimmed = f.sc.flag == Flag::Reject && self.session.filter != GridFilter::Rejected;
+        let active = sel && self.session.active == Some(i);
         // Each frame is a tile holding its number, flags and picture. The ground
         // is the editor canvas's neutral grey, so a frame is judged on the same
         // tone in both views; hover and selection only lighten it.
@@ -48,9 +46,11 @@ impl NlpApp {
         };
         p.rect_filled(cell, TILE_RADIUS, ground);
         let tex = if negatives {
-            f.thumb_neg.as_ref().or(f.thumb.as_ref())
+            self.textures
+                .thumb_neg(&f.path)
+                .or_else(|| self.textures.thumb(&f.path))
         } else {
-            f.thumb.as_ref()
+            self.textures.thumb(&f.path)
         };
         if tex.is_some() {
             p.rect_filled(
@@ -112,8 +112,7 @@ impl NlpApp {
         // Header: frame number, status markers on the right, the name while hovered.
         let row_y = cell.top() + HEADER_H / 2.0;
         let mut x = cell.right() - 8.0;
-        let converting = f.auto == crate::app::auto::AutoConvert::Queued
-            || f.convert_ticket.is_some_and(|t| t.auto);
+        let converting = f.auto == AutoConvert::Queued || f.convert_ticket.is_some_and(|t| t.auto);
         let markers_right = x;
         if f.exporting {
             let a = ((now * 4.0).sin() * 0.35 + 0.65) as f32;
@@ -187,41 +186,6 @@ impl NlpApp {
                 g,
                 theme::TEXT,
             );
-        }
-    }
-
-    /// Start rendering the negative thumbnails the grid needs on the pool.
-    pub fn render_negative_thumbs(&mut self, ctx: &egui::Context) {
-        if !self.negatives_shown(ctx) {
-            return;
-        }
-        const MAX_IN_FLIGHT: usize = 8;
-        let mut in_flight = self.frames.iter().filter(|f| f.thumb_neg_rendering).count();
-        let mut jobs = Vec::new();
-        for f in self.frames.iter_mut() {
-            if in_flight >= MAX_IN_FLIGHT {
-                break;
-            }
-            if f.thumb_neg.is_some() || f.thumb_neg_rendering {
-                continue;
-            }
-            let Some(src) = &f.thumb_src else { continue };
-            let base = f.base_for(src);
-            f.thumb_neg_rendering = true;
-            jobs.push((f.path.clone(), src.clone(), f.sc.settings.clone(), base));
-            in_flight += 1;
-        }
-        for (path, src, settings, base) in jobs {
-            self.jobs.spawn(move || {
-                let neg = pipeline::prepare_negative(&src, &settings, base);
-                let px = Renderer::new(&settings, None, OutputSpace::Srgb).render(&neg, 0.0);
-                let image = to_color_image(&px, neg.width, neg.height);
-                JobResult::ThumbRendered {
-                    path,
-                    negative: true,
-                    image,
-                }
-            });
         }
     }
 }

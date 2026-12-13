@@ -96,7 +96,7 @@ impl NlpApp {
         } else {
             (first, Vec::new())
         };
-        let settings = &self.frames[i].sc.settings;
+        let settings = &self.session.frames[i].sc.settings;
         let healed = (!settings.heal.is_empty())
             .then(|| heal::apply(&src.data, src.width, src.height, &settings.heal));
         let data = healed.as_deref().unwrap_or(&src.data);

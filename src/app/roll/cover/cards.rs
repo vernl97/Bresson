@@ -5,8 +5,9 @@ use std::path::Path;
 use eframe::egui::{self, Sense, vec2};
 
 use super::super::widgets::{self, Icon, theme};
-use super::super::{CARD_PAD, COVER_FRAMES, META_H, NAME_H, RollCover, TEXT_GAP};
-use super::{cover_uv, mosaic, roll_name, row_meta};
+use super::super::{CARD_PAD, META_H, NAME_H, TEXT_GAP};
+use super::{cover_uv, mosaic};
+use crate::session::{COVER_FRAMES, RollSummary, roll_name, row_meta};
 
 pub(in crate::app::roll) enum RowAction {
     Open,
@@ -28,10 +29,16 @@ fn truncated(
 }
 
 /// A card's picture: the roll's frames, or what stands in for them.
-fn paint_picture(ui: &egui::Ui, rect: egui::Rect, cover: Option<&RollCover>) {
-    let frames: &[egui::TextureHandle] = cover.map_or(&[], |c| &c.frames);
+fn paint_picture(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    summary: Option<&RollSummary>,
+    frames: &[egui::TextureHandle],
+) {
     if frames.is_empty() {
-        let count = cover.filter(|c| c.loaded).map_or(COVER_FRAMES, |c| c.count);
+        let count = summary
+            .filter(|c| c.loaded)
+            .map_or(COVER_FRAMES, |c| c.count);
         for r in mosaic(rect, count.clamp(1, COVER_FRAMES)) {
             ui.painter().rect_filled(r, 2.0, theme::BG);
         }
@@ -54,14 +61,15 @@ pub(in crate::app::roll) fn roll_card(
     ui: &mut egui::Ui,
     rect: egui::Rect,
     dir: &Path,
-    cover: Option<&RollCover>,
+    summary: Option<&RollSummary>,
+    frames: &[egui::TextureHandle],
 ) -> (Option<RowAction>, bool) {
     if !ui.is_rect_visible(rect) {
         return (None, false);
     }
     let resp = ui.interact(rect, ui.id().with(("roll_card", dir)), Sense::click());
     let mut action = None;
-    let exists = cover.is_none_or(|c| c.exists);
+    let exists = summary.is_none_or(|c| c.exists);
     let path = dir.display().to_string();
     let hovered = ui.rect_contains_pointer(rect);
     ui.painter().rect(
@@ -80,10 +88,10 @@ pub(in crate::app::roll) fn roll_card(
         inner.min,
         egui::pos2(inner.right(), inner.bottom() - TEXT_GAP - NAME_H - META_H),
     );
-    paint_picture(ui, picture, cover);
+    paint_picture(ui, picture, summary, frames);
 
     // In the picture's place: why there are no frames.
-    let empty = cover.is_some_and(|c| c.loaded && c.exists && c.count == 0);
+    let empty = summary.is_some_and(|c| c.loaded && c.exists && c.count == 0);
     if !exists || empty {
         action = action.or(paint_card_empty_state(ui, picture, exists));
     }
@@ -93,7 +101,7 @@ pub(in crate::app::roll) fn roll_card(
         inner,
         picture.bottom(),
         dir,
-        cover,
+        summary,
         hovered,
     ));
 
@@ -149,12 +157,12 @@ fn paint_card_footer(
     inner: egui::Rect,
     picture_bottom: f32,
     dir: &Path,
-    cover: Option<&RollCover>,
+    summary: Option<&RollSummary>,
     hovered: bool,
 ) -> Option<RowAction> {
     let mut action = None;
-    let exists = cover.is_none_or(|c| c.exists);
-    let info = cover.and_then(|c| c.info.as_ref());
+    let exists = summary.is_none_or(|c| c.exists);
+    let info = summary.and_then(|c| c.info.as_ref());
     let small = egui::FontId::proportional(12.0);
     // Under the picture: the name and details, with the remove icon on hover.
     let name_y = picture_bottom + TEXT_GAP;
@@ -186,7 +194,7 @@ fn paint_card_footer(
         );
         ui.painter()
             .galley(egui::pos2(inner.left(), meta_y), g, theme::FAINT);
-    } else if let Some(c) = cover.filter(|c| c.loaded) {
+    } else if let Some(c) = summary.filter(|c| c.loaded) {
         let no_stock = info.is_none_or(|i| i.metadata.film_stock.is_empty());
         let link = no_stock.then(|| {
             ui.painter()

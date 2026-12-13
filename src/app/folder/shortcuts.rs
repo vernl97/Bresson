@@ -3,6 +3,7 @@
 use eframe::egui;
 
 use super::super::NlpApp;
+use crate::session::Action;
 
 impl NlpApp {
     pub(super) fn folder_shortcuts(&mut self, ctx: &egui::Context) {
@@ -19,7 +20,7 @@ impl NlpApp {
             )
         });
         if undo || redo {
-            self.history_step(undo);
+            self.dispatch(if undo { Action::Undo } else { Action::Redo });
         }
         let (all, none, enter, copy, paste, export, space) = ctx.input(|i| {
             (
@@ -35,22 +36,26 @@ impl NlpApp {
         if space {
             if self.grid.quick_look {
                 self.grid.quick_look = false;
-            } else if !self.frames.is_empty() {
-                if self.selected.is_empty()
-                    && let Some(&first) = self.shown_frames().first()
+            } else if !self.session.frames.is_empty() {
+                if self.session.selected.is_empty()
+                    && let Some(&first) = self.session.shown_frames().first()
                 {
-                    self.selected.insert(first);
-                    self.anchor = Some(first);
-                    self.active = Some(first);
+                    self.session.selected.insert(first);
+                    self.session.anchor = Some(first);
+                    self.session.active = Some(first);
                 }
-                if self.active.is_none_or(|a| !self.selected.contains(&a)) {
-                    self.active = self.selected.first().copied();
+                if self
+                    .session
+                    .active
+                    .is_none_or(|a| !self.session.selected.contains(&a))
+                {
+                    self.session.active = self.session.selected.first().copied();
                 }
-                self.grid.quick_look = self.active.is_some();
+                self.grid.quick_look = self.session.active.is_some();
             }
         }
         if let Some(flag) = Self::flag_key(ctx) {
-            self.flag_selection(flag);
+            self.dispatch(Action::FlagSelection(flag));
         }
         let rotate = ctx.input(|i| {
             let cmd = i.modifiers.command;
@@ -63,37 +68,34 @@ impl NlpApp {
             }
         });
         if let Some(cw) = rotate {
-            self.rotate_frames(&self.sel_vec(), cw);
+            self.dispatch(Action::RotateFrames {
+                indices: self.session.sel_vec(),
+                clockwise: cw,
+            });
         }
         if all {
-            self.selected = self.shown_frames().into_iter().collect();
+            self.dispatch(Action::SelectAllShown);
         }
         self.grid_arrows(ctx);
         if none {
             if self.grid.quick_look {
                 self.grid.quick_look = false;
             } else {
-                self.selected.clear();
+                self.dispatch(Action::ClearSelection);
             }
         }
-        if enter {
-            let lead = self
-                .active
-                .filter(|a| self.selected.contains(a))
-                .or(self.selected.first().copied());
-            if let Some(i) = lead {
-                self.grid.quick_look = false;
-                self.open_editor(i);
-            }
+        if enter && let Some(i) = self.session.lead_selected() {
+            self.grid.quick_look = false;
+            self.open_editor(i);
         }
         if copy {
-            self.copy_settings();
+            self.dispatch(Action::CopySettings);
         }
         if paste {
-            self.paste_settings();
+            self.dispatch(Action::PasteSettings);
         }
         if export {
-            self.open_export_dialog(self.export_scope());
+            self.dispatch(Action::OpenExportDialog(self.session.export_scope()));
         }
     }
 }

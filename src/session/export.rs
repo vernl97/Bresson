@@ -2,17 +2,17 @@
 
 use std::path::PathBuf;
 
-use super::NlpApp;
+use super::Session;
 use super::jobs::JobResult;
 use crate::engine::settings::ExportSettings;
 
-/// Full-resolution exports the app runs at once. Each export decodes the
+/// Full-resolution exports the session runs at once. Each export decodes the
 /// scan and holds the render (source, working buffer and output) at peak,
 /// some 2-3 GB; three keeps that well inside a 16 GB Mac, while more would
 /// swap and finish the whole roll slower than running fewer at a time.
 const EXPORT_JOBS: usize = 3;
 
-impl NlpApp {
+impl Session {
     pub fn open_export_dialog(&mut self, targets: Vec<usize>) {
         if targets.is_empty() {
             return;
@@ -50,6 +50,15 @@ impl NlpApp {
         self.export_progress.start(n);
     }
 
+    /// Close the dialog and start the chosen exports.
+    pub fn confirm_export(&mut self, targets: Vec<usize>, ex: ExportSettings) {
+        self.export_targets = None;
+        for &t in &targets {
+            self.save_frame(t);
+        }
+        self.export_with_settings(targets, ex);
+    }
+
     /// Queue an export of frame `i`; the pool takes on up to [`EXPORT_JOBS`]
     /// of them at a time so a whole roll doesn't peak the memory at once.
     pub fn spawn_export(&mut self, i: usize, target: PathBuf, ex: ExportSettings) {
@@ -60,7 +69,7 @@ impl NlpApp {
 
     /// Start queued exports while the pool has room for them. Called when an
     /// export is queued and every frame, so the queue keeps draining.
-    pub(super) fn pump_exports(&mut self) {
+    pub fn pump_exports(&mut self) {
         while self.exports_running < EXPORT_JOBS {
             let Some((path, target, ex)) = self.export_queue.pop_front() else {
                 break;
@@ -92,5 +101,10 @@ impl NlpApp {
             });
             self.exports_running += 1;
         }
+    }
+
+    /// Persist the session's defaults (presets, export settings, projects).
+    pub fn save_defaults(&self) {
+        let _ = crate::engine::sidecar::save_defaults(&self.defaults);
     }
 }

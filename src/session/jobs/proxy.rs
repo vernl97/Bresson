@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::engine::decode::{self, SourceImage};
 use crate::engine::sidecar;
 
+use super::super::types::THUMB_SIZE;
 use super::cache::{CACHE_CAP, read_cache_hit, thumb_cache_path, trim_cache, write_cache};
 use super::{EDITOR_SIZE, PROXY_SIZE};
 
@@ -88,8 +89,7 @@ pub fn load_proxy(path: &Path) -> anyhow::Result<SourceImage> {
 
 /// Downscale a proxy to the grid thumbnail source.
 fn make_thumb(p: &SourceImage) -> SourceImage {
-    let (data, width, height) =
-        decode::downscale(&p.data, p.width, p.height, super::super::THUMB_SIZE);
+    let (data, width, height) = decode::downscale(&p.data, p.width, p.height, THUMB_SIZE);
     SourceImage {
         data,
         width,

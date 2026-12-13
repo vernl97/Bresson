@@ -4,26 +4,7 @@ use eframe::egui::{self, RichText, Sense, vec2};
 
 use super::{NlpApp, picker, widgets};
 use crate::engine::settings::*;
-
-/// State of the Convert dialog shown before a folder-view conversion.
-pub struct ConvertDialog {
-    pub targets: Vec<usize>,
-    pub as_roll: bool,
-    /// Conversion options, seeded from the first selected frame.
-    pub settings: Settings,
-}
-
-/// One-line hint shown under the scan source.
-pub(super) fn source_instructions(s: Source) -> &'static str {
-    match s {
-        Source::DigitalCamera => {
-            "The film base is neutralised automatically, or sample the unexposed border."
-        }
-        Source::VueScanRaw => "Sample the film border, or leave the film base on Auto.",
-        Source::TifScan => "TIF scans are not white balanced: the film base stays off.",
-        Source::LinearScan => "Linear (gamma 1.0) scans are read as stored; no preparation needed.",
-    }
-}
+use crate::session::{Action, source_instructions};
 
 /// The dye crosstalk matrix (generic C-41 or a bundled film) and its
 /// strength. Colour negatives only.
@@ -178,30 +159,8 @@ pub fn conversion_fields(ui: &mut egui::Ui, s: &mut Settings, start: Option<&std
 use widgets::theme;
 
 impl NlpApp {
-    pub fn open_convert_dialog(&mut self, targets: Vec<usize>, as_roll: bool) {
-        let Some(&first) = targets.first() else {
-            return;
-        };
-        let settings = self
-            .frames
-            .get(first)
-            .map_or_else(|| self.defaults.settings.clone(), |f| f.sc.settings.clone());
-        self.convert_dialog = Some(ConvertDialog {
-            as_roll: as_roll && targets.len() > 1,
-            targets,
-            settings,
-        });
-    }
-
-    /// The Convert dialog for `targets`, balancing them as a roll by default
-    /// only when they are the whole roll: a few frames make a poor roll.
-    pub fn open_convert_for(&mut self, targets: Vec<usize>) {
-        let whole = targets.len() == self.frames.len();
-        self.open_convert_dialog(targets, whole);
-    }
-
     pub fn convert_dialog_ui(&mut self, ctx: &egui::Context) {
-        let Some(mut d) = self.convert_dialog.take() else {
+        let Some(mut d) = self.session.convert_dialog.take() else {
             return;
         };
         let (mut go, mut cancel) = (false, false);
@@ -218,10 +177,12 @@ impl NlpApp {
                     .color(theme::TEXT),
             );
             ui.add_space(16.0);
-            let start = d
-                .targets
-                .first()
-                .and_then(|&i| self.frames[i].path.parent().map(|p| p.to_path_buf()));
+            let start = d.targets.first().and_then(|&i| {
+                self.session.frames[i]
+                    .path
+                    .parent()
+                    .map(|p| p.to_path_buf())
+            });
             conversion_fields(ui, &mut d.settings, start.as_deref());
             if count > 1 {
                 ui.add_space(4.0);
@@ -260,38 +221,15 @@ impl NlpApp {
             });
         });
         if go {
-            for &i in &d.targets {
-                self.apply_conversion_options(i, &d.settings);
-            }
-            self.convert(d.targets, d.as_roll);
+            self.dispatch(Action::ConfirmConvertDialog(d));
         } else if !(cancel || r.should_close()) {
-            self.convert_dialog = Some(d);
+            self.session.convert_dialog = Some(d);
         }
-    }
-
-    /// Copies the Convert-dialog options into frame `i`'s settings.
-    pub fn apply_conversion_options(&mut self, i: usize, o: &Settings) {
-        let s = &mut self.frames[i].sc.settings;
-        let (was_type, was_model) = (s.image_type, s.color_model);
-        (s.image_type, s.source, s.color_model, s.film_base) =
-            (o.image_type, o.source, o.color_model, o.film_base);
-        s.flat_field = o.flat_field.clone();
-        (s.crosstalk, s.crosstalk_strength) = (o.crosstalk.clone(), o.crosstalk_strength);
-        (s.wb_mode, s.roll_mode, s.auto_crop) = (o.wb_mode, o.roll_mode, o.auto_crop);
-        if s.image_type != was_type && s.image_type != ImageType::Negative {
-            s.apply_positive_defaults();
-            s.wb_mode = o.wb_mode;
-        }
-        if s.color_model != was_model && s.is_monochrome() {
-            s.apply_mono_defaults();
-            s.wb_mode = o.wb_mode;
-        }
-        self.mark_changed(i);
     }
 
     /// The plugin's "Large Exposure Variance Detected" prompt (`L22_1`).
     pub fn exposure_prompt_ui(&mut self, ctx: &egui::Context) {
-        let Some((items, spread)) = self.exposure_prompt.take() else {
+        let Some((items, spread)) = self.session.exposure_prompt.take() else {
             return;
         };
         let (mut go, mut cancel) = (false, false);
@@ -333,12 +271,9 @@ impl NlpApp {
             });
         });
         if go {
-            // The paused pass was counted done when it stopped: count this one in.
-            self.convert_started(items.len());
-            self.jobs
-                .spawn(move || super::jobs::convert(items, true, false));
+            self.dispatch(Action::ContinueExposureVariance(items));
         } else if !(cancel || r.should_close()) {
-            self.exposure_prompt = Some((items, spread));
+            self.session.exposure_prompt = Some((items, spread));
         }
     }
 }

@@ -1,12 +1,14 @@
 //! Converting frames: the plain and roll conversions, and contact sheets.
 
-use super::NlpApp;
+use super::Session;
+use super::events::SessionEvent;
 use super::jobs::{self, JobResult};
+use super::types::ConvertDialog;
 use crate::engine::pipeline::{self, Renderer};
-use crate::engine::settings::OutputSpace;
-use crate::engine::sidecar::{self};
+use crate::engine::settings::{ImageType, OutputSpace, Settings};
+use crate::engine::sidecar;
 
-impl NlpApp {
+impl Session {
     pub fn convert(&mut self, idx: Vec<usize>, as_roll: bool) {
         if idx.is_empty() {
             return;
@@ -28,7 +30,7 @@ impl NlpApp {
             f.sc.settings.use_roll = false;
             self.mark_changed(i);
         }
-        self.editor.invalidate();
+        self.push_event(SessionEvent::InvalidateEditor);
     }
 
     /// Render the given frames (or all, if empty) onto one JPEG in the
@@ -95,5 +97,62 @@ impl NlpApp {
                 .map_err(|e| format!("{e:#}"));
             JobResult::ContactSheet(res)
         });
+    }
+
+    pub fn open_convert_dialog(&mut self, targets: Vec<usize>, as_roll: bool) {
+        let Some(&first) = targets.first() else {
+            return;
+        };
+        let settings = self
+            .frames
+            .get(first)
+            .map_or_else(|| self.defaults.settings.clone(), |f| f.sc.settings.clone());
+        self.convert_dialog = Some(ConvertDialog {
+            as_roll: as_roll && targets.len() > 1,
+            targets,
+            settings,
+        });
+    }
+
+    /// The Convert dialog for `targets`, balancing them as a roll by default
+    /// only when they are the whole roll: a few frames make a poor roll.
+    pub fn open_convert_for(&mut self, targets: Vec<usize>) {
+        let whole = targets.len() == self.frames.len();
+        self.open_convert_dialog(targets, whole);
+    }
+
+    /// Apply the dialog's options to its frames, then convert them.
+    pub fn confirm_convert_dialog(&mut self, dialog: ConvertDialog) {
+        for &i in &dialog.targets {
+            self.apply_conversion_options(i, &dialog.settings);
+        }
+        self.convert(dialog.targets, dialog.as_roll);
+    }
+
+    /// Copies the Convert-dialog options into frame `i`'s settings.
+    pub fn apply_conversion_options(&mut self, i: usize, o: &Settings) {
+        let s = &mut self.frames[i].sc.settings;
+        let (was_type, was_model) = (s.image_type, s.color_model);
+        (s.image_type, s.source, s.color_model, s.film_base) =
+            (o.image_type, o.source, o.color_model, o.film_base);
+        s.flat_field = o.flat_field.clone();
+        (s.crosstalk, s.crosstalk_strength) = (o.crosstalk.clone(), o.crosstalk_strength);
+        (s.wb_mode, s.roll_mode, s.auto_crop) = (o.wb_mode, o.roll_mode, o.auto_crop);
+        if s.image_type != was_type && s.image_type != ImageType::Negative {
+            s.apply_positive_defaults();
+            s.wb_mode = o.wb_mode;
+        }
+        if s.color_model != was_model && s.is_monochrome() {
+            s.apply_mono_defaults();
+            s.wb_mode = o.wb_mode;
+        }
+        self.mark_changed(i);
+    }
+
+    /// Continue a roll conversion that paused for an exposure-variance prompt.
+    pub fn continue_exposure_variance(&mut self, items: Vec<jobs::ConvertItem>) {
+        // The paused pass was counted done when it stopped: count this one in.
+        self.convert_started(items.len());
+        self.jobs.spawn(move || jobs::convert(items, true, false));
     }
 }

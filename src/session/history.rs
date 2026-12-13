@@ -5,9 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+use super::Session;
+use super::events::SessionEvent;
 use crate::engine::settings::Settings;
-
-use super::NlpApp;
 
 const LIMIT: usize = 200;
 
@@ -37,7 +37,7 @@ impl History {
     }
 }
 
-impl NlpApp {
+impl Session {
     /// Record frames `idx` before a batch edit made outside the editor.
     pub fn record(&mut self, idx: &[usize]) {
         let step = idx
@@ -57,9 +57,11 @@ impl NlpApp {
         let i = self.index_of(path)?;
         let cur = std::mem::replace(&mut self.frames[i].sc.settings, s);
         self.mark_changed(i);
-        if self.editor.path.as_ref() == Some(&self.frames[i].path) {
-            self.editor
-                .set_committed(self.frames[i].sc.settings.clone());
+        if self.editor_path.as_ref() == Some(&self.frames[i].path) {
+            self.editor_committed = Some(self.frames[i].sc.settings.clone());
+            self.push_event(SessionEvent::EditorCommitted {
+                path: self.frames[i].path.clone(),
+            });
         }
         Some(cur)
     }

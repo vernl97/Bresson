@@ -10,6 +10,7 @@ use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
 use super::Pick;
 use crate::app::NlpApp;
 use crate::app::widgets::{self, pill, theme};
+use crate::session::Action;
 
 mod menu;
 mod paint;
@@ -52,7 +53,10 @@ impl NlpApp {
                     retry = ui.add(widgets::ghost("Try again")).clicked();
                 });
                 if retry {
-                    self.load_editor_image(i);
+                    self.dispatch(Action::OpenEditor {
+                        index: i,
+                        retry_if_failed: true,
+                    });
                 }
                 return;
             }
@@ -173,10 +177,10 @@ impl NlpApp {
         if !self.editor.info || self.editor.crop().is_some() {
             return;
         }
-        let f = &self.frames[i];
+        let f = &self.session.frames[i];
         let s = &f.sc.settings;
         let mut lines: Vec<String> = vec![f.name.clone()];
-        lines.extend(self.roll_display_name());
+        lines.extend(self.session.roll_display_name());
         if let Some(src) = self.editor.src() {
             let info = &src.info;
             lines.push(format!("{} × {} px", info.full_width, info.full_height));

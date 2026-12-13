@@ -6,6 +6,8 @@ use super::{ColorTab, HistView, Pick};
 use crate::app::NlpApp;
 use crate::app::widgets::{self, Icon, icon_button, theme};
 use crate::engine::settings::*;
+use crate::session::Action;
+use crate::session::EditSection as Section;
 
 mod film;
 mod sections;
@@ -17,70 +19,8 @@ mod tools;
 /// margin it makes the content's right edge match its left (16 pt).
 pub(super) const SCROLL_GUTTER: f32 = 10.0;
 
-/// Sidebar sections that can be reset on their own.
-#[derive(Clone, Copy)]
-pub(super) enum Section {
-    /// White balance and tone together, like Lightroom's Basic panel.
-    Basic,
-    Tone,
-    WhiteBalance,
-    /// Hyper Tone, glow, fade and clipping.
-    PrintCharacter,
-    /// Colour toning, saturation and LUT.
-    Colour,
-}
-
 /// Tint ±150 spans the same range as ±50 of magenta filtration.
 pub(super) const TINT_PER_FILTRATION: f32 = 3.0;
-
-macro_rules! differs {
-    ($s:expr, $r:expr; $($f:ident),*) => { false $(|| $s.$f != $r.$f)* };
-}
-macro_rules! take {
-    ($s:expr, $r:expr; $($f:ident),*) => {{ $( $s.$f = $r.$f.clone(); )* }};
-}
-
-impl Section {
-    fn title(self) -> &'static str {
-        match self {
-            Section::Basic => "Basic",
-            Section::Tone => "Tone",
-            Section::WhiteBalance => "White balance",
-            Section::PrintCharacter => "Finishing",
-            Section::Colour => "Colour",
-        }
-    }
-
-    /// Whether `s` differs from the reference `r` in this section.
-    fn modified(self, s: &Settings, r: &Settings) -> bool {
-        match self {
-            Section::Basic => Section::Tone.modified(s, r) || Section::WhiteBalance.modified(s, r),
-            Section::Tone => differs!(s, r; tone_profile, print_exposure, brightness, contrast,
-                highlights, shadows, whites, blacks),
-            Section::WhiteBalance => s.wb_mode != r.wb_mode,
-            Section::PrintCharacter => differs!(s, r; glow, fade, chroma_denoise),
-            Section::Colour => differs!(s, r; mid_cyan, mid_tint, mid_temp, high_cyan, high_tint,
-                high_temp, high_range, shadow_cyan, shadow_tint, shadow_temp, shadow_range,
-                lut, lut_strength, post_saturation),
-        }
-    }
-
-    pub(super) fn reset(self, s: &mut Settings, r: &Settings) {
-        match self {
-            Section::Basic => {
-                Section::Tone.reset(s, r);
-                Section::WhiteBalance.reset(s, r);
-            }
-            Section::Tone => take!(s, r; tone_profile, print_exposure, brightness, contrast,
-                highlights, shadows, whites, blacks),
-            Section::WhiteBalance => take!(s, r; wb_mode, wb_temp, wb_tint),
-            Section::PrintCharacter => take!(s, r; glow, fade, chroma_denoise),
-            Section::Colour => take!(s, r; mid_cyan, mid_tint, mid_temp, high_cyan, high_tint,
-                high_temp, high_range, shadow_cyan, shadow_tint, shadow_temp, shadow_range,
-                lut, lut_strength, post_saturation),
-        }
-    }
-}
 
 /// A small muted caption over a group of sliders, aligned with their labels.
 pub(super) fn caption(ui: &mut egui::Ui, text: &str) {
@@ -126,7 +66,7 @@ impl NlpApp {
             return;
         }
         use widgets::HistRegion as R;
-        let editable = self.frames[i].sc.is_converted() && !self.editor.before;
+        let editable = self.session.frames[i].sc.is_converted() && !self.editor.before;
         let fmt = |v: f32, stops: bool| {
             if stops {
                 format!("{v:+.1}")
@@ -209,7 +149,7 @@ impl NlpApp {
                         ui.allocate_ui(vec2(w, 32.0), |ui| self.convert_button(ui, i, s));
                     } else {
                         let bw = (w - 6.0) / 2.0;
-                        let prev = self.editor.prev_edit.clone();
+                        let prev = self.session.prev_edit.clone();
                         if ui
                             .add_enabled(
                                 prev.is_some(),
@@ -221,11 +161,14 @@ impl NlpApp {
                             .clicked()
                             && let Some(p) = prev
                         {
-                            self.paste_edit_to(vec![i], &p);
+                            self.dispatch(Action::PasteEditTo {
+                                indices: vec![i],
+                                settings: p,
+                            });
                         }
                         // An auto WB's Temp / Tint are its result, not an edit.
                         let mut defaults = s.clone();
-                        self.reset_edits(i, &mut defaults);
+                        self.session.reset_edits(i, &mut defaults);
                         if defaults.wb_mode == s.wb_mode {
                             defaults.wb_temp = s.wb_temp;
                             defaults.wb_tint = s.wb_tint;
@@ -241,7 +184,7 @@ impl NlpApp {
                             .on_disabled_hover_text("This frame has no edits to reset")
                             .clicked()
                         {
-                            self.reset_edits(i, s);
+                            self.session.reset_edits(i, s);
                         }
                     }
                 });
@@ -255,7 +198,7 @@ impl NlpApp {
                 // this photo makes each one open with its default state.
                 ui.push_id(self.editor.epoch, |ui| {
                     ui.set_width(ui.available_width() - SCROLL_GUTTER);
-                    if self.frames[i].sc.is_converted() {
+                    if self.session.frames[i].sc.is_converted() {
                         self.adjust_sections(ui, s);
                     } else {
                         ui.add_space(12.0);
@@ -279,7 +222,7 @@ impl NlpApp {
     }
 
     fn convert_button(&mut self, ui: &mut egui::Ui, i: usize, s: &Settings) {
-        let f = &self.frames[i];
+        let f = &self.session.frames[i];
         let converted = f.sc.is_converted();
         let stale =
             f.sc.analysis
@@ -301,14 +244,17 @@ impl NlpApp {
             .on_hover_text("Choose the conversion options and analyse this frame")
             .clicked()
         {
-            self.frames[i].sc.settings = s.clone();
-            self.open_convert_dialog(vec![i], false);
+            self.session.frames[i].sc.settings = s.clone();
+            self.dispatch(Action::OpenConvertDialog {
+                targets: vec![i],
+                as_roll: false,
+            });
         }
     }
 
     /// Unconverted, or the analysis inputs changed since the last convert.
     fn needs_convert(&self, i: usize, s: &Settings) -> bool {
-        let f = &self.frames[i];
+        let f = &self.session.frames[i];
         !f.sc.is_converted()
             || f.sc
                 .analysis
@@ -340,8 +286,8 @@ impl NlpApp {
     fn adjust_sections(&mut self, ui: &mut egui::Ui, s: &mut Settings) {
         // What each section resets to: this frame's defaults.
         let mut reference = s.clone();
-        if let Some(i) = self.editor_index() {
-            self.reset_edits(i, &mut reference);
+        if let Some(i) = self.session.editor_index() {
+            self.session.reset_edits(i, &mut reference);
         }
         let r = &reference;
         self.basic_section_ui(ui, s, r);
