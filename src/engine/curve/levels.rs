@@ -292,7 +292,7 @@ impl ChannelCurve {
 /// exactly; a colour keeps its hue where curving each channel on its own
 /// would crush the weak channels in a toe or shoulder and pull it towards
 /// a primary.
-#[inline]
+#[inline(always)]
 pub(super) fn rgb_tone(x: [f32; 3], f: impl Fn(f32) -> f32) -> [f32; 3] {
     let (hi, lo) = if x[0] >= x[1] { (0, 1) } else { (1, 0) };
     let (hi, mid, lo) = if x[2] > x[hi] {
@@ -302,14 +302,17 @@ pub(super) fn rgb_tone(x: [f32; 3], f: impl Fn(f32) -> f32) -> [f32; 3] {
     } else {
         (hi, 2, lo)
     };
-    let mut o = [0.0f32; 3];
-    o[hi] = f(x[hi]);
-    o[lo] = f(x[lo]);
+    let ohi = f(x[hi]);
+    let olo = f(x[lo]);
     let span = x[hi] - x[lo];
-    o[mid] = if span > 1e-6 {
-        o[lo] + (o[hi] - o[lo]) * (x[mid] - x[lo]) / span
+    let mid_v = if span > 1e-6 {
+        olo + (ohi - olo) * (x[mid] - x[lo]) / span
     } else {
-        o[hi]
+        ohi
     };
+    let mut o = [0.0f32; 3];
+    o[hi] = ohi;
+    o[lo] = olo;
+    o[mid] = mid_v;
     o
 }
