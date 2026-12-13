@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fast inner-loop check: fmt + clippy(-D warnings) + boundary greps +
-# golden/sidecar/settings tests. Passing: 5 lines (<=8). Failing: first
-# failing step only, filtered to file locations / assertion diffs.
+# file-size ratchet + golden/sidecar/settings tests. Passing: 5 lines (<=6).
+# Failing: first failing step only, filtered to file locations / assertion diffs.
 # clippy --workspace --all-targets already performs full rustc
 # typechecking on all targets, so there is no separate check step.
 # Driver crates are excluded from the workspace (see attic/README.md);
@@ -56,6 +56,17 @@ boundaries() {
   forbidden 'src/session'                               'crate::app|eframe|egui'                              src/session || rc=1
   forbidden 'src/app'                                   'opticfilm|sane'                                     src/app || rc=1
   forbidden 'scanners/opticfilm/src scanners/sane/src'  'nlp_studio'                                         scanners/opticfilm/src scanners/sane/src || rc=1
+  # File-size ratchet: production files stay <= 400 lines (tests and the
+  # standalone engine harnesses scan_check/perf_bench are exempt).
+  local file lines
+  while IFS= read -r file; do
+    lines=$(wc -l < "$file")
+    lines=${lines//[[:space:]]/}
+    if [ "$lines" -gt 400 ]; then
+      echo "error: production file exceeds 400 lines: $file ($lines lines)"
+      rc=1
+    fi
+  done < <(find src -name '*.rs' ! -name 'tests.rs' ! -path 'src/engine/scan_check.rs' ! -path 'src/engine/perf_bench.rs' | sort)
   return $rc
 }
 step boundaries boundaries
