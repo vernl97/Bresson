@@ -17,10 +17,28 @@ struct CropToolCardView: View {
         )
     }
 
-    /// `Free` is the reference's custom size.
+    /// `Free` is the reference's custom size. The FFI sends bare variant
+    /// names (`"TwoThree"`), so map them to the human labels from Rust
+    /// `CropAspect::label`.
     private var aspectOptions: [(value: String, label: String)] {
         store.presets.crop_aspects.map {
-            (value: $0.value, label: $0.value == "Free" ? "Custom Size" : $0.label)
+            (value: $0.value, label: Self.aspectLabel(value: $0.value, fallback: $0.label))
+        }
+    }
+
+    private static func aspectLabel(value: String, fallback: String) -> String {
+        switch value {
+        case "Original": return "Original"
+        case "Free": return "Custom Size"
+        case "Square": return "1:1"
+        case "OneTwo": return "1:2"
+        case "TwoThree": return "2:3"
+        case "ThreeFour": return "3:4"
+        case "FourFive": return "4:5"
+        case "FiveSeven": return "5:7"
+        case "LetterSheet": return "8.5:11"
+        case "NineSixteen": return "9:16"
+        default: return fallback
         }
     }
 
