@@ -77,16 +77,6 @@ struct InspectorCard<Content: View>: View {
 
             Spacer(minLength: Spacing.s)
 
-            if isModified, let onReset {
-                Button(action: onReset) {
-                    Image(systemName: "arrow.counterclockwise")
-                        .appText(.cardSymbol)
-                        .foregroundStyle(EditorColor.foregroundSecondary)
-                }
-                .buttonStyle(PixelmatorIconButtonStyle(diameter: EditorMetrics.cardIconButtonDiameter))
-                .help("Reset \(title)")
-            }
-
             if let toggleBinding {
                 PixelmatorToggle(isOn: toggleBinding)
             }

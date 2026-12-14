@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Pixelmator-style compact precision slider with crisp 5×15pt white capsule thumb
+/// Pixelmator-style compact precision slider with crisp white capsule thumb
 /// and subtle center-referenced track (no glaring full-left bar at default 0).
 struct PrecisionSlider: View {
     let title: String
@@ -35,6 +35,7 @@ struct PrecisionSlider: View {
         self.onDragBegan = onDragBegan; self.onDragEnded = onDragEnded; self.accessibilityIdentifier = accessibilityIdentifier
     }
 
+    private var isBipolar: Bool { range.lowerBound < 0 }
     private var span: Double { range.upperBound - range.lowerBound }
     private var isModified: Bool { abs(value - defaultValue) > Double.ulpOfOne }
     private var clampedValue: Double { min(max(value, range.lowerBound), range.upperBound) }
@@ -129,7 +130,7 @@ struct PrecisionSlider: View {
         HStack(spacing: Spacing.xs) {
             Text(title)
                 .appText(.controlLabel)
-                .foregroundStyle(isAuto ? EditorColor.foregroundTertiary : EditorColor.foregroundSecondary)
+                .foregroundStyle(isAuto ? EditorColor.foregroundPrimary.opacity(EditorMetrics.autoOpacity) : EditorColor.foregroundPrimary)
 
             if isModified {
                 if isHoveringLabel {
@@ -170,7 +171,7 @@ struct PrecisionSlider: View {
             } else {
                 Text(displayText)
                     .appText(.tabularValue)
-                    .foregroundStyle(isAuto ? EditorColor.foregroundTertiary : EditorColor.foregroundSecondary)
+                    .foregroundStyle(isAuto ? EditorColor.foregroundPrimary.opacity(EditorMetrics.autoOpacity) : EditorColor.foregroundPrimary)
                     .lineLimit(1)
             }
         }
@@ -188,7 +189,9 @@ struct PrecisionSlider: View {
     private var track: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let thumbTravel = max(width - EditorMetrics.thumbWidth, 0)
+            let currentThumbWidth = isBipolar ? EditorMetrics.thumbWidth : EditorMetrics.unipolarThumbWidth
+            let currentThumbHeight = isBipolar ? EditorMetrics.thumbHeight : EditorMetrics.unipolarThumbHeight
+            let thumbTravel = max(width - currentThumbWidth, 0)
             let loFrac = min(fraction, defaultFraction)
             let hiFrac = max(fraction, defaultFraction)
             ZStack(alignment: .leading) {
@@ -201,6 +204,13 @@ struct PrecisionSlider: View {
                         .fill(trackGradient)
                         .frame(height: EditorMetrics.sliderTrackHeight)
                         .opacity(isAuto ? EditorMetrics.autoOpacity : EditorMetrics.trackGradientOpacity)
+                } else if !isBipolar {
+                    if fraction > 0 {
+                        Capsule()
+                            .fill(EditorColor.sliderFill)
+                            .frame(width: CGFloat(fraction) * thumbTravel + currentThumbWidth / 2, height: EditorMetrics.sliderTrackHeight)
+                            .opacity(isAuto ? EditorMetrics.autoOpacity : 1)
+                    }
                 } else if isModified {
                     // Subtle center-to-thumb highlight only when adjusted away from default
                     Capsule()
@@ -210,25 +220,24 @@ struct PrecisionSlider: View {
                         .opacity(isAuto ? EditorMetrics.autoOpacity : 1)
                 }
 
-                // Subtle default tick mark (visible when thumb moved away)
-                if isModified {
+                // Subtle default tick mark (visible when thumb moved away on bipolar sliders)
+                if isBipolar && isModified {
                     Rectangle()
                         .fill(EditorColor.sliderDefaultNotch)
                         .frame(width: EditorMetrics.sliderNotchWidth, height: EditorMetrics.sliderNotchHeight)
                         .offset(x: CGFloat(defaultFraction) * width - EditorMetrics.sliderNotchWidth / 2)
                 }
 
-                // Pixelmator signature tall vertical white capsule thumb
+                // Pixelmator signature white capsule thumb (vertical for bipolar, horizontal for unipolar)
                 Capsule()
                     .fill(EditorColor.thumbBackground)
-                    .frame(width: EditorMetrics.thumbWidth, height: EditorMetrics.thumbHeight)
+                    .frame(width: currentThumbWidth, height: currentThumbHeight)
                     .shadow(
                         color: EditorColor.thumbShadow,
                         radius: EditorMetrics.thumbShadowRadius,
                         y: EditorMetrics.thumbShadowYOffset
                     )
                     .offset(x: CGFloat(fraction) * thumbTravel)
-                    .opacity(isAuto ? EditorMetrics.autoOpacity : 1)
             }
             .frame(height: EditorMetrics.sliderHitHeight)
             .contentShape(Rectangle())

@@ -43,14 +43,16 @@ enum EditorMetrics {
     static let toolbarHeight: CGFloat = 48
 
     // Pixelmator-accurate compact slider geometry
-    static let sliderTrackHeight: CGFloat = 2.5
-    static let thumbWidth: CGFloat = 5
-    static let thumbHeight: CGFloat = 15
+    static let sliderTrackHeight: CGFloat = 4
+    static let thumbWidth: CGFloat = 9
+    static let thumbHeight: CGFloat = 17
+    static let unipolarThumbWidth: CGFloat = 18
+    static let unipolarThumbHeight: CGFloat = 12
     static let thumbShadowRadius: CGFloat = 2.5
     static let thumbShadowYOffset: CGFloat = 1
-    static let sliderHitHeight: CGFloat = 18
+    static let sliderHitHeight: CGFloat = 20
     static let sliderNotchWidth: CGFloat = 1
-    static let sliderNotchHeight: CGFloat = 7
+    static let sliderNotchHeight: CGFloat = 8
     static let sliderScrubPointsForFullRange: Double = 160
 
     static let hairlineWidth: CGFloat = 0.75
@@ -86,8 +88,8 @@ enum EditorMetrics {
     static let toastMaxWidth: CGFloat = 360
 
     static let disabledOpacity: Double = 0.45
-    static let autoOpacity: Double = 0.50
-    static let trackGradientOpacity: Double = 0.95
+    static let autoOpacity: Double = 0.90
+    static let trackGradientOpacity: Double = 1.0
 }
 
 // MARK: - Color helpers
@@ -138,7 +140,7 @@ enum EditorColor {
 
     // Slider tracks
     static let sliderTrackEmpty = Color.white.opacity(0.16)
-    static let sliderFill = Color.white.opacity(0.60)
+    static let sliderFill = accent
     static let sliderDefaultNotch = Color.white.opacity(0.30)
 
     // Semantic status + clipping
@@ -163,13 +165,13 @@ enum EditorColor {
     private static let gradientNeutral = Color(hex: 0x8A8A90)
 
     static let tempGradient = LinearGradient(
-        colors: [Color(hex: 0x3D8BF2), gradientNeutral, Color(hex: 0xF5D033)],
+        colors: [Color(hex: 0x1FA4FF), Color(hex: 0xF7BA32)],
         startPoint: .leading,
         endPoint: .trailing
     )
 
     static let tintGradient = LinearGradient(
-        colors: [Color(hex: 0x38D46A), gradientNeutral, Color(hex: 0xF044C8)],
+        colors: [Color(hex: 0x2BD84E), Color(hex: 0xF030B8)],
         startPoint: .leading,
         endPoint: .trailing
     )
