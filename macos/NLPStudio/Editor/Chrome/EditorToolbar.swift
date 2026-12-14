@@ -21,7 +21,7 @@ struct EditorToolbarContent: ToolbarContent {
                 .help("Back to Roll (Esc)")
 
                 Divider()
-                    .frame(height: Spacing.l + Spacing.xs)
+                    .frame(width: EditorMetrics.hairlineWidth, height: Spacing.l + Spacing.xs)
                     .accessibilityHidden(true)
 
                 Button {
