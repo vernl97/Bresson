@@ -105,12 +105,11 @@ extension Color {
 
 enum EditorColor {
     // Studio surfaces sampled from Pixelmator Pro with Digital Color Meter:
-    // canvas/window background #1E1E1E (0.118), top bar #323232 (0.197).
-    // Floating panels keep the system frosted glass so the gray behind
-    // them shows through.
+    // canvas/window background #1E1E1E (0.118).
+    // The top toolbar and floating panels keep the system Liquid Glass so
+    // the gray behind them shows through.
     static let canvasHex: UInt32 = 0x1E1E1E
     static let canvas = Color(hex: canvasHex)
-    static let toolbarBackground = Color(hex: 0x323232)
     static let panelBackground = Color(hex: 0x303030)
     static let panelSpecularStroke = Color.white.opacity(0.10)
     static let cardBackground = Color.white.opacity(0.07)

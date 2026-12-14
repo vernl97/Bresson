@@ -39,10 +39,14 @@ struct NLPStudioApp: App {
                 .toolbar {
                     EditorToolbarContent(store: store)
                 }
-                // Pixelmator's chrome is a flat near-black bar, not the
-                // system's translucent toolbar material.
-                .toolbarBackground(EditorColor.toolbarBackground, for: .windowToolbar)
+                // Dark frosted glass bar behind the toolbar, like the
+                // glass side panels. The backdrop must be explicit: with
+                // no toolbar background each item group adapts to the
+                // content beneath it (pale over a bright photo, black
+                // over the inspector) instead of staying dark glass.
+                .toolbarBackground(.regularMaterial, for: .windowToolbar)
                 .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+                .toolbarColorScheme(.dark, for: .windowToolbar)
         }
         .windowToolbarStyle(.unified(showsTitle: true))
         .defaultSize(width: 1380, height: 860)

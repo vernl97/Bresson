@@ -26,7 +26,9 @@ struct DocumentTabsView: View {
             .padding(.vertical, Spacing.xs)
         }
         .scrollIndicators(.hidden)
-        .background(EditorColor.toolbarBackground)
+        // Same Liquid Glass as the floating side panels, square cornered
+        // because the strip runs edge to edge under the toolbar.
+        .glassEffect(.regular, in: .rect(cornerRadius: 0))
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(EditorColor.cardHairline)
