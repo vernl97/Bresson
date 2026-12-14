@@ -238,11 +238,6 @@ extension EditorStore {
         setFlag(current == target ? "None" : target)
     }
 
-    /// Toolbar pick toggle (`store.toggleFlag()`).
-    func toggleFlag() {
-        toggleFlag("Pick")
-    }
-
     func rotate(clockwise: Bool) {
         if activeTool == .crop {
             cropTransform(clockwise: clockwise)

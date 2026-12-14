@@ -64,9 +64,7 @@ struct EditorToolbarContent: ToolbarContent {
         }
 
         ToolbarItemGroup(placement: .principal) {
-            if store.hasOpenFrame {
-                EditorViewActions(store: store)
-            } else if inRollView, !(store.roll?.frames.isEmpty ?? true) {
+            if inRollView, !(store.roll?.frames.isEmpty ?? true) {
                 RollFilterPills(store: store)
             }
         }
@@ -198,37 +196,6 @@ private struct EditorToolRail: View {
         case .heal: "Q"
         case .burn: "K"
         }
-    }
-}
-
-/// Canvas view toggles that sit in their own centered pill.
-private struct EditorViewActions: View {
-    @Bindable var store: EditorStore
-
-    var body: some View {
-        Button {
-            withAnimation(EditorAnimation.controlSpring) {
-                store.showSplit.toggle()
-                if store.showSplit { store.showBefore = false }
-            }
-        } label: {
-            Label("Split View", systemImage: "rectangle.split.2x1")
-        }
-        .help("Split Before/After (⇧B)")
-
-        Button {
-            store.toggleClipping()
-        } label: {
-            Label("Clipping", systemImage: "exclamationmark.triangle")
-        }
-        .help("Show Clipping (J)")
-
-        Button {
-            store.toggleFlag()
-        } label: {
-            Label("Pick", systemImage: store.editor?.frame.flag == .pick ? "flag.fill" : "flag")
-        }
-        .help("Pick Frame (P)")
     }
 }
 
