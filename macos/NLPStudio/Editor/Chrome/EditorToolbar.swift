@@ -6,8 +6,6 @@ import SwiftUI
 struct EditorToolbarContent: ToolbarContent {
     @Bindable var store: EditorStore
 
-    private static let tools: [EditorTool] = [.adjust, .crop, .heal, .burn]
-
     private var inRollView: Bool { !store.hasOpenFrame && store.hasOpenRoll }
 
     var body: some ToolbarContent {
@@ -56,7 +54,7 @@ struct EditorToolbarContent: ToolbarContent {
             // Back/Filmstrip (or Roll Info) group across the spacer.
             ToolbarItem(placement: .navigation) {
                 if store.hasOpenFrame {
-                    zoomSliderPill
+                    EditorZoomPill(store: store)
                 } else {
                     RollSizeSliderPill(store: store)
                 }
@@ -66,7 +64,7 @@ struct EditorToolbarContent: ToolbarContent {
 
         ToolbarItemGroup(placement: .principal) {
             if store.hasOpenFrame {
-                editorViewActions
+                EditorViewActions(store: store)
             } else if inRollView, !(store.roll?.frames.isEmpty ?? true) {
                 RollFilterPills(store: store)
             }
@@ -74,26 +72,31 @@ struct EditorToolbarContent: ToolbarContent {
 
         if store.hasOpenFrame {
             ToolbarItem(placement: .primaryAction) {
-                editorToolRail
+                EditorToolRail(store: store)
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
-                editorTrailingItems
+                EditorTrailingItems(store: store)
             }
         } else if inRollView {
             ToolbarItemGroup(placement: .primaryAction) {
-                rollFlagItems
+                RollFlagItems(store: store)
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
-                rollTrailingItems
+                RollTrailingItems(store: store)
             }
         }
     }
+}
 
-    // MARK: - Editor items
+// MARK: - Editor leaf items
 
-    private var zoomSliderPill: some View {
+/// Leaf so zoom ticks only rebuild the pill, not the whole toolbar.
+private struct EditorZoomPill: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
         HStack(spacing: Spacing.m) {
             Button {
                 store.setZoom(store.zoom / 1.25, animated: true)
@@ -130,8 +133,14 @@ struct EditorToolbarContent: ToolbarContent {
         .padding(.leading, Spacing.s)
         .help("Zoom \(Int(store.zoom * 100))% (100% = Fit)")
     }
+}
 
-    private var editorToolRail: some View {
+private struct EditorToolRail: View {
+    @Bindable var store: EditorStore
+
+    private static let tools: [EditorTool] = [.adjust, .crop, .heal, .burn]
+
+    var body: some View {
         HStack(spacing: Spacing.xs) {
             ForEach(Array(Self.tools.enumerated()), id: \.offset) { _, tool in
                 Button {
@@ -155,9 +164,47 @@ struct EditorToolbarContent: ToolbarContent {
         store.activeTool == tool && (tool != .adjust || store.showInspector)
     }
 
-    /// Canvas view toggles that sit in their own centered pill.
-    @ViewBuilder
-    private var editorViewActions: some View {
+    private func selectTool(_ tool: EditorTool) {
+        let newTool = (store.activeTool == tool && tool != .adjust) ? EditorTool.adjust : tool
+        store.selectTool(newTool)
+    }
+
+    private static func symbol(for tool: EditorTool) -> String {
+        switch tool {
+        case .adjust: "slider.horizontal.3"
+        case .whiteBalance: "eyedropper"
+        case .crop: "crop.rotate"
+        case .heal: "bandage"
+        case .burn: "paintbrush.pointed"
+        }
+    }
+
+    private static func title(for tool: EditorTool) -> String {
+        switch tool {
+        case .adjust: "Color Adjustments"
+        case .whiteBalance: "White Balance"
+        case .crop: "Crop & Straighten"
+        case .heal: "Spot Healing"
+        case .burn: "Dodge & Burn"
+        }
+    }
+
+    private static func shortcut(for tool: EditorTool) -> String {
+        switch tool {
+        case .adjust: "Esc"
+        case .whiteBalance: "W"
+        case .crop: "C"
+        case .heal: "Q"
+        case .burn: "K"
+        }
+    }
+}
+
+/// Canvas view toggles that sit in their own centered pill.
+private struct EditorViewActions: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
         Button {
             withAnimation(EditorAnimation.controlSpring) {
                 store.showSplit.toggle()
@@ -182,9 +229,12 @@ struct EditorToolbarContent: ToolbarContent {
         }
         .help("Pick Frame (P)")
     }
+}
 
-    @ViewBuilder
-    private var editorTrailingItems: some View {
+private struct EditorTrailingItems: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
         Button {
             let clockwise = NSEvent.modifierFlags.contains(.option)
             store.rotate(clockwise: clockwise)
@@ -193,7 +243,7 @@ struct EditorToolbarContent: ToolbarContent {
         }
         .help("Rotate Left (⌘[) · Option-click to Rotate Right (⌘])")
 
-        exportMenu(disabled: false)
+        ExportMenu(store: store, disabled: false)
 
         Menu {
             Button("Copy Settings (⌘C)") { store.copySettings() }
@@ -220,11 +270,14 @@ struct EditorToolbarContent: ToolbarContent {
         }
         .menuIndicator(.hidden)
     }
+}
 
-    // MARK: - Roll items
+// MARK: - Roll leaf items
 
-    @ViewBuilder
-    private var rollFlagItems: some View {
+private struct RollFlagItems: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
         let hasSelection = !(store.roll?.selected.isEmpty ?? true)
 
         Button {
@@ -243,9 +296,12 @@ struct EditorToolbarContent: ToolbarContent {
         .disabled(!hasSelection)
         .help("Reject Selected Frames (X)")
     }
+}
 
-    @ViewBuilder
-    private var rollTrailingItems: some View {
+private struct RollTrailingItems: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
         let hasSelection = !(store.roll?.selected.isEmpty ?? true)
         let exportScope = store.exportTargets()
         let convertScope = hasSelection ? (store.roll?.selected ?? []) : (store.roll?.shown ?? [])
@@ -259,7 +315,7 @@ struct EditorToolbarContent: ToolbarContent {
         .disabled(!hasSelection)
         .help("Rotate Left (⌘[) · Option-click to Rotate Right (⌘])")
 
-        exportMenu(disabled: exportScope.isEmpty)
+        ExportMenu(store: store, disabled: exportScope.isEmpty)
 
         Menu {
             Button("Select All (⌘A)") { store.selectAllShown() }
@@ -289,10 +345,15 @@ struct EditorToolbarContent: ToolbarContent {
         }
         .menuIndicator(.hidden)
     }
+}
 
-    // MARK: - Shared Export menu & helpers
+// MARK: - Shared Export menu
 
-    private func exportMenu(disabled: Bool) -> some View {
+private struct ExportMenu: View {
+    @Bindable var store: EditorStore
+    let disabled: Bool
+
+    var body: some View {
         Menu {
             Section("Quick Export") {
                 ForEach(quickExportPresets, id: \.name) { preset in
@@ -333,40 +394,5 @@ struct EditorToolbarContent: ToolbarContent {
         ex.output_dir = base.output_dir
         ex.sharpening = base.sharpening
         store.confirmExport(targets: targets, settings: ex)
-    }
-
-    private func selectTool(_ tool: EditorTool) {
-        let newTool = (store.activeTool == tool && tool != .adjust) ? EditorTool.adjust : tool
-        store.selectTool(newTool)
-    }
-
-    private static func symbol(for tool: EditorTool) -> String {
-        switch tool {
-        case .adjust: "slider.horizontal.3"
-        case .whiteBalance: "eyedropper"
-        case .crop: "crop.rotate"
-        case .heal: "bandage"
-        case .burn: "paintbrush.pointed"
-        }
-    }
-
-    private static func title(for tool: EditorTool) -> String {
-        switch tool {
-        case .adjust: "Color Adjustments"
-        case .whiteBalance: "White Balance"
-        case .crop: "Crop & Straighten"
-        case .heal: "Spot Healing"
-        case .burn: "Dodge & Burn"
-        }
-    }
-
-    private static func shortcut(for tool: EditorTool) -> String {
-        switch tool {
-        case .adjust: "Esc"
-        case .whiteBalance: "W"
-        case .crop: "C"
-        case .heal: "Q"
-        case .burn: "K"
-        }
     }
 }

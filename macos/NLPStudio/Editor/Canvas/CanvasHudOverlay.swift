@@ -5,32 +5,34 @@ import SwiftUI
 /// readout, and the contextual tool bar while Crop, Heal or Burn is on.
 /// Badges and pills are glass elements grouped in one container; buttons
 /// inside the tool bar keep their solid pill styles (no glass-on-glass).
+/// Each cluster is a leaf view so high-frequency readout updates only
+/// re-evaluate the readout badge instead of the whole HUD tree.
 struct CanvasHudOverlay: View {
     @Bindable var store: EditorStore
-
-    private var sensitivityBinding: Binding<Double> {
-        Binding(get: { Double(store.healState.visualizeLevel) }, set: { store.healState.visualizeLevel = Float($0) })
-    }
 
     var body: some View {
         GlassEffectContainer(spacing: Spacing.s) {
             ZStack {
-                topLeadingCluster
-                topTrailingCluster
-                topCenterPill
-                bottomLeadingReadout
-                bottomCenterToolBar
+                TopLeadingHudCluster(store: store)
+                TopTrailingHudCluster(store: store)
+                TopCenterHudPill(store: store)
+                PixelReadoutBadge(store: store)
+                BottomCenterHudToolBar(store: store)
             }
         }
         .accessibilityIdentifier("canvas-hud")
     }
+}
 
-    // MARK: - Top-left: info card + Before badge
+// MARK: - Top-left: info card + Before badge
 
-    private var topLeadingCluster: some View {
+private struct TopLeadingHudCluster: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             if store.showInfo { infoCard }
-            if store.showBefore || store.showSplit { hudBadge("Before") }
+            if store.showBefore || store.showSplit { HudBadge(text: "Before") }
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -76,19 +78,27 @@ struct CanvasHudOverlay: View {
             ? "Roll balance · \(store.toneProfileName)"
             : store.toneProfileName
     }
+}
 
-    // MARK: - Top-right: After badge (split view, inside the visible area)
+// MARK: - Top-right: After badge (split view, inside the visible area)
 
-    private var topTrailingCluster: some View {
+private struct TopTrailingHudCluster: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
         VStack {
-            if store.showSplit { hudBadge("After") }
+            if store.showSplit { HudBadge(text: "After") }
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .padding(Spacing.l)
     }
+}
 
-    private func hudBadge(_ text: String) -> some View {
+private struct HudBadge: View {
+    let text: String
+
+    var body: some View {
         Text(text)
             .appText(.hudBadge)
             .foregroundStyle(EditorColor.foregroundPrimary)
@@ -97,11 +107,14 @@ struct CanvasHudOverlay: View {
             .glassEffect(.regular, in: .capsule)
             .accessibilityIdentifier("canvas-\(text.lowercased())-badge")
     }
+}
 
-    // MARK: - Top-center: instruction, legend or hint pill
+// MARK: - Top-center: instruction, legend or hint pill
 
-    @ViewBuilder
-    private var topCenterPill: some View {
+private struct TopCenterHudPill: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
         if let message = topCenterMessage {
             Text(message)
                 .appText(.caption)
@@ -138,11 +151,14 @@ struct CanvasHudOverlay: View {
                 : nil
         }
     }
+}
 
-    // MARK: - Bottom-left: live pixel readout
+// MARK: - Bottom-left: live pixel readout
 
-    @ViewBuilder
-    private var bottomLeadingReadout: some View {
+private struct PixelReadoutBadge: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
         if let readout = store.readoutText, store.activeTool != .crop {
             Text(readout)
                 .appText(.hudBadge)
@@ -155,11 +171,21 @@ struct CanvasHudOverlay: View {
                 .accessibilityIdentifier("canvas-pixel-readout")
         }
     }
+}
 
-    // MARK: - Bottom-center: contextual tool bar
+// MARK: - Bottom-center: contextual tool bar
 
-    @ViewBuilder
-    private var bottomCenterToolBar: some View {
+private struct BottomCenterHudToolBar: View {
+    @Bindable var store: EditorStore
+
+    private static let healOverlayOptions: [(value: HealOverlayMode, label: String)] =
+        HealOverlayMode.allCases.map { (value: $0, label: $0.rawValue) }
+
+    private var sensitivityBinding: Binding<Double> {
+        Binding(get: { Double(store.healState.visualizeLevel) }, set: { store.healState.visualizeLevel = Float($0) })
+    }
+
+    var body: some View {
         if store.activeTool == .heal || store.activeTool == .burn {
             HStack(spacing: Spacing.m) {
                 toolBarControls
@@ -183,7 +209,7 @@ struct CanvasHudOverlay: View {
             Text("Tool Overlay").appText(.caption).foregroundStyle(EditorColor.foregroundSecondary)
             PixelmatorPicker(
                 selection: $store.healState.overlayMode,
-                options: HealOverlayMode.allCases.map { (value: $0, label: $0.rawValue) }
+                options: Self.healOverlayOptions
             )
             .frame(width: EditorMetrics.zoomSliderWidth + EditorMetrics.valueFieldWidth / 2)
             .accessibilityIdentifier("heal-overlay-picker")

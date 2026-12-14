@@ -65,6 +65,7 @@ extension EditorStore {
     // MARK: Burn
 
     func burnUpdatePending(_ stroke: WireBurnStroke?) {
+        guard burnState.pendingStroke != stroke else { return }
         burnState.pendingStroke = stroke
         refreshPreviewIfNeeded(force: true)
     }
@@ -75,7 +76,7 @@ extension EditorStore {
     }
 
     func burnResetAll() {
-        burnState.pendingStroke = nil
+        if burnState.pendingStroke != nil { burnState.pendingStroke = nil }
         guard !settings.burn.isEmpty else { return }
         commitSettings { $0.burn.removeAll() }
     }
@@ -116,11 +117,12 @@ extension EditorStore {
     }
 
     func updateReadout(u: Float, v: Float) {
-        readoutText = bridge.readout(u: u, v: v)?.text
+        let next = bridge.readout(u: u, v: v)?.text
+        if readoutText != next { readoutText = next }
     }
 
     func clearReadout() {
-        readoutText = nil
+        if readoutText != nil { readoutText = nil }
     }
 
     func setZoom(_ z: Double, animated: Bool = false) {

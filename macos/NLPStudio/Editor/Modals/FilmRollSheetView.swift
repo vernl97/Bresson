@@ -2,19 +2,21 @@ import SwiftUI
 
 /// Native macOS sheet for the current frame's `WireFilmMetadata`, mirroring
 /// `film_fields` in `src/app/roll/mod.rs` plus the roll-analysis controls
-/// from `roll_controls`. Every field change is written back immediately
-/// through `store.updateMetadata(_:)`; "Apply to roll / folder" copies the
+/// from `roll_controls`. Field edits are debounced and flushed through
+/// `store.updateMetadata(_:)` on dismiss; "Apply to roll / folder" copies the
 /// details to the other frames of the roll (or folder).
 struct FilmRollSheetView: View {
     @Bindable var store: EditorStore
     @State private var metadata: WireFilmMetadata
+    @State private var lastCommitted: WireFilmMetadata
 
     private let labelWidth: CGFloat = 118
 
     init(store: EditorStore) {
         self.store = store
-        _metadata = State(
-            initialValue: store.editor?.frame.metadata ?? WireFilmMetadata())
+        let initial = store.editor?.frame.metadata ?? WireFilmMetadata()
+        _metadata = State(initialValue: initial)
+        _lastCommitted = State(initialValue: initial)
     }
 
     var body: some View {
@@ -26,10 +28,13 @@ struct FilmRollSheetView: View {
                 VStack(alignment: .leading, spacing: Spacing.m) {
                     filmFields
                     if frameCount > 1 {
-                        Button("Apply to roll / folder") { store.applyMetadataToRoll() }
-                            .buttonStyle(PixelmatorPillButtonStyle(isCompact: true))
-                            .help("Copy these details to the other frames")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Apply to roll / folder") {
+                            flushMetadata()
+                            store.applyMetadataToRoll()
+                        }
+                        .buttonStyle(PixelmatorPillButtonStyle(isCompact: true))
+                        .help("Copy these details to the other frames")
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     rollAnalysisSection
                 }
@@ -37,18 +42,39 @@ struct FilmRollSheetView: View {
             .frame(maxHeight: 520)
             HStack(spacing: Spacing.m) {
                 Spacer(minLength: 0)
-                Button("Done") { store.showFilmSheet = false }
-                    .buttonStyle(PixelmatorPrimaryButtonStyle())
-                    .keyboardShortcut(.defaultAction)
+                Button("Done") {
+                    flushMetadata()
+                    store.showFilmSheet = false
+                }
+                .buttonStyle(PixelmatorPrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(Spacing.xl)
         .frame(width: 430)
-        .onChange(of: metadata) { _, newValue in
-            store.updateMetadata(newValue)
+        .task(id: metadata) {
+            let snapshot = metadata
+            guard snapshot != lastCommitted else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            commitMetadata(snapshot)
         }
-        .onExitCommand { store.showFilmSheet = false }
+        .onExitCommand {
+            flushMetadata()
+            store.showFilmSheet = false
+        }
+        .onDisappear { flushMetadata() }
         .accessibilityIdentifier("film-roll-sheet")
+    }
+
+    private func commitMetadata(_ snapshot: WireFilmMetadata) {
+        guard snapshot != lastCommitted else { return }
+        lastCommitted = snapshot
+        store.updateMetadata(snapshot)
+    }
+
+    private func flushMetadata() {
+        commitMetadata(metadata)
     }
 
     private var frameCount: Int {

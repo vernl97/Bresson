@@ -11,18 +11,29 @@ struct ExportSheetView: View {
     @State private var draft: WireExportSettings
     @State private var targets: [Int]
     @State private var customPresets: [WireExportPreset]
+    @State private var lastCommitted: DefaultsSnapshot
     @State private var presetDraftName: String?
     @State private var showPresetsAndTokens = false
     private let labelWidth: CGFloat = 96
 
+    private struct DefaultsSnapshot: Equatable, Sendable {
+        var settings: WireExportSettings
+        var presets: [WireExportPreset]
+    }
+
     init(store: EditorStore) {
         self.store = store
-        _draft = State(initialValue: store.roll?.defaults.export ?? store.editor?.defaults.export ?? WireExportSettings())
+        let initialSettings = store.roll?.defaults.export ?? store.editor?.defaults.export ?? WireExportSettings()
+        let initialPresets = store.roll?.defaults.presets ?? []
+        _draft = State(initialValue: initialSettings)
         _targets = State(initialValue: store.roll?.export_targets ?? [])
-        _customPresets = State(initialValue: store.roll?.defaults.presets ?? [])
+        _customPresets = State(initialValue: initialPresets)
+        _lastCommitted = State(initialValue: DefaultsSnapshot(
+            settings: initialSettings, presets: initialPresets))
     }
 
     var body: some View {
+        let preview = store.exportPreviewName(for: draft)
         VStack(alignment: .leading, spacing: 0) {
             destinationSection
                 .padding(.horizontal, Spacing.xl)
@@ -33,7 +44,7 @@ struct ExportSheetView: View {
 
             VStack(alignment: .leading, spacing: Spacing.m) {
                 formatSection
-                summaryLine
+                summaryLine(preview: preview)
                 presetsDisclosure
             }
             .padding(.horizontal, Spacing.xl)
@@ -46,14 +57,30 @@ struct ExportSheetView: View {
                 .padding(.vertical, Spacing.m)
         }
         .frame(width: 440)
-        .onChange(of: draft) { _, newValue in
-            store.updateExportDefaults(newValue, presets: customPresets)
+        .task(id: defaultsSnapshot) {
+            let snapshot = defaultsSnapshot
+            guard snapshot != lastCommitted else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            commitDefaults(snapshot)
         }
+        .onDisappear { flushDefaults() }
         .accessibilityIdentifier("export-sheet")
     }
 
-    private func previewOutputDir() -> String { store.exportPreviewName(for: draft)?.outputDir ?? "" }
-    private func previewFileName() -> String { store.exportPreviewName(for: draft)?.fileName ?? "" }
+    private var defaultsSnapshot: DefaultsSnapshot {
+        DefaultsSnapshot(settings: draft, presets: customPresets)
+    }
+
+    private func commitDefaults(_ snapshot: DefaultsSnapshot) {
+        guard snapshot != lastCommitted else { return }
+        lastCommitted = snapshot
+        store.updateExportDefaults(snapshot.settings, presets: snapshot.presets)
+    }
+
+    private func flushDefaults() {
+        commitDefaults(defaultsSnapshot)
+    }
 
     private var dimensionsText: String? {
         guard let full = store.editor?.full_size, full.count >= 2, full[0] > 0, full[1] > 0 else { return nil }
@@ -153,9 +180,10 @@ struct ExportSheetView: View {
         }
     }
 
-    private var summaryLine: some View {
-        let file = previewFileName()
-        let folder = URL(fileURLWithPath: previewOutputDir()).lastPathComponent
+    private func summaryLine(preview: (fileName: String, outputDir: String)?) -> some View {
+        let file = preview?.fileName ?? ""
+        let outputDir = preview?.outputDir ?? ""
+        let folder = URL(fileURLWithPath: outputDir).lastPathComponent
         let parts = [
             file.isEmpty ? nil : (targets.count > 1 ? "\(file) (+\(targets.count - 1))" : file),
             folder.isEmpty ? nil : folder,
@@ -169,7 +197,7 @@ struct ExportSheetView: View {
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.top, Spacing.xs)
-            .help(previewOutputDir())
+            .help(outputDir)
     }
 
     // MARK: - Presets & Tokens disclosure
@@ -225,11 +253,15 @@ struct ExportSheetView: View {
     private var footer: some View {
         HStack(spacing: Spacing.s) {
             Spacer(minLength: 0)
-            Button("Cancel") { store.dismissExportDialog() }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .keyboardShortcut(.cancelAction)
+            Button("Cancel") {
+                flushDefaults()
+                store.dismissExportDialog()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .keyboardShortcut(.cancelAction)
             Button(targets.count > 1 ? "Export \(targets.count)" : "Export") {
+                flushDefaults()
                 store.confirmExport(draft)
             }
             .buttonStyle(.borderedProminent)
@@ -284,12 +316,12 @@ struct ExportSheetView: View {
         if let index = customPresets.firstIndex(where: { $0.name == name }) { customPresets[index] = preset }
         else { customPresets.append(preset) }
         presetDraftName = nil
-        store.updateExportDefaults(draft, presets: customPresets)
+        flushDefaults()
     }
     private func deleteCurrentPreset() {
         guard let name = currentPresetName else { return }
         customPresets.removeAll { $0.name == name }
-        store.updateExportDefaults(draft, presets: customPresets)
+        flushDefaults()
     }
     private static func withoutDestination(_ ex: WireExportSettings) -> WireExportSettings {
         var copy = ex
