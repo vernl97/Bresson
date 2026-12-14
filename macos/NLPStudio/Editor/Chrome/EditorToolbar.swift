@@ -20,16 +20,23 @@ struct EditorToolbarContent: ToolbarContent {
                 }
                 .help("Back to Roll (Esc)")
 
-                Divider()
-                    .frame(width: EditorMetrics.hairlineWidth, height: Spacing.l + Spacing.xs)
-                    .accessibilityHidden(true)
-
                 Button {
                     withAnimation(EditorAnimation.panelSpring) { store.showFilmstrip.toggle() }
                 } label: {
                     Label("Filmstrip", systemImage: "sidebar.left")
                 }
                 .help("Toggle Filmstrip Sidebar (F)")
+                // Hairline in the gap before this button. A separator
+                // *item* here makes the toolbar group stretch (and the
+                // framed Divider drew horizontal/invisible), while an
+                // overlay does not affect item layout.
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.25))
+                        .frame(width: EditorMetrics.hairlineWidth, height: Spacing.l + Spacing.xs)
+                        .offset(x: -Spacing.s)
+                        .accessibilityHidden(true)
+                }
             }
 
             if inRollView {
