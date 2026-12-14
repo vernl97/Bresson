@@ -120,11 +120,13 @@ enum EditorColor {
     static let panelSpecularStroke = Color.white.opacity(0.10)
     static let cardBackground = Color.white.opacity(0.07)
     static let cardHairline = Color.white.opacity(0.08)
-    // Slightly more opaque than the native dropdown bezel (white ~25% in
-    // Dark Aqua), so sidebar pills hold their own over the glass panel.
-    static let controlSurface = Color.white.opacity(0.40)
-    static let controlSurfaceHover = Color.white.opacity(0.48)
-    static let controlSurfacePressed = Color.white.opacity(0.56)
+    // Matches the native dropdown (`NSPopUpButton` via `PixelmatorPicker`),
+    // whose bezel fills with `NSColor.controlColor` (white ~25% in Dark
+    // Aqua): translucent, so buttons built on these tokens take the same
+    // colour as the dropdown over any surface.
+    static let controlSurface = Color(nsColor: .controlColor)
+    static let controlSurfaceHover = Color.white.opacity(0.33)
+    static let controlSurfacePressed = Color.white.opacity(0.41)
     static let controlHairline = Color.white.opacity(0.15)
 
     // Focused welcome window keeps a slight translucency over its editor palette.
