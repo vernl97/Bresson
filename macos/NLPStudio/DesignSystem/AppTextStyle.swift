@@ -29,7 +29,7 @@ struct AppTextStyle: Sendable {
     static let toolbarSymbol = AppTextStyle(font: .title3.weight(.medium))
     static let panelSymbol = AppTextStyle(font: .body.weight(.medium))
     static let cardSymbol = AppTextStyle(font: .callout.weight(.medium))
-    static let zoomStepSymbol = AppTextStyle(font: .caption2.weight(.semibold))
+    static let zoomStepSymbol = AppTextStyle(font: .system(size: 8, weight: .semibold))
 }
 
 private struct AppTextModifier: ViewModifier {
