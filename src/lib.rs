@@ -1,12 +1,11 @@
 //! NLP Studio library: pure image processing (`engine`), UI-independent
-//! application session (`session`), plus optional CLI (`cli`) and egui GUI
-//! (`app`) frontends.
+//! application session (`session`), plus optional CLI (`cli`) and C ABI
+//! (`ffi`) frontends. The macOS SwiftUI + Metal app links the staticlib
+//! through `ffi`.
 //!
 //! Build with `--no-default-features` for a staticlib containing only
-//! `engine` and `session` (no `eframe`, `wgpu`, or AppKit windowing).
+//! `engine` and `session` (no CLI).
 
-#[cfg(feature = "gui")]
-pub mod app;
 #[cfg(feature = "cli")]
 pub mod cli;
 pub mod engine;

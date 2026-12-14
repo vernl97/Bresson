@@ -22,7 +22,7 @@ functional area:
 ├── ARCHITECTURE.md       # This document
 ├── AGENTS.md             # Agent working rules and hard constraints
 ├── src/
-│   ├── main.rs           # Entry point: dispatch to GUI or CLI subcommands
+│   ├── main.rs           # Headless CLI entry point
 │   ├── cli.rs            # Headless `convert` / `scan-prep` / `synth`
 │   ├── engine/           # Pure image processing, no UI (no app/session deps)
 │   │   ├── mod.rs
@@ -63,24 +63,21 @@ functional area:
 │   │   ├── editor.rs     # Editor session state
 │   │   ├── history.rs    # Undo/redo history
 │   │   └── roll.rs       # Roll state and summaries
-│   └── app/              # egui GUI (eframe)
-│       ├── mod.rs        # `NlpApp`, screen dispatch, modal tracking
-│       ├── editor/       # Single-frame editor (bars/, canvas/, crop/, heal/)
-│       ├── folder/       # Roll/folder view
-│       ├── grid/         # Roll grid, flags, filters, quick look
-│       ├── roll/         # Projects/rolls list and roll covers
-│       ├── export_dialog/
-│       ├── gpu/          # wgpu preview host code
-│       ├── preview.wgsl  # GPU preview shader (parity with curve/ + look/)
-│       ├── widgets/      # Theme tokens and shared widgets (form/, icons/, slider/)
-│       ├── shortcuts.rs  # Keyboard shortcuts (keep in step with the UI)
-│       └── tests.rs      # egui_kittest tours (ignored; need fixtures)
+│   └── ffi/              # C ABI for the macOS app (staticlib)
+│       ├── mod.rs        # Handle, image views, lifecycle/free functions
+│       ├── dispatch.rs   # JSON `Action` dispatch and snapshots
+│       ├── preview.rs    # CPU/GPU preview requests and readout
+│       └── tools.rs      # Crop/heal/burn tool endpoints
+├── macos/                # SwiftUI + Metal macOS app (links libnlp_studio.a)
+│   ├── NLPStudio/        # App, Bridge/, Editor/, Roll/, Metal/, DesignSystem/
+│   ├── NLPStudioTests/   # Wire-model and Metal-vs-CPU parity tests
+│   └── NLPStudio.xcodeproj
 ├── scanners/             # Standalone driver crates, excluded from workspace
 │   ├── opticfilm/        # Plustek OpticFilm driver (GPL-3, byte-parity port)
 │   └── sane/             # SANE bindings (runtime-loaded libsane) + simulated flatbed
 ├── attic/                # Parked app-side scanner integration, not built
 │   └── README.md         # Step-by-step resurrection notes and removed hooks
-├── assets/               # Embedded data: looks.json, fonts, app/icon icons
+├── assets/               # Embedded data: looks.json, fonts, app icons
 ├── crosstalk/            # Embedded film dye crosstalk matrices (NegPy, GPL-3)
 ├── docs/
 │   ├── conversion-engine.md  # Stage-by-stage conversion walkthrough
@@ -93,10 +90,11 @@ functional area:
 ```
 
 Layer rule, enforced by `scripts/check-fast.sh` boundary greps:
-`src/app/` → `src/session/` → `src/engine/`; `src/cli.rs` → `src/engine/`
-directly. `src/engine/` must not reference the app, session, CLI, or any GUI
-crate. `scanners/` must not reference `nlp_studio`, and the app must not
-reference the driver crates while scanning is parked.
+`macos/` → `src/ffi/` → `src/session/` → `src/engine/`; `src/cli.rs` →
+`src/engine/` directly. `src/engine/` must not reference the FFI layer,
+session, CLI, or any GUI crate. `scanners/` must not reference
+`nlp_studio`, and `src/ffi/` must not reference the driver crates while
+scanning is parked.
 
 ## 2. High-Level System Diagram
 
@@ -107,12 +105,13 @@ dashed scanner link is parked integration that is not built or linked.
 
 ```mermaid
 flowchart LR
-    user["User"] --> app["src/app/ (egui GUI)"]
-    app --> session["src/session/ (state & jobs)"]
+    user["User"] --> app["macos/ (SwiftUI GUI)"]
+    app --> ffi["src/ffi/ (C ABI staticlib)"]
+    ffi --> session["src/session/ (state & jobs)"]
     session --> engine["src/engine/ (pure processing)"]
     cli["src/cli.rs (CLI)"] --> engine
 
-    app -. "preview" .-> gpu["src/app/gpu/ (preview.wgsl)"]
+    app -. "preview" .-> gpu["macos/ Metal (Preview.metal)"]
     gpu -. "parity" .-> curve["engine/curve/ + look/"]
 
     engine --> sidecars["NLP/*.nlp.json & NLP/roll.json"]
@@ -131,29 +130,43 @@ details.
 
 ## 3. Core Components
 
-### 3.1. App — `src/app/`
+### 3.1. macOS App — `macos/`
 
-- **Responsibility:** The `eframe`/`egui` interface (`NlpApp`): Projects/rolls
-  list, roll grid with pick/reject flags and quick look, single-frame editor,
+- **Responsibility:** The SwiftUI + Metal interface: Projects/rolls list,
+  roll grid with pick/reject flags and quick look, single-frame editor,
   export and convert dialogs, keyboard shortcuts, and toasts.
-- **Boundaries:** Renders from `src/session/`, forwards user intents as
-  session actions, and consumes session events to update textures and
-  view-local widgets. Owns no conversion logic and performs no disk or
-  heavy work on the UI thread.
-- **Preview path:** `src/app/gpu/` + `preview.wgsl` accelerate curve LUTs,
-  dodge & burn, look, and output transform on the GPU in parity with
-  `curve/` + `look/` (guarded by `gpu_preview_matches_the_cpu_renderer`);
+- **Boundaries:** Lives outside the Rust workspace and links the FFI
+  staticlib (`libnlp_studio.a`) produced by `scripts/build-rust-ffi.sh`.
+  It renders from session snapshots, forwards user intents as JSON
+  `Action` values, and consumes `SessionEvent`s. It owns no conversion
+  logic and performs no disk or heavy work on the UI thread.
+- **Preview path:** `macos/NLPStudio/Metal/Preview.metal` accelerates curve
+  LUTs, dodge & burn, look, and output transform on the GPU in parity with
+  `curve/` + `look/` (guarded by `NLPStudioTests/MetalParityTests.swift`);
   the CPU renderer is the fallback and the export path.
 
-### 3.2. Session — `src/session/`
+### 3.2. FFI — `src/ffi/`
+
+- **Responsibility:** A C ABI over `src/session/` for the macOS app: an
+  opaque handle owning a `Session` and `PreviewEngine`, JSON
+  dispatch/snapshot entry points, CPU and GPU preview requests, image
+  views that borrow handle memory, and the crop/heal/burn tool endpoints.
+- **Boundaries:** Depends on `session` and `engine` only; never on a GUI
+  framework or the parked scanner crates. C strings returned by `*_json`
+  functions are caller-owned (`nlp_string_free`); borrowed image views stay
+  valid until freed, replaced, or the handle is released.
+- **Build:** `cargo build --no-default-features --features ffi` (or
+  `scripts/build-rust-ffi.sh [debug|release]`).
+
+### 3.3. Session — `src/session/`
 
 - **Responsibility:** UI-free application state and orchestration behind the
   GUI: library and roll state, frame list and selection, editor session,
   undo/redo history, batch edits, auto-conversion, and export queues.
-- **Boundaries:** Has zero dependency on `egui`/`eframe` or `src/app/`.
-  Runs all background work (proxy decoding, conversion, export, thumbnails)
-  on the `rayon` pool in `src/session/jobs/`; the UI thread only dispatches
-  actions and ticks the session.
+- **Boundaries:** Has zero dependency on a GUI framework, the FFI layer, or
+  the macOS app. Runs all background work (proxy decoding, conversion,
+  export, thumbnails) on the `rayon` pool in `src/session/jobs/`; the UI
+  thread only dispatches actions and ticks the session.
 - **UI contract:** the session is driven by serializable [`Action`] values
   (`dispatch`) and reports back as serializable [`SessionEvent`]s
   (`take_events`); a UI renders from `roll_snapshot`, `editor_snapshot` and
@@ -163,10 +176,10 @@ details.
   `ImageRegistry` and travel by id: thumbnails, covers and overlays are
   replaced as a set, releasing the images they replace; the UI copies
   pixels into its own textures and calls `release_image` for anything it
-  consumes outside a snapshot slot. This keeps a second front end (for
-  example SwiftUI over a staticlib) on the same state machine as the CLI.
+  consumes outside a snapshot slot. This keeps the SwiftUI app and any
+  future front end on the same state machine.
 
-### 3.3. Engine — `src/engine/`
+### 3.4. Engine — `src/engine/`
 
 - **Responsibility:** Pure image processing and persistence models:
   - Pipeline: `pipeline/prepare` → `pipeline/analyze` → `pipeline/roll` →
@@ -182,7 +195,7 @@ details.
   Every channel's print tone is a pure function of its own density, making
   rendering parallel across pixels via `rayon`.
 
-### 3.4. CLI — `src/cli.rs`
+### 3.5. CLI — `src/cli.rs`
 
 - **Responsibility:** Headless subcommands dispatched from `src/main.rs`:
   - `nlp_studio convert [options] FILES` (`--roll`, `--tone`, `--wb`, `--lut`,
@@ -194,7 +207,7 @@ details.
   `engine::export`) without `src/session/` or a display server, and writes
   per-frame sidecars.
 
-### 3.5. Standalone Scanners — `scanners/`
+### 3.6. Standalone Scanners — `scanners/`
 
 - **Responsibility:** Scanner drivers developed outside the workspace while
   in-app scanning is parked in `attic/`:
@@ -258,34 +271,34 @@ details.
   GPL-3; see `crosstalk/README.md`), embedded by
   `presets::crosstalk_profiles()` (`CROSSTALK_FILES` in
   `src/engine/presets.rs`). Generic C-41 is built into the engine.
-- `assets/fonts` and app icons: Embedded/used by the GUI and macOS
-  packaging.
+- `assets/fonts` and app icons: Embedded by the contact-sheet renderer and
+  used by macOS packaging.
 
 ## 5. External Integrations & Native APIs
 
 | Integration | Crate / Mechanism | Usage & Constraints |
 |---|---|---|
-| **Native file pickers & macOS app hooks** | `objc2`, `objc2-app-kit`, `objc2-foundation` (macOS); `rfd` (other OS) | `NSOpenPanel`, `NSSavePanel`, `NSImage`, `NSApplication` in `src/app/picker.rs` for open/save dialogs, file-manager reveal, and Dock icon. Direct FFI only. |
+| **macOS UI shell** | SwiftUI + AppKit (Xcode project in `macos/`) | Native windows, file pickers, menus, and the roll/editor UI; links the Rust staticlib and calls the C ABI in `src/ffi/`. |
 | **RAW decoding** | `rawler = 0.8` | Decodes camera RAWs (Bayer/X-Trans CFA, camera colour matrices, EXIF), LinearRaw scanner DNGs, and X-Trans Markesteijn demosaic. |
-| **GPU preview** | `wgpu` via `eframe::egui_wgpu` | Compiles embedded `src/app/preview.wgsl` at runtime for editor preview; falls back to CPU rendering if unavailable. |
+| **GPU preview** | Metal (`macos/NLPStudio/Metal/`) | `Preview.metal` renders the editor preview from session `gpudata` (curve LUTs, dodge & burn, look, output); falls back to CPU rendering if Metal is unavailable. |
 | **OpticFilm USB driver** *(standalone)* | `nusb` | Direct USB Genesys ASIC transport (no `libusb`) in `scanners/opticfilm`. Not linked into `nlp_studio`. |
 | **SANE driver** *(standalone)* | `libloading` (`libsane`) | Runtime-loaded `libsane` in `scanners/sane`. Initialised once per process under a single lock and never unloaded (`sane_exit` must never be called due to a `dll` backend thread-exit crash). |
 
 ## 6. Deployment & Infrastructure
 
-- **Runtime model:** Offline-only single native desktop binary
-  (`nlp_studio [folder]`). No cloud services, accounts, network
-  dependencies in `Cargo.toml`, or telemetry.
+- **Runtime model:** Offline-only native desktop app (SwiftUI + Metal) and
+  a headless CLI (`nlp_studio [convert|scan-prep|synth]`). No cloud
+  services, accounts, network dependencies in `Cargo.toml`, or telemetry.
 - **Build & macOS packaging:**
   ```bash
-  cargo build --release        # -> target/release/nlp_studio
-  packaging/make_dmg.sh        # NLP Studio.app + drag-to-Applications DMG in dist/
+  cargo build --release                 # -> target/release/nlp_studio (CLI)
+  scripts/build-rust-ffi.sh release     # -> target/release/libnlp_studio.a
+  open macos/NLPStudio.xcodeproj        # build the SwiftUI app in Xcode
   ```
-  `packaging/make_dmg.sh` builds the release binary, assembles
-  `NLP Studio.app` (bundle ID `com.vernl97.nlpstudio`, icon from
-  `assets/icon.icon`/`packaging/AppIcon.icns`), signs it (Developer ID if
-  present, else ad-hoc; optional notarization via `NOTARY_PROFILE`), and
-  writes `dist/NLPStudio-<version>-<arch>.dmg`.
+  The Xcode project runs `scripts/build-rust-ffi.sh` as a build phase and
+  links `libnlp_studio.a`. `packaging/make_dmg.sh` runs a Release
+  `xcodebuild`, applies the icon/version and Developer ID (or ad-hoc)
+  signature, and writes the drag-to-Applications DMG.
 - **CI & diagnostics:** No hosted CI pipeline; `scripts/check-fast.sh` is
   the local quality gate. Production diagnostics are local UI toasts,
   `chart_quality`/`scan_check` harnesses, and OpticFilm trace JSONs in
@@ -300,11 +313,11 @@ encryption at rest, safety is enforced via structural invariants and
 
 1. **Module boundaries & 400-line file ratchet:** `scripts/check-fast.sh`
    enforces import greps (`src/engine` cannot reference `crate::app`,
-   `crate::session`, `crate::cli`, `eframe`, or `egui`; `src/session` cannot
-   reference `crate::app`, `eframe`, or `egui`; `src/app` cannot reference
-   `opticfilm`/`sane`; `scanners/` cannot reference `nlp_studio`) and a
-   **400-line limit** on production files under `src/` (tests and the
-   `scan_check`/`perf_bench` harnesses are exempt).
+   `crate::session`, `crate::cli`, `eframe`, or `egui`; `src/session` and
+   `src/ffi` cannot reference `crate::app`, `eframe`, or `egui`; `src/ffi`
+   cannot reference `opticfilm`/`sane`; `scanners/` cannot reference
+   `nlp_studio`) and a **400-line limit** on production files under `src/`
+   (tests and the `scan_check`/`perf_bench` harnesses are exempt).
 2. **Analysis & sidecar invalidation:** Any new `Settings` field affecting
    analysis must be included in `AnalysisKey` (with `#[serde(default)]` on
    new fields) so frames do not wrongly reuse stale analyses. Bump
@@ -317,8 +330,9 @@ encryption at rest, safety is enforced via structural invariants and
    never observe partial files and slow drives never stall the UI.
 4. **No UI-thread blocking & GPU/CPU parity:** Disk and heavy compute must
    run on `src/session/jobs/`, never on the UI thread. Any print-model
-   change in `curve/` or `look/` must also land in `src/app/preview.wgsl`
-   (`gpu_preview_matches_the_cpu_renderer` guards parity).
+   change in `curve/` or `look/` must also land in
+   `macos/NLPStudio/Metal/Preview.metal` (`MetalParityTests.swift` guards
+   parity).
 5. **GPL-3 licence isolation:** `scanners/opticfilm` (port of `pyopticfilm`)
    and `crosstalk/*.toml` (from `NegPy`) are GPL-3. Keep `opticfilm`
    excluded from the workspace/app binary and do not redistribute
@@ -329,10 +343,10 @@ encryption at rest, safety is enforced via structural invariants and
 Local setup requires a recent stable Rust toolchain (<https://rustup.rs>):
 
 ```bash
-cargo build --release                    # full build -> target/release/nlp_studio [folder]
-cargo run --release                      # GUI, starting on the Rolls list
-cargo run --release -- /path/to/scans    # GUI on a folder or single file
+cargo build --release                    # CLI -> target/release/nlp_studio
 cargo run --release -- help              # CLI help (convert / scan-prep / synth)
+scripts/build-rust-ffi.sh release        # staticlib for the SwiftUI app
+open macos/NLPStudio.xcodeproj           # build/run the macOS app in Xcode
 scripts/check-fast.sh                    # fmt + clippy (-D warnings) + boundaries + 400-line check + golden tests (~4s warm)
 cargo fmt --all                          # deterministic formatting (rustfmt.toml)
 ```
@@ -341,18 +355,19 @@ Test commands:
 
 ```bash
 cargo test --quiet chart_quality                                   # single test filter
-cargo test --release                                               # engine + app tests, incl. quality metrics
+cargo test --release                                               # engine + session + FFI tests, incl. quality metrics
 cargo test --release chart_quality -- --nocapture                  # print chart metrics
 cargo test --quiet -- chart_quality sidecar::tests settings::tests # check-fast golden test set
+cargo test --no-default-features --features ffi --quiet ffi::tests # FFI contract tests
 cargo test --manifest-path scanners/opticfilm/Cargo.toml --quiet   # standalone OpticFilm parity tests
 cargo test --manifest-path scanners/sane/Cargo.toml --quiet        # standalone SANE tests (simulated flatbed)
-packaging/make_dmg.sh                                              # .app + DMG in dist/ (macOS)
+xcodebuild test -project macos/NLPStudio.xcodeproj -scheme NLPStudio # wire + Metal parity tests
 ```
 
-Ignored tests requiring fixtures or hardware: `egui_kittest` UI tours in
-`src/app/tests.rs`, real-scan checks in `src/engine/scan_check.rs`, and
-real-hardware SANE tests in `scanners/sane/tests/`. Always run
-`scripts/check-fast.sh` before committing.
+Ignored tests requiring fixtures or hardware: real-scan checks in
+`src/engine/scan_check.rs` and real-hardware SANE tests in
+`scanners/sane/tests/`. Always run `scripts/check-fast.sh` before
+committing.
 
 ## 9. Future Considerations / Roadmap
 
@@ -368,9 +383,10 @@ real-hardware SANE tests in `scanners/sane/tests/`. Always run
   hardware yet. Validate OpticFilm in order (`status` → `lamp` → small
   `scan --area` → full frames, including 7600i v1 queued bulk reads) and
   test SANE on real hardware before restoring `attic/`.
-- **GPU preview parity & conversion quality:** Keep `src/app/preview.wgsl`
-  in step with `curve/` + `look/`, verify colour changes against real scans
-  via `scan_check`, and only tighten `chart_quality` bounds.
+- **GPU preview parity & conversion quality:** Keep
+  `macos/NLPStudio/Metal/Preview.metal` in step with `curve/` + `look/`,
+  verify colour changes against real scans via `scan_check`, and only
+  tighten `chart_quality` bounds.
 
 ## 10. Project Identification
 

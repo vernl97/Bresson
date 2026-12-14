@@ -17,9 +17,10 @@ use crate::engine::{decode, export};
 const HELP: &str = "NLP Studio — negative conversion
 
 USAGE:
-  nlp_studio                          Launch the GUI
+  nlp_studio help                     Show this help
   nlp_studio convert [options] FILES  Convert negatives and write positive copies
   nlp_studio scan-prep FILES          Level + gamma 2.2 encode linear TIF scans
+  nlp_studio synth [OUT] [EV]         Write the modelled ColorChecker negative
 
 CONVERT OPTIONS:
   --roll               Analyse all files as one roll

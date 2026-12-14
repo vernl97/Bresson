@@ -4,7 +4,7 @@
 
 Bresson turns camera scans and film-scanner output into finished positives. It reads RAW negatives (a camera pointed at a light table), TIFF/JPEG/PNG scans and scanner DNGs produced by film scanners. A density-based print engine converts each frame, and you edit, cull and export from a Lightroom-style interface. There is also a headless CLI for batch work.
 
-It is a single cross-platform Rust binary: no Lightroom, no catalog database, no subscription. Edits live in small human-readable JSON sidecars next to your scans, so a roll folder stays portable.
+It is a native macOS app (SwiftUI + Metal) backed by a Rust engine, plus a headless CLI: no Lightroom, no catalog database, no subscription. Edits live in small human-readable JSON sidecars next to your scans, so a roll folder stays portable.
 
 ![A roll as a grid of converted frames](docs/images/roll-grid.png)
 
@@ -46,12 +46,13 @@ Positives as TIFF (8/16-bit) or JPEG in sRGB, AdobeRGB or ProPhoto, with an embe
 
 ## Install and run
 
-You need a recent stable [Rust toolchain](https://rustup.rs).
+You need a recent stable [Rust toolchain](https://rustup.rs) and Xcode.
 
 ```bash
-cargo run --release                      # GUI, starting on the Rolls list
-cargo run --release -- /path/to/scans    # GUI on a folder or single file
-cargo run --release -- help
+scripts/build-rust-ffi.sh                # build libnlp_studio.a
+open macos/NLPStudio.xcodeproj           # build and run the app in Xcode
+
+cargo run --release -- help              # CLI help (convert / scan-prep / synth)
 ```
 
 ## Command line
@@ -85,7 +86,8 @@ Conversion quality is measured on a physically modelled ColorChecker negative (`
 |---|---|
 | `src/engine/` | Pure image processing: decode, density, analysis, print engine, looks, export |
 | `src/session/` | UI-free application state, roll/sidecar management, background jobs, export orchestration |
-| `src/app/` | The eframe / egui GUI: rolls, grid, editor, GPU preview |
+| `src/ffi/` | C ABI over the session for the macOS app (dispatch, preview, tools) |
+| `macos/` | SwiftUI + Metal macOS app (Xcode project, bridges the FFI staticlib) |
 | `src/cli.rs` | The `convert`, `scan-prep` and `synth` commands |
 | `scanners/opticfilm` | Plustek OpticFilm driver: a parity-tested Rust port of pyopticfilm (GPL-3); standalone, excluded from the workspace |
 | `scanners/sane` | SANE bindings (libsane loaded at runtime) and a simulated flatbed; standalone, excluded from the workspace |
@@ -99,17 +101,11 @@ For the full layout and how the pieces fit together, see [ARCHITECTURE.md](ARCHI
 ## Tests
 
 ```bash
-cargo test --release                        # engine + app, including conversion quality metrics
+cargo test --release                        # engine + session + FFI, including conversion quality metrics
 cargo test --release chart_quality -- --nocapture
 cargo test --manifest-path scanners/opticfilm/Cargo.toml --release  # driver parity with pyopticfilm (standalone)
 cargo test --manifest-path scanners/sane/Cargo.toml --release       # SANE layer against its simulated flatbed (standalone)
-```
-
-Headless UI screenshots (what this README's pictures come from):
-
-```bash
-NLP_UI_TEST_DIR=<scans> NLP_UI_OUT=<dir> cargo test --release ux_tour -- --ignored
-NLP_UI_TEST_DIR=<scans> NLP_UI_OUT=<dir> cargo test --release grid_tour -- --ignored
+xcodebuild test -project macos/NLPStudio.xcodeproj -scheme NLPStudio  # Swift wire models + Metal parity
 ```
 
 ## Status and licence

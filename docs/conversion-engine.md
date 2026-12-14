@@ -747,10 +747,10 @@ then sharpening over the whole buffer.
 
 Where it runs:
 
-- **Editor preview**: `app/gpu/` + `preview.wgsl` run curve LUTs, dodge & burn,
-  the hue‑preserving tone profile, look and output in a shader (no
-  sharpening) on the 2048‑px proxy; `gpu_preview_matches_the_cpu_renderer`
-  keeps it in step. The CPU renders a 1024‑px copy for the histogram, readout
+- **Editor preview**: `macos/NLPStudio/Metal/Preview.metal` runs curve LUTs,
+  dodge & burn, the hue‑preserving tone profile, look and output in a shader
+  (no sharpening) on the 2048‑px proxy; `MetalParityTests.swift` keeps it in
+  step. The CPU renders a 1024‑px copy for the histogram, readout
   and clipping, and is the fallback. While the straighten angle is dragged,
   the preview re‑straightens a cached 1024‑px negative without the dodge &
   burn map and the histogram stays as it was (dimmed); both are rebuilt at

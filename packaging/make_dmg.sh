@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Builds NLP Studio.app and wraps it in a drag-to-Applications DMG.
+# Builds NLP Studio.app (SwiftUI + Metal, over the Rust FFI staticlib) and
+# wraps it in a drag-to-Applications DMG.
 #
 #   packaging/make_dmg.sh                 # DMG in dist/ (ad-hoc or Developer ID signed)
 #
-# The app icon comes from assets/icon.icon (an Icon Composer document). When
-# Xcode's actool is available the script regenerates the .icns (and the
-# Liquid Glass Assets.car) from it; otherwise it falls back to the committed
-# packaging/AppIcon.icns.
+# The Xcode project runs scripts/build-rust-ffi.sh as a build phase, so this
+# builds the Rust staticlib and the SwiftUI app together. The app icon comes
+# from assets/icon.icon (an Icon Composer document). When Xcode's actool is
+# available the script regenerates the .icns (and the Liquid Glass Assets.car)
+# from it; otherwise it falls back to the committed packaging/AppIcon.icns.
 #
 # Optional environment:
 #   SIGN_IDENTITY="Developer ID Application: Name (TEAMID)"   sign with hardened runtime
@@ -22,14 +24,17 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
 APP_NAME="NLP Studio"
-BIN_NAME="nlp_studio"
-BUNDLE_ID="com.vernl97.nlpstudio"
+XCODE_PROJECT="$ROOT/macos/NLPStudio.xcodeproj"
+SCHEME="NLPStudio"
+BUNDLE_ID="com.vernl97.nlpstudio.swiftui"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 ARCH="$(uname -m)"
 DIST="$ROOT/dist"
 STAGE="$DIST/stage"
 APP="$STAGE/$APP_NAME.app"
 DMG="$DIST/NLPStudio-$VERSION-$ARCH.dmg"
+BUILD="$ROOT/target/xcode-dmg"
+BUILT_APP="$BUILD/Build/Products/Release/NLPStudio.app"
 
 # SIGN_IDENTITY (explicit) wins. Otherwise fall back to the keychain's sole
 # Developer ID Application identity, if there is exactly one (bash 3.2 safe).
@@ -42,9 +47,25 @@ if [[ -z "${SIGN_IDENTITY:-}" ]]; then
     unset _dev_id
 fi
 
-echo "==> Building release binary ($VERSION, $ARCH)"
-cargo build --release
-BIN="$ROOT/target/release/$BIN_NAME"
+echo "==> Building macOS app ($VERSION, $ARCH)"
+# CODE_SIGNING_ALLOWED=NO keeps Xcode's automatic signing out of the way;
+# the finished bundle is signed explicitly below. ONLY_ACTIVE_ARCH/ARCHS
+# keep the Release link to the host architecture: the Rust staticlib is
+# host-only, so a universal build would try to link a missing slice.
+BUILD_LOG="$ROOT/target/xcode-build.log"
+if ! xcodebuild -project "$XCODE_PROJECT" -scheme "$SCHEME" \
+    -configuration Release -derivedDataPath "$BUILD" \
+    -destination "platform=macOS,arch=$ARCH" \
+    ONLY_ACTIVE_ARCH=YES ARCHS="$ARCH" \
+    CODE_SIGNING_ALLOWED=NO build >"$BUILD_LOG" 2>&1; then
+    echo "xcodebuild failed; see $BUILD_LOG" >&2
+    grep -E "error:|BUILD FAILED|failing" "$BUILD_LOG" | head -20 >&2
+    exit 1
+fi
+[[ -d "$BUILT_APP" ]] || {
+    echo "missing Xcode product: $BUILT_APP" >&2
+    exit 1
+}
 
 echo "==> App icon"
 ICNS="$ROOT/packaging/AppIcon.icns"
@@ -67,41 +88,28 @@ fi
 
 echo "==> Assembling $APP_NAME.app"
 rm -rf "$DIST"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/$BIN_NAME"
+mkdir -p "$STAGE"
+ditto "$BUILT_APP" "$APP"
+
 cp "$ICNS" "$APP/Contents/Resources/AppIcon.icns"
 if [[ -n "$CAR" ]]; then
     cp "$CAR" "$APP/Contents/Resources/Assets.car"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string icon" \
+        "$APP/Contents/Info.plist" >/dev/null 2>&1 \
+        || /usr/libexec/PlistBuddy -c "Set :CFBundleIconName icon" \
+            "$APP/Contents/Info.plist"
 fi
-printf 'APPL????' > "$APP/Contents/PkgInfo"
-
-cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleName</key><string>$APP_NAME</string>
-    <key>CFBundleDisplayName</key><string>$APP_NAME</string>
-    <key>CFBundleExecutable</key><string>$BIN_NAME</string>
-    <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-    <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>CFBundleIconName</key><string>icon</string>
-    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>$VERSION</string>
-    <key>CFBundleVersion</key><string>$VERSION</string>
-    <key>LSMinimumSystemVersion</key><string>11.0</string>
-    <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>NSPrincipalClass</key><string>NSApplication</string>
-    <key>NSHumanReadableCopyright</key><string>NLP Studio</string>
-</dict>
-</plist>
-PLIST
+/usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" \
+    "$APP/Contents/Info.plist" >/dev/null 2>&1 \
+    || /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon" \
+        "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" \
+    "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" \
+    "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-echo "==> Code signing"
+echo "==> Code signing ($BUNDLE_ID)"
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
     echo "    identity: $SIGN_IDENTITY"
     codesign --force --deep --options runtime --timestamp \
@@ -115,6 +123,8 @@ codesign --verify --deep --strict "$APP"
 
 echo "==> Creating DMG"
 ln -s /Applications "$STAGE/Applications"
+MIN_MACOS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' \
+    "$APP/Contents/Info.plist" 2>/dev/null || echo 26.0)"
 cat > "$STAGE/Read Me First.txt" <<TXT
 $APP_NAME $VERSION
 
@@ -128,7 +138,7 @@ Open a folder of scans, or a single scan, by dropping it on the window
 or passing it on the command line:
    open -a "$APP_NAME" --args /path/to/scans
 
-Requires macOS 11 or later on Apple silicon.
+Requires macOS $MIN_MACOS or later on Apple silicon.
 TXT
 hdiutil create -quiet -volname "$APP_NAME $VERSION" -srcfolder "$STAGE" \
     -fs HFS+ -format UDZO -imagekey zlib-level=9 "$DMG"

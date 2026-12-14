@@ -32,7 +32,7 @@ step clippy cargo clippy --workspace --all-targets --quiet -- -D warnings
 
 # Architecture boundaries grep cannot enforce via types (single binary crate):
 # engine is pure image processing; session is UI-free application logic;
-# app must not depend on the parked scanner crates (opticfilm/sane);
+# the FFI layer must not reach into a removed in-tree GUI;
 # scanner crates never depend on the app. Each rule prints offending hits.
 forbidden() { # $1 = label, $2 = forbidden pattern, rest = paths to grep
   local label=$1 pattern=$2; shift 2
@@ -54,9 +54,8 @@ boundaries() {
   local rc=0
   forbidden 'src/engine'                                'crate::app|crate::session|crate::cli|eframe|egui' src/engine || rc=1
   forbidden 'src/session'                               'crate::app|eframe|egui'                              src/session || rc=1
-  forbidden 'src/app'                                   'opticfilm|sane'                                     src/app || rc=1
   forbidden 'scanners/opticfilm/src scanners/sane/src'  'nlp_studio'                                         scanners/opticfilm/src scanners/sane/src || rc=1
-  forbidden 'src/ffi'                                   'crate::app|eframe|egui'                             src/ffi || rc=1
+  forbidden 'src/ffi'                                   'crate::app|eframe|egui|opticfilm|sane'               src/ffi || rc=1
   # File-size ratchet: production files stay <= 400 lines (tests and the
   # standalone engine harnesses scan_check/perf_bench are exempt).
   local file lines
