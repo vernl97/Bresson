@@ -17,19 +17,37 @@ final class NlpBridge {
     nonisolated(unsafe) var handle: OpaquePointer?
 
     /// Weak indirection so background Rust wake callbacks can never retain
-    /// a deallocating `NlpBridge`.
+    /// a deallocating `NlpBridge`. Coalesces bursts of wakes into at most one
+    /// pending main-queue turn.
     private final class WakeBox: @unchecked Sendable {
         weak var bridge: NlpBridge?
+        private let lock = NSLock()
+        private var scheduled = false
+
         init(_ bridge: NlpBridge) { self.bridge = bridge }
+
+        func scheduleWake() {
+            lock.lock()
+            if scheduled {
+                lock.unlock()
+                return
+            }
+            scheduled = true
+            lock.unlock()
+            DispatchQueue.main.async {
+                self.lock.lock()
+                self.scheduled = false
+                self.lock.unlock()
+                MainActor.assumeIsolated { self.bridge?.onWake?() }
+            }
+        }
     }
     private nonisolated(unsafe) var wakeBox: Unmanaged<WakeBox>?
 
     private static let wakeCallback: @convention(c) (UnsafeMutableRawPointer?) -> Void = { ctx in
         guard let ctx else { return }
         let box = Unmanaged<WakeBox>.fromOpaque(ctx).takeUnretainedValue()
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated { box.bridge?.onWake?() }
-        }
+        box.scheduleWake()
     }
 
     init(configDir: String? = nil, openPath: String? = nil) {
@@ -61,6 +79,9 @@ final class NlpBridge {
 
     // MARK: JSON plumbing
 
+    private let jsonDecoder = JSONDecoder()
+    private let jsonEncoder = JSONEncoder()
+
     func takeString(_ ptr: UnsafeMutablePointer<CChar>?) -> String? {
         guard let ptr else { return nil }
         defer { nlp_string_free(ptr) }
@@ -69,17 +90,17 @@ final class NlpBridge {
 
     func decode<T: Decodable>(_ type: T.Type, from json: String?) -> T? {
         guard let json, let data = json.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
+        return try? jsonDecoder.decode(type, from: data)
     }
 
     func encode<T: Encodable>(_ value: T) -> String? {
-        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        guard let data = try? jsonEncoder.encode(value) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
     /// The `Encodable` value as a `[String: Any]` JSON object (for actions).
     func jsonObject<T: Encodable>(_ value: T) -> [String: Any]? {
-        guard let data = try? JSONEncoder().encode(value),
+        guard let data = try? jsonEncoder.encode(value),
               let obj = try? JSONSerialization.jsonObject(with: data),
               let dict = obj as? [String: Any] else { return nil }
         return dict

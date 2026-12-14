@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 extension EditorStore {
@@ -8,14 +9,14 @@ extension EditorStore {
     func refreshSnapshots() {
         let previousIndex = editor?.index
         let previousFrame = editor?.frame
-        if let snap = bridge.rollSnapshot() { roll = snap }
+        if let snap = bridge.rollSnapshot(), snap != roll { roll = snap }
         let snap = (roll?.view == "editor") ? bridge.editorSnapshot() : nil
-        editor = snap
+        if snap != editor { editor = snap }
         if let snap {
             if snap.index != previousIndex {
                 handleFrameChange(from: previousFrame, to: snap)
             }
-            settings = snap.frame.settings
+            if settings != snap.frame.settings { settings = snap.frame.settings }
         }
         syncToastsFromRoll()
         loadThumbnailImages()
@@ -23,6 +24,7 @@ extension EditorStore {
     }
 
     func handleFrameChange(from previous: WireFrameSummary?, to snap: WireEditorSnapshot) {
+        cancelDirtyPreviewRetry()
         if let previous, lastEditedPath == previous.path, let last = lastEditedSettings {
             previousEditSettings = last
         }
@@ -83,19 +85,31 @@ extension EditorStore {
     func loadThumbnailImages() {
         var live: Set<UInt64> = []
         for frame in roll?.frames ?? [] {
-            if let id = frame.thumb_id { live.insert(id); ensureThumbnail(id) }
-            if let id = frame.thumb_neg_id { live.insert(id); ensureThumbnail(id) }
+            if let id = frame.thumb_id { live.insert(id) }
+            if let id = frame.thumb_neg_id { live.insert(id) }
         }
         if let editor {
-            if let id = editor.frame.thumb_id { live.insert(id); ensureThumbnail(id) }
-            if let id = editor.frame.thumb_neg_id { live.insert(id); ensureThumbnail(id) }
+            if let id = editor.frame.thumb_id { live.insert(id) }
+            if let id = editor.frame.thumb_neg_id { live.insert(id) }
         }
         for project in roll?.projects ?? [] {
-            for id in project.cover_ids { live.insert(id); ensureThumbnail(id) }
+            live.formUnion(project.cover_ids)
+        }
+        var additions: [UInt64: NSImage] = [:]
+        for id in live where thumbImages[id] == nil {
+            if let image = bridge.getImageRgbCGImage(id: id) {
+                additions[id] = image
+            }
         }
         // Covers render into thumbImages too; keep everything the roll
-        // snapshot still references and drop the rest.
-        thumbImages = thumbImages.filter { live.contains($0.key) }
+        // snapshot still references and drop the rest. Only touch the
+        // observable dictionary when the live set actually changed.
+        let stale = thumbImages.keys.filter { !live.contains($0) }
+        guard !stale.isEmpty || !additions.isEmpty else { return }
+        var updated = thumbImages
+        for id in stale { updated.removeValue(forKey: id) }
+        for (id, image) in additions { updated[id] = image }
+        thumbImages = updated
     }
 
     // MARK: Preview
@@ -125,6 +139,7 @@ extension EditorStore {
     }
 
     func refreshPreviewIfNeeded(force: Bool) {
+        cancelDirtyPreviewRetry()
         guard let ed = editor else {
             metalNeg = nil
             metalView = nil
@@ -190,13 +205,30 @@ extension EditorStore {
         }
 
         // Pull the updated histogram, curves, and preview size produced by updatePreview.
-        if let updated = bridge.editorSnapshot() {
+        if let updated = bridge.editorSnapshot(), updated != editor {
             editor = updated
         }
         if reply.dirty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
-                self?.refreshPreviewIfNeeded(force: false)
+            scheduleDirtyPreviewRetry()
+        }
+    }
+
+    func cancelDirtyPreviewRetry() {
+        dirtyPreviewRetryTask?.cancel()
+        dirtyPreviewRetryTask = nil
+    }
+
+    func scheduleDirtyPreviewRetry() {
+        dirtyPreviewRetryTask?.cancel()
+        dirtyPreviewRetryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(30))
+            } catch {
+                return
             }
+            guard let self, !Task.isCancelled else { return }
+            self.dirtyPreviewRetryTask = nil
+            self.refreshPreviewIfNeeded(force: false)
         }
     }
 }

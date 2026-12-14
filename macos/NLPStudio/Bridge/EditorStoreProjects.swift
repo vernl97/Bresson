@@ -11,15 +11,8 @@ extension EditorStore {
     /// project with a `summary` has already been requested.
     func requestProjectCoversIfNeeded() {
         guard isWelcome, let projects = roll?.projects else { return }
-        var requested = false
         for project in projects where project.summary == nil && !project.dir.isEmpty {
-            if bridge.dispatch(["kind": "request_roll_cover", "dir": project.dir]) {
-                requested = true
-            }
-        }
-        if requested {
-            refreshSnapshots()
-            refreshPreviewIfNeeded(force: false)
+            bridge.dispatch(["kind": "request_roll_cover", "dir": project.dir])
         }
     }
 

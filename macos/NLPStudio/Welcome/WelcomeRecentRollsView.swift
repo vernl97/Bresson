@@ -19,9 +19,11 @@ struct WelcomeRecentRollsView: View {
                             .padding(.horizontal, Spacing.s)
                             .padding(.bottom, Spacing.xs)
 
-                        ForEach(Array(projects.enumerated()), id: \.element.dir) { index, project in
+                        ForEach(projects, id: \.dir) { project in
                             WelcomeRecentRollRow(store: store, project: project)
-                                .accessibilityIdentifier("welcome-recent-roll-\(index)")
+                                .accessibilityIdentifier(
+                                    "welcome-recent-roll-\(projects.firstIndex { $0.dir == project.dir } ?? 0)"
+                                )
                         }
                     }
                     .padding(Spacing.l + Spacing.xs)
@@ -51,7 +53,7 @@ private struct WelcomeRecentRollRow: View {
             store.openPaths([URL(fileURLWithPath: project.dir, isDirectory: true)])
         } label: {
             HStack(spacing: Spacing.s + 2) {
-                cover
+                WelcomeRecentRollCover(store: store, coverId: project.cover_ids.first)
                 VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Text(title)
                         .appText(.welcomeRowTitle)
@@ -80,28 +82,6 @@ private struct WelcomeRecentRollRow: View {
             Button("Show in Finder") { revealInFinder() }
             Divider()
             Button("Remove from Recent") { store.removeProject(project.dir) }
-        }
-    }
-
-    private var cover: some View {
-        Group {
-            if let id = project.cover_ids.first, let image = store.thumbImages[id] {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: "film.stack")
-                    .appText(.welcomeActionSymbol)
-                    .foregroundStyle(EditorColor.foregroundSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(EditorColor.cardBackground)
-            }
-        }
-        .frame(width: 52, height: 40)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
-                .strokeBorder(EditorColor.cardHairline, lineWidth: EditorMetrics.hairlineWidth)
         }
     }
 
@@ -151,6 +131,35 @@ private struct WelcomeRecentRollRow: View {
         case 14...59: return plural(secs / day / 7, "week")
         case 60...729: return plural(secs / day / 30, "month")
         default: return plural(secs / day / 365, "year")
+        }
+    }
+}
+
+/// Leaf view owning the cover thumbnail dictionary lookup so cover churn does
+/// not re-evaluate the row's text and hover styling.
+private struct WelcomeRecentRollCover: View {
+    let store: EditorStore
+    let coverId: UInt64?
+
+    var body: some View {
+        Group {
+            if let coverId, let image = store.thumbImages[coverId] {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "film.stack")
+                    .appText(.welcomeActionSymbol)
+                    .foregroundStyle(EditorColor.foregroundSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(EditorColor.cardBackground)
+            }
+        }
+        .frame(width: 52, height: 40)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
+                .strokeBorder(EditorColor.cardHairline, lineWidth: EditorMetrics.hairlineWidth)
         }
     }
 }

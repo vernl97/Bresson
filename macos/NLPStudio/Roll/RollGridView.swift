@@ -105,21 +105,27 @@ struct RollGridView: View {
     private var grid: some View {
         GeometryReader { geo in
             let cols = columnCount(for: geo.size.width)
+            let allFrames = frames
+            let shownIndices = shown
+            let selected = store.rollSelectedSet
+            let activeIndex = store.roll?.active
+            let filter = store.roll?.filter ?? "all"
+            let gridColumns = GridColumnCache.columns(count: cols, spacing: tileSpacing)
 
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
-                    LazyVGrid(columns: columns(count: cols), spacing: tileSpacing) {
-                        ForEach(shown, id: \.self) { index in
-                            if frames.indices.contains(index) {
+                    LazyVGrid(columns: gridColumns, spacing: tileSpacing) {
+                        ForEach(shownIndices, id: \.self) { index in
+                            if allFrames.indices.contains(index) {
                                 RollFrameTileView(
                                     store: store,
                                     index: index,
-                                    frame: frames[index],
-                                    isSelected: store.rollSelectedSet.contains(index),
-                                    isActive: store.roll?.active == index,
-                                    rollFrameCount: frames.count
+                                    frame: allFrames[index],
+                                    isSelected: selected.contains(index),
+                                    isActive: activeIndex == index,
+                                    rollFrameCount: allFrames.count,
+                                    filter: filter
                                 )
-                                .id(index)
                             }
                         }
                     }
@@ -138,6 +144,7 @@ struct RollGridView: View {
                     store.gridColumns = newValue
                 }
                 .onChange(of: store.roll?.active) { _, _ in
+                    guard store.quickLookIndex == nil else { return }
                     scrollToActive(proxy: proxy, animated: true)
                 }
             }
@@ -147,13 +154,6 @@ struct RollGridView: View {
     private func columnCount(for width: CGFloat) -> Int {
         let usable = width - gridPadding * 2 + tileSpacing
         return max(1, Int(floor(usable / (store.thumbSize + tileSpacing))))
-    }
-
-    private func columns(count: Int) -> [GridItem] {
-        Array(
-            repeating: GridItem(.flexible(), spacing: tileSpacing),
-            count: count
-        )
     }
 
     private func scrollToActive(proxy: ScrollViewProxy, animated: Bool) {
@@ -219,4 +219,27 @@ struct RollGridView: View {
 
     private var frames: [WireFrameSummary] { store.roll?.frames ?? [] }
     private var shown: [Int] { store.roll?.shown ?? [] }
+}
+
+/// Cache `GridItem` arrays keyed by column count/spacing so the grid does not
+/// rebuild an identical array on every body evaluation.
+@MainActor
+private enum GridColumnCache {
+    private struct Key: Hashable {
+        let count: Int
+        let spacing: CGFloat
+    }
+
+    private static var cache: [Key: [GridItem]] = [:]
+
+    static func columns(count: Int, spacing: CGFloat) -> [GridItem] {
+        let key = Key(count: count, spacing: spacing)
+        if let cached = cache[key] { return cached }
+        let items = Array(
+            repeating: GridItem(.flexible(), spacing: spacing),
+            count: count
+        )
+        cache[key] = items
+        return items
+    }
 }

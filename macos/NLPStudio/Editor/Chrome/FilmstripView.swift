@@ -7,15 +7,15 @@ struct FilmstripView: View {
     @Bindable var store: EditorStore
 
     var body: some View {
+        let frames = self.frames
         VStack(spacing: 0) {
-            header
+            header(count: frames.count)
 
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     LazyVStack(spacing: Spacing.m) {
-                        ForEach(Array(frames.enumerated()), id: \.offset) { index, frame in
-                            cell(index: index, frame: frame)
-                                .id(index)
+                        ForEach(frames.indices, id: \.self) { index in
+                            cell(index: index, frame: frames[index])
                         }
                     }
                     .padding(.horizontal, Spacing.m)
@@ -23,9 +23,9 @@ struct FilmstripView: View {
                     .padding(.bottom, Spacing.m)
                 }
                 .scrollIndicators(.hidden)
-                .onAppear { scrollToActive(proxy: proxy, animated: false) }
+                .onAppear { scrollToActive(proxy: proxy, animated: false, frames: frames) }
                 .onChange(of: store.activeIndex) { _, _ in
-                    scrollToActive(proxy: proxy, animated: true)
+                    scrollToActive(proxy: proxy, animated: true, frames: frames)
                 }
             }
         }
@@ -37,7 +37,7 @@ struct FilmstripView: View {
 
     // MARK: - Header
 
-    private var header: some View {
+    private func header(count: Int) -> some View {
         HStack(spacing: Spacing.xs) {
             Text("Roll")
                 .appText(.panelTitle)
@@ -45,7 +45,7 @@ struct FilmstripView: View {
 
             Spacer(minLength: Spacing.xs)
 
-            Text("\(frames.count)")
+            Text("\(count)")
                 .appText(.hudBadge)
                 .foregroundStyle(EditorColor.foregroundTertiary)
         }
@@ -67,7 +67,12 @@ struct FilmstripView: View {
             withAnimation(EditorAnimation.controlSpring) { store.selectFrame(index) }
         } label: {
             VStack(spacing: Spacing.xs) {
-                thumbnail(frame, isSelected: isSelected)
+                FilmstripThumbnailView(
+                    store: store,
+                    thumbId: frame.thumb_id,
+                    isSelected: isSelected,
+                    isDimmed: frame.flag == .reject
+                )
 
                 HStack(spacing: Spacing.xs) {
                     Text(String(format: "%02d", index + 1))
@@ -106,10 +111,28 @@ struct FilmstripView: View {
         }
     }
 
-    @ViewBuilder
-    private func thumbnail(_ frame: WireFrameSummary, isSelected: Bool) -> some View {
+    private func scrollToActive(proxy: ScrollViewProxy, animated: Bool, frames: [WireFrameSummary]) {
+        guard let activeIndex = store.activeIndex, frames.indices.contains(activeIndex) else { return }
+        let scroll = { proxy.scrollTo(activeIndex, anchor: .center) }
+        if animated {
+            withAnimation(EditorAnimation.panelSpring, scroll)
+        } else {
+            scroll()
+        }
+    }
+}
+
+/// Leaf view owning the thumbnail dictionary lookup so thumbnail churn only
+/// re-evaluates the image surface, not the filmstrip or its cells.
+private struct FilmstripThumbnailView: View {
+    let store: EditorStore
+    let thumbId: UInt64?
+    let isSelected: Bool
+    let isDimmed: Bool
+
+    var body: some View {
         ZStack {
-            if let thumbId = frame.thumb_id, let nsImage = store.thumbImages[thumbId] {
+            if let thumbId, let nsImage = store.thumbImages[thumbId] {
                 Image(nsImage: nsImage)
                     .resizable()
                     .scaledToFit()
@@ -147,17 +170,7 @@ struct FilmstripView: View {
         .frame(maxWidth: .infinity)
         .frame(maxHeight: 112)
         .padding(3.5)
-        .opacity(frame.flag == .reject ? 0.45 : 1)
+        .opacity(isDimmed ? 0.45 : 1)
         .accessibilityHidden(true)
-    }
-
-    private func scrollToActive(proxy: ScrollViewProxy, animated: Bool) {
-        guard let activeIndex = store.activeIndex, frames.indices.contains(activeIndex) else { return }
-        let scroll = { proxy.scrollTo(activeIndex, anchor: .center) }
-        if animated {
-            withAnimation(EditorAnimation.panelSpring, scroll)
-        } else {
-            scroll()
-        }
     }
 }

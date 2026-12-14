@@ -156,19 +156,27 @@ struct WelcomeView: View {
 
     // MARK: - Helpers
 
-    private var appIconImage: NSImage? {
+    @MainActor private var appIconImage: NSImage? { WelcomeIdentity.appIcon }
+    @MainActor private var version: String { WelcomeIdentity.version }
+}
+
+/// Lazily resolved once per process instead of re-reading the bundle and
+/// re-decoding the PNG on every welcome-screen body evaluation.
+@MainActor
+private enum WelcomeIdentity {
+    static let appIcon: NSImage? = {
         if let url = Bundle.main.url(forResource: "app-icon", withExtension: "png"),
            let image = NSImage(contentsOf: url)
         {
             return image
         }
         return NSApp.applicationIconImage
-    }
+    }()
 
-    private var version: String {
+    static let version: String = {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               !raw.isEmpty
         else { return "1.0" }
         return raw
-    }
+    }()
 }

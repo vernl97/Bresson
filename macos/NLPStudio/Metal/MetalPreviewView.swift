@@ -36,6 +36,30 @@ public struct MetalPreviewView: NSViewRepresentable {
 
     public final class Coordinator: NSObject {
         public let renderer: MetalPreviewRenderer
+        /// Lightweight signature of the last inputs pushed into the renderer.
+        /// Compares ids, counts and geometry only (never texel arrays).
+        struct InputSignature: Equatable {
+            var negID: UInt64?
+            var negTexelCount: Int
+            var viewID: UInt64?
+            var viewTableCount: Int
+            var localID: UInt64?
+            var localTexelCount: Int
+            var beforeViewID: UInt64?
+            var beforeViewTableCount: Int
+            var beforeLocalID: UInt64?
+            var beforeLocalTexelCount: Int
+            var splitPosition: Float?
+            var overlayID: UInt64?
+            var overlayTexelCount: Int
+            var straightenDegrees: Float
+            var imageRect: CGRect
+            var boundsSize: CGSize
+            var drawableSize: CGSize
+            var scaleX: CGFloat
+            var scaleY: CGFloat
+        }
+        var lastApplied: InputSignature?
         public init(renderer: MetalPreviewRenderer?) {
             // makeCoordinator runs on the main actor (SwiftUI), like the renderer.
             self.renderer = renderer ?? MainActor.assumeIsolated { MetalPreviewRenderer() }
@@ -87,30 +111,68 @@ public struct MetalPreviewView: NSViewRepresentable {
         mtk.autoresizingMask = [.width, .height]
         mtk.wantsLayer = true
         mtk.layer?.backgroundColor = Self.canvasLayerColor
-        (mtk.layer as? CAMetalLayer)?.presentsWithTransaction = true
         return mtk
     }
 
     public func updateNSView(_ nsView: MTKView, context: Context) {
-        (nsView.layer as? CAMetalLayer)?.presentsWithTransaction = true
-        let renderer = context.coordinator.renderer
-        renderer.mainNeg = neg; renderer.mainView = view; renderer.mainLocal = local
-        renderer.beforeView = beforeView; renderer.beforeLocal = beforeLocal
-        renderer.splitPosition = splitPosition; renderer.overlay = overlay
-        renderer.straightenDegrees = straightenDegrees
         // Convert bounds points (top-left, y down) to drawable pixels.
         let bounds = nsView.bounds
         let drawable = nsView.drawableSize
-        let scaleX = bounds.width > 0 && drawable.width > 0 ? drawable.width / bounds.width
-            : (nsView.window?.backingScaleFactor ?? 2)
-        let scaleY = bounds.height > 0 && drawable.height > 0 ? drawable.height / bounds.height
-            : (nsView.window?.backingScaleFactor ?? 2)
-        renderer.imageRect = CGRect(x: imageRect.minX * scaleX, y: imageRect.minY * scaleY,
-                                    width: imageRect.width * scaleX, height: imageRect.height * scaleY)
-        renderer.imageRectPoints = imageRect
-        if drawable.width > 0, drawable.height > 0 {
-            renderer.clipRect = CGRect(origin: .zero, size: drawable)
+        let fallbackScale = nsView.window?.backingScaleFactor ?? 2
+        let scaleX = bounds.width > 0 && drawable.width > 0 ? drawable.width / bounds.width : fallbackScale
+        let scaleY = bounds.height > 0 && drawable.height > 0 ? drawable.height / bounds.height : fallbackScale
+        let signature = Coordinator.InputSignature(
+            negID: neg?.id, negTexelCount: neg?.texels.count ?? 0,
+            viewID: view?.id, viewTableCount: view?.tables.count ?? 0,
+            localID: local?.id, localTexelCount: local?.texels.count ?? 0,
+            beforeViewID: beforeView?.id, beforeViewTableCount: beforeView?.tables.count ?? 0,
+            beforeLocalID: beforeLocal?.id, beforeLocalTexelCount: beforeLocal?.texels.count ?? 0,
+            splitPosition: splitPosition,
+            overlayID: overlay?.id, overlayTexelCount: overlay?.texels.count ?? 0,
+            straightenDegrees: straightenDegrees,
+            imageRect: imageRect, boundsSize: bounds.size, drawableSize: drawable,
+            scaleX: scaleX, scaleY: scaleY
+        )
+        let coordinator = context.coordinator
+        guard signature != coordinator.lastApplied else { return }
+        let previous = coordinator.lastApplied
+        let renderer = coordinator.renderer
+
+        if previous == nil || signature.negID != previous?.negID || signature.negTexelCount != previous?.negTexelCount {
+            renderer.mainNeg = neg
         }
+        if previous == nil || signature.viewID != previous?.viewID || signature.viewTableCount != previous?.viewTableCount {
+            renderer.mainView = view
+        }
+        if previous == nil || signature.localID != previous?.localID || signature.localTexelCount != previous?.localTexelCount {
+            renderer.mainLocal = local
+        }
+        if previous == nil || signature.beforeViewID != previous?.beforeViewID || signature.beforeViewTableCount != previous?.beforeViewTableCount {
+            renderer.beforeView = beforeView
+        }
+        if previous == nil || signature.beforeLocalID != previous?.beforeLocalID || signature.beforeLocalTexelCount != previous?.beforeLocalTexelCount {
+            renderer.beforeLocal = beforeLocal
+        }
+        if previous == nil || signature.splitPosition != previous?.splitPosition {
+            renderer.splitPosition = splitPosition
+        }
+        if previous == nil || signature.overlayID != previous?.overlayID || signature.overlayTexelCount != previous?.overlayTexelCount {
+            renderer.overlay = overlay
+        }
+        if previous == nil || signature.straightenDegrees != previous?.straightenDegrees {
+            renderer.straightenDegrees = straightenDegrees
+        }
+        if previous == nil || signature.imageRect != previous?.imageRect
+            || signature.boundsSize != previous?.boundsSize || signature.drawableSize != previous?.drawableSize
+            || signature.scaleX != previous?.scaleX || signature.scaleY != previous?.scaleY {
+            renderer.imageRect = CGRect(x: imageRect.minX * scaleX, y: imageRect.minY * scaleY,
+                                        width: imageRect.width * scaleX, height: imageRect.height * scaleY)
+            renderer.imageRectPoints = imageRect
+            if drawable.width > 0, drawable.height > 0 {
+                renderer.clipRect = CGRect(origin: .zero, size: drawable)
+            }
+        }
+        coordinator.lastApplied = signature
         nsView.setNeedsDisplay(nsView.bounds) // setNeedsDisplay() on macOS
     }
 }

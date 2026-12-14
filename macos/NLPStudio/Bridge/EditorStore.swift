@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Observation
 import SwiftUI
 
 /// `@MainActor` editor state: owns the FFI bridge, mirrors the latest
@@ -74,6 +75,7 @@ final class EditorStore {
     var previousEditSettings: WireSettings?
     var cpuPreviewImageId: UInt64?
     var lastToastSignature: [WireToast] = []
+    @ObservationIgnored var dirtyPreviewRetryTask: Task<Void, Never>?
 
     init(openPath: String? = nil, configDir: String? = nil) {
         bridge = NlpBridge(configDir: configDir, openPath: openPath)
@@ -214,8 +216,8 @@ final class EditorStore {
     func settleAfterDispatch() {
         processEvents(bridge.takeEvents())
         refreshSnapshots()
-        requestProjectCoversIfNeeded()
         refreshPreviewIfNeeded(force: false)
+        requestProjectCoversIfNeeded()
     }
 
     func visibleFrameIndices() -> [Int] {
@@ -272,19 +274,17 @@ final class EditorStore {
         for event in events {
             switch event.kind {
             case "thumb_rendered", "roll_cover_rendered":
-                for id in [event.image_id].compactMap({ $0 }) + (event.image_ids ?? []) {
-                    ensureThumbnail(id)
-                }
+                insertThumbnails([event.image_id].compactMap({ $0 }) + (event.image_ids ?? []))
             case "editor_opened", "editor_image_loaded", "editor_committed", "invalidate_editor":
                 break // snapshot + preview refresh below covers these
             case "editor_closed":
                 if event.reset == true {
-                    thumbImages.removeAll()
-                    cpuPreviewImageId = nil
+                    if !thumbImages.isEmpty { thumbImages.removeAll() }
+                    if cpuPreviewImageId != nil { cpuPreviewImageId = nil }
                 }
             case "clear_all_frame_textures":
-                thumbImages.removeAll()
-                cpuPreviewImageId = nil
+                if !thumbImages.isEmpty { thumbImages.removeAll() }
+                if cpuPreviewImageId != nil { cpuPreviewImageId = nil }
             case "clear_all_roll_covers":
                 break // pruned by loadThumbnailImages against live ids
             default:
@@ -293,9 +293,21 @@ final class EditorStore {
         }
     }
 
+    func insertThumbnails(_ ids: [UInt64]) {
+        var additions: [UInt64: NSImage] = [:]
+        for id in ids where thumbImages[id] == nil && additions[id] == nil {
+            if let image = bridge.getImageRgbCGImage(id: id) {
+                additions[id] = image
+            }
+        }
+        guard !additions.isEmpty else { return }
+        var updated = thumbImages
+        for (id, image) in additions { updated[id] = image }
+        thumbImages = updated
+    }
+
     func ensureThumbnail(_ id: UInt64) {
-        guard thumbImages[id] == nil, let image = bridge.getImageRgbCGImage(id: id) else { return }
-        thumbImages[id] = image
+        insertThumbnails([id])
     }
 
     func flushAndClose() {
