@@ -81,15 +81,20 @@ extension EditorStore {
     // MARK: Crop
 
     func enterCrop() {
-        if activeTool != .crop {
+        let entering = activeTool != .crop
+        if entering {
             activeTool = .crop
+            // Pressing Crop snaps the photo to the middle at 100% (fit):
+            // zoom 1 pins it dead-centre and drops any pan. The canvas
+            // deliberately does not anchor across entering crop (see
+            // `anchorAcrossCropSwitch`), or it would undo this.
+            zoom = 1
+            panOffset = .zero
         }
         pickingFilmBase = false
         let grid = cropState.gridMode
         cropState = cropStateFromSettings(settings)
         cropState.gridMode = grid
-        // Keep the current zoom/pan: entering the tool only swaps the
-        // inspector and adds the crop overlay; the canvas must not jump.
         refreshPreviewIfNeeded(force: true)
     }
 
