@@ -127,6 +127,9 @@ extension EditorStore {
 
     func rotateFrames(_ indices: [Int], clockwise: Bool) {
         send("rotate_frames", ["indices": indices, "clockwise": clockwise])
+        // Rotation dirties the thumbnails; nothing else wakes the session to
+        // re-render them, so tick now.
+        tick()
     }
 
     /// Rotate the selection, or the active frame when nothing is selected.
