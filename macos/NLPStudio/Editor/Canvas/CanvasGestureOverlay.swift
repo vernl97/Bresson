@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Transparent AppKit catcher over the Metal preview: trackpad pinch zoom
-/// (about the cursor), ⌘-scroll zoom / 2-finger pan, drag-pan in Adjust
-/// (or with Space held in Heal/Burn) when the photo overflows the canvas,
+/// (about the cursor), ⌘-scroll zoom / 2-finger pan, free drag-pan in
+/// Adjust (or with Space held in Heal/Burn) once zoomed past fit,
 /// double-click zoom in Adjust, single-click eyedropper picking, and cursor
 /// tracking for the live pixel readout and brush-ring previews. Points are
 /// reported in SwiftUI canvas coordinates (origin top-left). The view only
@@ -19,7 +19,7 @@ struct CanvasGestureOverlay: NSViewRepresentable {
     var pickClickEnabled: Bool = false
     /// Double-click zoom toggle (Adjust tool only).
     var doubleClickEnabled: Bool = false
-    /// The photo overflows the canvas, so panning can actually move it.
+    /// The photo is zoomed past fit, so panning is armed.
     var panAllowed: Bool = true
 
     var onMagnify: (Double, CGPoint) -> Void = { _, _ in }

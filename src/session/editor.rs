@@ -7,18 +7,15 @@ use super::Session;
 use super::events::SessionEvent;
 use super::jobs::{self, JobResult};
 use super::types::{EditSection, ProxyState, View, rotate_insets};
-use crate::engine::settings::{ImageType, Settings, WbMode};
+use crate::engine::presets;
+use crate::engine::settings::{FilmMetadata, ImageType, Settings, WbMode};
 use crate::engine::sidecar::Flag;
 
 impl Session {
-    /// The frame the editor shows, if it is one of the session's frames.
     pub fn editor_index(&self) -> Option<usize> {
         self.editor_path.as_ref().and_then(|p| self.index_of(p))
     }
-
-    /// Open frame `i` in the editor, loading its preview when the frame
-    /// changes or a previous load failed.
-    pub fn open_editor(&mut self, i: usize, retry_if_failed: bool) {
+    pub fn open_editor(&mut self, i: usize, retry_load: bool) {
         self.active = Some(i);
         if !self.selected.contains(&i) {
             self.selected.clear();
@@ -33,8 +30,7 @@ impl Session {
                 path,
                 retry_load: false,
             });
-        } else if retry_if_failed {
-            // It failed last time (a network folder that was away, say): try again.
+        } else if retry_load {
             self.load_editor_image(i);
             self.push_event(SessionEvent::EditorOpened {
                 path,
@@ -44,9 +40,7 @@ impl Session {
         self.request_proxy(i);
         self.view = View::Editor;
     }
-
-    /// Decode frame `i`'s editor preview in the background.
-    fn load_editor_image(&mut self, i: usize) {
+    pub fn load_editor_image(&mut self, i: usize) {
         self.editor_image = ProxyState::Loading;
         let p = self.frames[i].path.clone();
         self.jobs.spawn(move || {
@@ -56,9 +50,6 @@ impl Session {
             JobResult::Editor { path: p, result }
         });
     }
-
-    /// Commit a settings change made in the editor. Returns whether the
-    /// settings changed; the caller marks the preview dirty.
     pub fn apply_editor_change(&mut self, i: usize, before: &Settings, s: Settings) -> bool {
         if s == *before {
             return false;
@@ -78,8 +69,6 @@ impl Session {
         self.last_edit = Some((path, self.frames[i].sc.settings.clone()));
         true
     }
-
-    /// Record one undo step when an edit gesture ends.
     pub fn track_editor_history(&mut self, i: usize, pointer_down: bool) {
         if pointer_down {
             return;
@@ -95,19 +84,11 @@ impl Session {
             _ => {}
         }
     }
-
-    /// Begin an interactive edit transaction on frame `i` (e.g. slider drag
-    /// start or modal edit). Captures the baseline settings so subsequent
-    /// [`Self::preview_edit`] calls update live without recording history, and
-    /// [`Self::commit_edit`] records a single undo step.
     pub fn begin_edit(&mut self, i: usize) {
         if let Some(f) = self.frames.get(i) {
             self.edit_tx = Some((f.path.clone(), f.sc.settings.clone()));
         }
     }
-
-    /// Apply a live preview settings update during an edit gesture without
-    /// pushing an undo step. Returns whether the settings changed.
     pub fn preview_edit(&mut self, i: usize, s: Settings) -> bool {
         let Some(f) = self.frames.get(i) else {
             return false;
@@ -115,10 +96,6 @@ impl Session {
         let before = f.sc.settings.clone();
         self.apply_editor_change(i, &before, s)
     }
-
-    /// Commit an edit on frame `i` and record a single undo step from the
-    /// active transaction baseline (or `editor_committed` / current settings).
-    /// Returns whether the frame changed.
     pub fn commit_edit(&mut self, i: usize, s: Settings) -> bool {
         let Some(f) = self.frames.get(i) else {
             return false;
@@ -148,8 +125,6 @@ impl Session {
             changed
         }
     }
-
-    /// Cancel an active edit transaction, restoring the baseline settings.
     pub fn cancel_edit(&mut self) {
         let Some((path, baseline)) = self.edit_tx.take() else {
             return;
@@ -163,9 +138,6 @@ impl Session {
             self.push_event(SessionEvent::InvalidateEditor);
         }
     }
-
-    /// Save the open editor frame and return to the folder (or, for a lone
-    /// image, to the welcome screen).
     pub fn leave_editor(&mut self) {
         self.edit_tx = None;
         if let Some(i) = self.editor_index() {
@@ -173,7 +145,6 @@ impl Session {
         }
         self.view = View::Folder;
         if self.single_mode {
-            // Lone image: return to the welcome screen.
             self.save_all();
             self.frames.clear();
             self.selected.clear();
@@ -191,7 +162,6 @@ impl Session {
             self.push_event(SessionEvent::EditorClosed { reset: false });
         }
     }
-
     /// Previous / next frame, wrapping around, through every frame in the
     /// folder (converted or not).
     pub fn goto_frame(&mut self, i: usize, delta: isize) {
@@ -205,16 +175,12 @@ impl Session {
         self.selected.insert(j as usize);
         self.open_editor(j as usize, false);
     }
-
-    /// Recompute Temp / Tint for `s`'s WB mode on this frame: stored values
-    /// only carry over for Custom WB, as when the plugin applies saved settings.
     pub fn refresh_wb(&self, i: usize, s: &mut Settings) {
         if s.wb_mode == WbMode::Custom {
             return;
         }
         (s.wb_temp, s.wb_tint) = self.frames[i].wb_values(s).unwrap_or((0.0, 0.0));
     }
-
     /// `resetSettings`: back to the positive, B+W or colour defaults,
     /// keeping the frame's source fields and engine preset.
     pub fn reset_edits(&self, i: usize, s: &mut Settings) {
@@ -228,10 +194,6 @@ impl Session {
         }
         self.refresh_wb(i, s);
     }
-
-    /// The frame as converted, before any slider edit: every adjustment
-    /// section back at its default, geometry and source kept. What
-    /// Before and Split compare against.
     pub fn baseline_settings(&self, i: usize, s: &Settings) -> Settings {
         let mut reference = s.clone();
         self.reset_edits(i, &mut reference);
@@ -246,24 +208,18 @@ impl Session {
         }
         b
     }
-
-    /// Mirror frame `i` horizontally, keeping the crop on the picture.
     pub fn flip_frame_horizontal(&mut self, i: usize) {
         let s = &mut self.frames[i].sc.settings;
         s.flip_h = !s.flip_h;
         s.crop = [s.crop[2], s.crop[1], s.crop[0], s.crop[3]];
         self.mark_changed(i);
     }
-
-    /// Rotate frame `i` a quarter turn, carrying the crop insets along.
     pub fn rotate_frame(&mut self, i: usize, clockwise: bool) {
         let s = &mut self.frames[i].sc.settings;
         s.rotation = (s.rotation + if clockwise { 1 } else { 3 }) % 4;
         s.crop = rotate_insets(s.crop, clockwise);
         self.mark_changed(i);
     }
-
-    /// Flag a frame and say so in a toast.
     pub fn flag_frame_with_toast(&mut self, i: usize, flag: Flag) {
         self.set_flag(&[i], flag);
         let what = match flag {
@@ -273,13 +229,11 @@ impl Session {
         };
         self.toast(format!("{what} {}", self.frames[i].name), false);
     }
-
     /// The frame's film details changed: dirty it, and select the matched
     /// film's crosstalk matrix when one applies.
     pub fn on_frame_metadata_changed(&mut self, i: usize) {
         self.frames[i].dirty_since = Some(self.time);
-        let id =
-            crate::engine::presets::crosstalk_id_for_stock(&self.frames[i].sc.metadata.film_stock);
+        let id = presets::crosstalk_id_for_stock(&self.frames[i].sc.metadata.film_stock);
         if let Some(id) = id
             && self.frames[i].sc.settings.crosstalk != id
         {
@@ -288,8 +242,6 @@ impl Session {
             self.push_event(SessionEvent::InvalidateEditor);
         }
     }
-
-    /// Copy frame `i`'s film details to the rest of its roll (or folder).
     pub fn apply_metadata_to_roll(&mut self, i: usize) {
         let roll = self.frames[i].sc.roll.as_ref().map(|r| r.id.clone());
         let others: Vec<usize> = (0..self.frames.len())
@@ -300,7 +252,7 @@ impl Session {
             .collect();
         let m = self.frames[i].sc.metadata.clone();
         let crosstalk = self.frames[i].sc.settings.crosstalk.clone();
-        let matched = crate::engine::presets::crosstalk_id_for_stock(&m.film_stock).is_some();
+        let matched = presets::crosstalk_id_for_stock(&m.film_stock).is_some();
         for &k in &others {
             self.frames[k].sc.metadata = m.clone();
             self.frames[k].dirty_since = Some(self.time);
@@ -314,8 +266,6 @@ impl Session {
             false,
         );
     }
-
-    /// Save frame `i`'s adjustment settings as the persisted default for new frames.
     pub fn save_as_default(&mut self, i: usize) {
         let Some(f) = self.frames.get(i) else { return };
         let mut d = f.sc.settings.clone();
@@ -329,8 +279,6 @@ impl Session {
         self.save_defaults();
         self.toast("Saved as default settings", false);
     }
-
-    /// Apply persisted default adjustment settings to frame `i` as one undo step.
     pub fn apply_default(&mut self, i: usize) {
         let Some(f) = self.frames.get(i) else { return };
         let keep = f.sc.settings.clone();
@@ -339,16 +287,12 @@ impl Session {
         self.refresh_wb(i, &mut s);
         self.commit_edit(i, s);
     }
-
-    /// Reset all adjustment edits on frame `i` as one undo step.
     pub fn reset_frame_edits(&mut self, i: usize) {
         let Some(f) = self.frames.get(i) else { return };
         let mut s = f.sc.settings.clone();
         self.reset_edits(i, &mut s);
         self.commit_edit(i, s);
     }
-
-    /// Reset a single sidebar section on frame `i` as one undo step.
     pub fn reset_frame_section(&mut self, i: usize, section: EditSection) {
         let Some(f) = self.frames.get(i) else { return };
         let mut reference = f.sc.settings.clone();
@@ -361,13 +305,7 @@ impl Session {
         }
         self.commit_edit(i, s);
     }
-
-    /// Replace frame `i`'s film metadata and update matched crosstalk if needed.
-    pub fn update_frame_metadata(
-        &mut self,
-        i: usize,
-        metadata: crate::engine::settings::FilmMetadata,
-    ) {
+    pub fn update_frame_metadata(&mut self, i: usize, metadata: FilmMetadata) {
         let Some(f) = self.frames.get_mut(i) else {
             return;
         };

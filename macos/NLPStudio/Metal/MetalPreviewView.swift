@@ -44,13 +44,38 @@ public struct MetalPreviewView: NSViewRepresentable {
         Coordinator(renderer: renderer)
     }
 
+    /// `EditorColor.canvas` as sRGB components; the Metal clear colour has to
+    /// be linear for an sRGB drawable, while the layer colour is sRGB.
+    private static var canvasSRGB: (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        (
+            CGFloat((EditorColor.canvasHex >> 16) & 0xFF) / 255,
+            CGFloat((EditorColor.canvasHex >> 8) & 0xFF) / 255,
+            CGFloat(EditorColor.canvasHex & 0xFF) / 255
+        )
+    }
+
+    private static var canvasClearColor: MTLClearColor {
+        let c = canvasSRGB
+        return MTLClearColor(red: srgbToLinear(c.red), green: srgbToLinear(c.green),
+                             blue: srgbToLinear(c.blue), alpha: 1)
+    }
+
+    private static var canvasLayerColor: CGColor {
+        let c = canvasSRGB
+        return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1).cgColor
+    }
+
+    private static func srgbToLinear(_ component: CGFloat) -> Double {
+        let c = Double(component)
+        return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+
     public func makeNSView(context: Context) -> MTKView {
         let mtk = MTKView()
         mtk.device = context.coordinator.renderer.device
         mtk.delegate = context.coordinator.renderer
         mtk.colorPixelFormat = .bgra8Unorm_srgb // linearTarget = true in renderer
-        mtk.clearColor = MTLClearColor(red: 0x1A / 255, green: 0x1A / 255,
-                                       blue: 0x1C / 255, alpha: 1) // #1A1A1C canvas
+        mtk.clearColor = Self.canvasClearColor
         mtk.depthStencilPixelFormat = .invalid
         mtk.framebufferOnly = true
         mtk.autoResizeDrawable = true
@@ -58,8 +83,7 @@ public struct MetalPreviewView: NSViewRepresentable {
         mtk.enableSetNeedsDisplay = true
         mtk.autoresizingMask = [.width, .height]
         mtk.wantsLayer = true
-        mtk.layer?.backgroundColor = NSColor(srgbRed: 0x1A / 255, green: 0x1A / 255,
-                                             blue: 0x1C / 255, alpha: 1).cgColor
+        mtk.layer?.backgroundColor = Self.canvasLayerColor
         return mtk
     }
 

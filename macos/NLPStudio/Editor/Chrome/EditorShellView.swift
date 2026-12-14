@@ -13,10 +13,14 @@ struct EditorShellView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if store.isTabbedDocuments {
+                DocumentTabsView(store: store)
+            }
+
             if store.hasOpenFrame {
                 ZStack {
                     EditorCanvasView(store: store)
-                        .ignoresSafeArea(.container, edges: .top)
+                        .ignoresSafeArea(.container, edges: store.isTabbedDocuments ? [] : .top)
 
                     if store.showFilmstrip && !(store.roll?.frames.isEmpty ?? true) {
                         FilmstripView(store: store)

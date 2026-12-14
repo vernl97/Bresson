@@ -33,7 +33,7 @@ struct EditorToolbarContent: ToolbarContent {
             } label: {
                 Label("Open", systemImage: "folder")
             }
-            .help("Open Scan or Folder (⌘O)")
+            .help("Open Photos or Folder (⌘O)")
 
             if inRollView {
                 Button {
@@ -188,7 +188,7 @@ struct EditorToolbarContent: ToolbarContent {
             Button("Unconvert") { store.unconvert() }
                 .disabled(!store.isConverted)
             Divider()
-            Button("Open Scan/Folder… (⌘O)") { store.openPanel() }
+            Button("Open Photos/Folder… (⌘O)") { store.openPanel() }
         } label: {
             Label("More", systemImage: "ellipsis")
         }
@@ -251,7 +251,7 @@ struct EditorToolbarContent: ToolbarContent {
             ))
             Button("Keyboard Shortcuts (?)") { store.showShortcuts = true }
             Divider()
-            Button("Open Scan/Folder… (⌘O)") { store.openPanel() }
+            Button("Open Photos/Folder… (⌘O)") { store.openPanel() }
         } label: {
             Label("More", systemImage: "ellipsis")
         }

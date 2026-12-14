@@ -2,15 +2,20 @@ import SwiftUI
 
 /// Full-bleed dark studio canvas. The photo's `imageRect` is fitted into
 /// the unobstructed area left of the floating inspector, then scaled by
-/// `store.zoom` (1 = fit) and shifted by `store.panOffset`. Panning is
-/// bounded so the photo always covers the canvas: while the whole photo is
-/// visible it stays pinned to the centre, and once zoomed past the canvas
-/// it can be dragged only as far as its edges allow (no empty gaps).
+/// `store.zoom` (1 = fit) and shifted by `store.panOffset`. At fit the
+/// photo is pinned dead-centre; as soon as it is zoomed in, panning is
+/// free and unclamped — the photo can be dragged anywhere, even clear of
+/// the canvas edges, like Pixelmator. Zoom to Fit recentres it.
 /// Hosts the Metal preview, the AppKit gesture overlay, the active
 /// tool's canvas overlay, the split divider and the Liquid Glass HUD.
 struct EditorCanvasView: View {
     @Bindable var store: EditorStore
     @State private var isDropTargeted = false
+    /// Preview aspect/frame and crop the canvas is currently showing, so a
+    /// crop-tool switch (cropped frame ↔ full frame) can keep the photo still.
+    @State private var shownFramePath: String?
+    @State private var shownCrop: [Float] = []
+    @State private var shownCropTool = false
 
     private var loadState: ContentState<Bool> {
         if store.isLoading { return .loading }
@@ -59,13 +64,13 @@ struct EditorCanvasView: View {
                         spacePanEnabled: store.activeTool == .heal || store.activeTool == .burn,
                         pickClickEnabled: store.activeTool == .whiteBalance,
                         doubleClickEnabled: store.activeTool == .adjust,
-                        panAllowed: canPanPhoto(in: size),
+                        panAllowed: canPanPhoto,
                         onMagnify: { factor, point in applyZoom(factor: factor, around: point, canvasSize: size) },
                         onScrollWheel: { dx, dy, isCommand, point in handleScroll(dx: dx, dy: dy, isCommand: isCommand, at: point, canvasSize: size) },
                         onPanDelta: { dx, dy in
-                            let next = CGSize(width: store.panOffset.width + dx,
-                                              height: store.panOffset.height + dy)
-                            store.panOffset = clampPan(next, zoom: store.zoom, in: size)
+                            guard store.zoom > Self.fitZoomTolerance else { return }
+                            store.panOffset.width += dx
+                            store.panOffset.height += dy
                         },
                         onDoubleClick: { point in toggleDoubleClickZoom(at: point, canvasSize: size) },
                         onClick: { point in handlePickClick(at: point, rect: rect) },
@@ -87,9 +92,11 @@ struct EditorCanvasView: View {
             .clipped()
             .onChange(of: rect) { _, newRect in
                 store.lastImageRect = newRect
-                // Canvas resizes / zoom changes can leave a now-out-of-range
-                // pan behind; fold it back into the allowed range.
-                store.panOffset = clampPan(store.panOffset, zoom: store.zoom, in: size)
+                // At fit the photo must be dead-centre; drop any stale pan.
+                if store.zoom <= Self.fitZoomTolerance { store.panOffset = .zero }
+            }
+            .onChange(of: negSize) { old, new in
+                anchorAcrossCropSwitch(from: old, to: new, canvas: size)
             }
             .dropDestination(for: URL.self) { urls, _ in
                 guard !urls.isEmpty else { return false }
@@ -108,14 +115,22 @@ struct EditorCanvasView: View {
         CGSize(width: max(size.width - leadingInset - trailingInset, 1), height: size.height)
     }
 
-    private func fitRect(in size: CGSize) -> CGRect {
+    /// Aspect of the preview the Metal view is drawing (the cropped/turned
+    /// output, so it changes when the crop tool shows the whole frame).
+    private var imageAspect: CGFloat {
+        guard let neg = store.metalNeg, neg.width > 0, neg.height > 0 else { return 3.0 / 2.0 }
+        return CGFloat(neg.width) / CGFloat(neg.height)
+    }
+
+    private var negSize: CGSize? {
+        guard let neg = store.metalNeg else { return nil }
+        return CGSize(width: CGFloat(neg.width), height: CGFloat(neg.height))
+    }
+
+    private func fitRect(in size: CGSize, aspect: CGFloat) -> CGRect {
         let visible = visibleSize(in: size)
         let availW = max(visible.width - Spacing.xl * 2, 1)
         let availH = max(visible.height - Spacing.xl * 2, 1)
-        let aspect: CGFloat = {
-            guard let neg = store.metalNeg, neg.width > 0, neg.height > 0 else { return 3.0 / 2.0 }
-            return CGFloat(neg.width) / CGFloat(neg.height)
-        }()
         let fitSize: CGSize = availW / availH > aspect
             ? CGSize(width: availH * aspect, height: availH)
             : CGSize(width: availW, height: availW / aspect)
@@ -123,33 +138,68 @@ struct EditorCanvasView: View {
     }
 
     private func imageRect(in size: CGSize) -> CGRect {
-        let fit = fitRect(in: size)
-        let pan = clampPan(store.panOffset, zoom: store.zoom, in: size)
+        let fit = fitRect(in: size, aspect: imageAspect)
+        let pan = appliedPan
         let scaled = CGSize(width: fit.width * CGFloat(store.zoom), height: fit.height * CGFloat(store.zoom))
         let center = CGPoint(x: fit.midX + pan.width, y: fit.midY + pan.height)
         return CGRect(x: center.x - scaled.width / 2, y: center.y - scaled.height / 2, width: scaled.width, height: scaled.height)
     }
 
-    /// Pan is bounded so the photo always covers the visible canvas: an axis
-    /// that fits entirely is pinned to the centre, and an axis larger than
-    /// the canvas can move only as far as its overflow. This makes panning
-    /// a no-op while the whole photo is visible and keeps the photo centred.
-    private func clampPan(_ offset: CGSize, zoom: Double, in size: CGSize) -> CGSize {
-        let fit = fitRect(in: size)
-        let visible = visibleSize(in: size)
-        let slackX = max((fit.width * CGFloat(zoom) - visible.width) / 2, 0)
-        let slackY = max((fit.height * CGFloat(zoom) - visible.height) / 2, 0)
-        return CGSize(width: min(max(offset.width, -slackX), slackX),
-                      height: min(max(offset.height, -slackY), slackY))
+    /// When the crop tool swaps the preview between the cropped frame and the
+    /// uncropped one, the fitted rect changes even though the photo itself
+    /// did not. Re-derive zoom/pan so the content that was on screen stays
+    /// exactly where and at the size it was: only the sidebar and the crop
+    /// UI change, the photo does not jump. Rotations, straighten and frame
+    /// changes still refit as before.
+    private func anchorAcrossCropSwitch(from old: CGSize?, to new: CGSize?, canvas: CGSize) {
+        let path = store.editor?.frame.path
+        let crop = currentPreviewCrop
+        let cropTool = store.activeTool == .crop
+        defer {
+            shownFramePath = path
+            shownCrop = crop
+            shownCropTool = cropTool
+        }
+        guard let old, let new, old != new,
+              old.width > 0, old.height > 0, new.width > 0, new.height > 0,
+              path == shownFramePath,
+              cropTool != shownCropTool,
+              crop != shownCrop else { return }
+        let oldFit = fitRect(in: canvas, aspect: old.width / old.height)
+        let oldWidth = oldFit.width * CGFloat(store.zoom)
+        let oldHeight = oldFit.height * CGFloat(store.zoom)
+        let oldRect = CGRect(
+            x: oldFit.midX + appliedPan.width - oldWidth / 2,
+            y: oldFit.midY + appliedPan.height - oldHeight / 2,
+            width: oldWidth, height: oldHeight)
+        guard let target = CropViewport.contentAnchoredRect(
+            oldRect: oldRect, oldInsets: shownCrop, newInsets: crop) else { return }
+        let newFit = fitRect(in: canvas, aspect: new.width / new.height)
+        guard newFit.width > 0 else { return }
+        let zoom = min(max(Double(target.width / newFit.width), 0.25), 8.0)
+        store.zoom = zoom
+        store.panOffset = zoom > Self.fitZoomTolerance
+            ? CGSize(width: target.midX - newFit.midX, height: target.midY - newFit.midY)
+            : .zero
     }
 
-    /// True only when the zoomed photo is larger than the canvas on at least
-    /// one axis, i.e. when there is something to pan to.
-    private func canPanPhoto(in size: CGSize) -> Bool {
-        let fit = fitRect(in: size)
-        let visible = visibleSize(in: size)
-        return fit.width * CGFloat(store.zoom) > visible.width + 0.5
-            || fit.height * CGFloat(store.zoom) > visible.height + 0.5
+    /// The crop the preview is currently rendered with: the crop tool shows
+    /// the whole frame, everything else shows the committed crop.
+    private var currentPreviewCrop: [Float] {
+        store.activeTool == .crop ? [0, 0, 0, 0] : store.settings.crop
+    }
+
+    /// The photo is pinned to the centre at fit and can be panned freely —
+    /// unclamped, clear of the canvas edges like Pixelmator — as soon as it
+    /// is zoomed in past fit.
+    private var appliedPan: CGSize {
+        store.zoom > Self.fitZoomTolerance ? store.panOffset : .zero
+    }
+
+    private static let fitZoomTolerance: Double = 1.01
+
+    private var canPanPhoto: Bool {
+        store.zoom > Self.fitZoomTolerance
     }
 
     @ViewBuilder
@@ -214,21 +264,26 @@ struct EditorCanvasView: View {
         let oldZoom = store.zoom
         let newZoom = min(max(oldZoom * factor, 0.25), 8.0)
         guard oldZoom > 0, abs(newZoom - oldZoom) > 1e-6 else { return }
-        let fit = fitRect(in: canvasSize)
-        let oldCenter = CGPoint(x: fit.midX + CGFloat(store.panOffset.width), y: fit.midY + CGFloat(store.panOffset.height))
+        let fit = fitRect(in: canvasSize, aspect: imageAspect)
+        let pan = appliedPan
+        let oldCenter = CGPoint(x: fit.midX + pan.width, y: fit.midY + pan.height)
         let k = CGFloat(newZoom / oldZoom)
         let newCenter = CGPoint(x: point.x - (point.x - oldCenter.x) * k, y: point.y - (point.y - oldCenter.y) * k)
         store.zoom = newZoom
-        store.panOffset = clampPan(CGSize(width: newCenter.x - fit.midX, height: newCenter.y - fit.midY),
-                                   zoom: newZoom, in: canvasSize)
+        if newZoom > Self.fitZoomTolerance {
+            store.panOffset = CGSize(width: newCenter.x - fit.midX, height: newCenter.y - fit.midY)
+        } else {
+            store.panOffset = .zero
+        }
     }
 
     private func handleScroll(dx: CGFloat, dy: CGFloat, isCommand: Bool, at point: CGPoint, canvasSize: CGSize) {
         if isCommand {
             applyZoom(factor: exp(Double(dy) * 0.008), around: point, canvasSize: canvasSize)
         } else {
-            let next = CGSize(width: store.panOffset.width + dx, height: store.panOffset.height + dy)
-            store.panOffset = clampPan(next, zoom: store.zoom, in: canvasSize)
+            guard store.zoom > Self.fitZoomTolerance else { return }
+            store.panOffset.width += dx
+            store.panOffset.height += dy
         }
     }
 

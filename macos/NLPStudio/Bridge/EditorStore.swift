@@ -21,6 +21,9 @@ final class EditorStore {
     var burnState = BurnToolState()
     var colorTab: ColorToneTab = .midtones
 
+    /// Individual photos opened together, shown as tabs under the toolbar.
+    var documentTabs: [EditorDocumentTab] = []
+
     var showInspector = true
     var showFilmstrip = false
     var showBefore = false
@@ -39,9 +42,9 @@ final class EditorStore {
     var gridColumns: Int = 6
 
     var zoom: Double = 1.0 // 1.0 = Fit; 0.25...8.0
-    /// Photo centre offset from the fitted centre, clamped by the canvas so
-    /// the photo is centred while fully visible and can pan only as far as
-    /// its zoomed edges allow.
+    /// Photo centre offset from the fitted centre. Ignored at fit (the photo
+    /// is pinned dead-centre); once zoomed in, free and unclamped like
+    /// Pixelmator.
     var panOffset: CGSize = .zero
     var lastImageRect: CGRect = .zero
     var readoutText: String? = nil

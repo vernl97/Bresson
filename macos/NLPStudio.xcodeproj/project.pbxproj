@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 77;
+	objectVersion = 71;
 	objects = {
 
 /* Begin PBXContainerItemProxy section */
@@ -22,42 +22,18 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		000000000000000000000007 /* Exceptions for "NLPStudio" folder in "NLPStudio" target */ = {
+		000000000000000000000007 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			additionalMembershipTargets = (
-				000000000000000000000008 /* NLPStudio */,
-			);
-			excludedSurfaces = (
-			);
 			membershipExceptions = (
-				"Resources/Info.plist",
+				Resources/Info.plist,
 			);
 			target = 000000000000000000000008 /* NLPStudio */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		000000000000000000000005 /* NLPStudio */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				000000000000000000000007 /* Exceptions for "NLPStudio" folder in "NLPStudio" target */,
-			);
-			explicitFileTypes = {
-			};
-			explicitFolders = (
-			);
-			path = NLPStudio;
-			sourceTree = "<group>";
-		};
-		000000000000000000000006 /* NLPStudioTests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			explicitFileTypes = {
-			};
-			explicitFolders = (
-			);
-			path = NLPStudioTests;
-			sourceTree = "<group>";
-		};
+		000000000000000000000005 /* NLPStudio */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (000000000000000000000007 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = NLPStudio; sourceTree = "<group>"; };
+		000000000000000000000006 /* NLPStudioTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = NLPStudioTests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -144,7 +120,7 @@
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		00000000000000000000001F = {
+		00000000000000000000001F /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
@@ -363,12 +339,12 @@
 		000000000000000000000013 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "-";
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 92TA78M2U2;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_PREVIEWS = YES;
@@ -401,6 +377,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.vernl97.nlpstudio.swiftui;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				RUST_BUILD_DIR = release;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/NlpStudioFFI/include";
 				SWIFT_VERSION = 6.0;
@@ -410,12 +387,12 @@
 		000000000000000000000014 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "-";
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 92TA78M2U2;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_PREVIEWS = YES;
@@ -448,6 +425,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.vernl97.nlpstudio.swiftui;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				RUST_BUILD_DIR = release;
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/NlpStudioFFI/include";
 				SWIFT_VERSION = 6.0;
@@ -458,10 +436,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_IDENTITY = "-";
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 92TA78M2U2;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/NlpStudioFFI/include";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -472,6 +450,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.vernl97.nlpstudio.swiftui.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/NlpStudioFFI/include";
 				SWIFT_VERSION = 6.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NLPStudio.app/Contents/MacOS/NLPStudio";
@@ -482,10 +461,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_IDENTITY = "-";
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 92TA78M2U2;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/NlpStudioFFI/include";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -496,6 +475,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.vernl97.nlpstudio.swiftui.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_INCLUDE_PATHS = "$(PROJECT_DIR)/NlpStudioFFI/include";
 				SWIFT_VERSION = 6.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NLPStudio.app/Contents/MacOS/NLPStudio";

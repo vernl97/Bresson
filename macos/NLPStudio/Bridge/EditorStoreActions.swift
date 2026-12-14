@@ -8,28 +8,40 @@ extension EditorStore {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.canCreateDirectories = false
         panel.prompt = "Open"
+        panel.message = "Select photos to open as tabs, or a folder to open as a roll."
         let start = roll?.defaults.last_folder ?? roll?.folder
         if let start { panel.directoryURL = URL(fileURLWithPath: start) }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        openPaths([url])
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        openPaths(panel.urls)
     }
 
+    /// Several photos open together as tabs; anything involving a folder is
+    /// a roll (or a single photo, which replaces the window's contents).
     func openPaths(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         if urls.count == 1 {
             let url = urls[0]
-            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-            if isDir {
+            documentTabs = []
+            if isDirectory(url) {
                 send("open_folder", ["dir": url.path])
             } else {
                 send("open_files", ["files": [url.path]])
             }
             return
         }
-        send("open_dropped", ["paths": urls.map(\.path)])
+        if let folder = urls.first(where: isDirectory) {
+            documentTabs = []
+            send("open_folder", ["dir": folder.path])
+            return
+        }
+        openDocuments(urls)
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
     }
 
     func selectFrame(_ index: Int) {

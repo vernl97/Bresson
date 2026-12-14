@@ -1,8 +1,5 @@
 //! Roll metadata (`NLP/roll.json`), the Projects screen's per-roll summaries,
 //! and the pure helpers behind a roll's cover and metadata line.
-//!
-//! This module is UI-independent: covers come back as [`RenderedImage`]s and
-//! the app layer uploads them as textures.
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +15,6 @@ use crate::engine::sidecar::{self, Flag, RollInfo, Sidecar};
 pub const COVER_FRAMES: usize = 3;
 
 impl RollState {
-    /// Fill in a row once its summary has loaded.
     pub fn set_summary(
         &mut self,
         dir: &Path,
@@ -37,23 +33,18 @@ impl RollState {
     }
 }
 
-/// A folder's basename, or its whole path when it has no file name.
-fn folder_name(dir: &Path) -> String {
+pub fn folder_name(dir: &Path) -> String {
     dir.file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| dir.display().to_string())
 }
 
-/// A roll's display name: `roll.json`'s name, or its folder's basename.
 pub fn roll_name(dir: &Path, info: Option<&RollInfo>) -> String {
     info.map(|i| i.name.clone())
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| folder_name(dir))
 }
 
-/// Which frames stand for a roll: `(flag, usable)` per frame, in roll order.
-/// Picks come first, and the rest of the strip is filled evenly from the
-/// unflagged frames. Rejected and unusable frames never show.
 pub fn pick_cover(frames: &[(Flag, bool)], n: usize) -> Vec<usize> {
     let of = |flag: Flag| -> Vec<usize> {
         frames
@@ -75,7 +66,6 @@ pub fn pick_cover(frames: &[(Flag, bool)], n: usize) -> Vec<usize> {
     out
 }
 
-/// Put the roll's first pick in the card's large spot.
 pub fn pick_leads(picked: &mut [usize], frames: &[(Flag, bool)]) {
     if let Some(p) = picked.iter().position(|&i| frames[i].0 == Flag::Pick) {
         picked[..=p].rotate_right(1);
@@ -83,9 +73,8 @@ pub fn pick_leads(picked: &mut [usize], frames: &[(Flag, bool)]) {
 }
 
 /// A frame as the grid renders it, from its cached thumbnail source, or for
-/// the `large` spot from its cached proxy when there is one. A card is never
-/// worth decoding a RAW for, so a frame with neither is left out.
-fn render_cover_frame(image: &Path, sc: &Sidecar, large: bool) -> Option<RenderedImage> {
+/// the `large` spot from its cached proxy when there is one.
+pub fn render_cover_frame(image: &Path, sc: &Sidecar, large: bool) -> Option<RenderedImage> {
     let src = large
         .then(|| jobs::read_cached_proxy(image))
         .flatten()
@@ -101,7 +90,6 @@ fn render_cover_frame(image: &Path, sc: &Sidecar, large: bool) -> Option<Rendere
     ))
 }
 
-/// "Today", "3 days ago", … for a time `secs` ago.
 pub fn time_ago(secs: u64) -> String {
     const DAY: u64 = 86_400;
     let plural = |n: u64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
@@ -115,7 +103,6 @@ pub fn time_ago(secs: u64) -> String {
     }
 }
 
-/// The metadata line of a Projects row.
 pub fn row_meta(c: &RollSummary, now: u64) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(m) = c.info.as_ref().map(|i| &i.metadata) {
@@ -142,16 +129,12 @@ pub fn row_meta(c: &RollSummary, now: u64) -> String {
 }
 
 impl Session {
-    /// Back to the Projects list, dropping every cached row.
     pub fn show_projects(&mut self) {
         self.roll.summaries.clear();
         self.clear_all_covers();
         self.push_event(SessionEvent::ClearAllRollCovers);
         self.roll.projects_open = true;
     }
-
-    /// Load a row's details and strip off the UI thread: the folder may be on
-    /// a slow or unplugged drive.
     pub fn request_cover(&mut self, dir: &Path) {
         self.roll
             .summaries
@@ -170,13 +153,13 @@ impl Session {
             let edited = scans
                 .iter()
                 .filter_map(|p| {
-                    std::fs::metadata(sidecar::sidecar_path(p))
+                    let t = std::fs::metadata(sidecar::sidecar_path(p)).ok()?;
+                    t.modified()
                         .ok()?
-                        .modified()
+                        .duration_since(std::time::UNIX_EPOCH)
                         .ok()
                 })
                 .max()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs());
             let _ = tx.send(JobResult::RollSummary {
                 dir: dir.clone(),
@@ -207,8 +190,6 @@ impl Session {
             JobResult::RollCover { dir, frames }
         });
     }
-
-    /// Open the roll info dialog for `dir`, pre-filled from its `roll.json`.
     pub fn open_roll_dialog(&mut self, dir: &Path, new: bool) {
         let info = self.roll.info.clone().unwrap_or_else(|| RollInfo {
             name: folder_name(dir),
@@ -224,8 +205,6 @@ impl Session {
             source,
         });
     }
-
-    /// Show the "New roll" banner for a folder opened for the first time.
     pub fn offer_new_roll(&mut self, dir: &Path) {
         self.roll.banner = Some(RollDialog {
             dir: dir.to_path_buf(),
@@ -237,14 +216,9 @@ impl Session {
             source: None,
         });
     }
-
-    /// The open roll's custom export folder.
     pub fn roll_export_dir(&self) -> Option<PathBuf> {
         self.roll.info.as_ref().and_then(|r| r.export_dir.clone())
     }
-
-    /// Remember a custom export folder (`None`: next to the scans), with the
-    /// roll when a folder is open, else as the app default.
     pub fn set_export_dir(&mut self, dir: Option<PathBuf>) {
         match self.folder.clone().filter(|_| !self.single_mode) {
             Some(f) => {
@@ -260,8 +234,6 @@ impl Session {
         }
         self.save_defaults();
     }
-
-    /// Write the roll info and give it to frames without film details of their own.
     pub fn save_roll_info(&mut self, dir: &Path, mut info: RollInfo) {
         if info.created == 0 {
             info.created = std::time::SystemTime::now()
@@ -303,32 +275,24 @@ impl Session {
         });
         self.roll.info = Some(info);
     }
-
-    /// Save the roll dialog; a changed scan source converts the whole roll again.
     pub fn confirm_roll_dialog(&mut self, dir: PathBuf, info: RollInfo, source: Option<Source>) {
         self.save_roll_info(&dir, info);
         if let Some(source) = source.filter(|&s| Some(s) != self.main_source()) {
             self.set_roll_source(source);
         }
     }
-
-    /// Skipping the first-open dialog still writes the roll, so it doesn't come back.
     pub fn dismiss_new_roll_dialog(&mut self, dir: &Path) {
-        let info = RollInfo {
-            name: folder_name(dir),
-            ..Default::default()
-        };
-        self.save_roll_info(dir, info);
+        self.save_roll_info(
+            dir,
+            RollInfo {
+                name: folder_name(dir),
+                ..Default::default()
+            },
+        );
     }
-
-    /// Take a roll off the Projects list and forget its folder.
     pub fn remove_project(&mut self, dir: &Path) {
-        let name = self
-            .roll
-            .summaries
-            .get(dir)
-            .and_then(|c| c.info.as_ref())
-            .map_or_else(|| folder_name(dir), |i| roll_name(dir, Some(i)));
+        let info = self.roll.summaries.get(dir).and_then(|c| c.info.as_ref());
+        let name = info.map_or_else(|| folder_name(dir), |i| roll_name(dir, Some(i)));
         sidecar::forget_project(&mut self.defaults, dir);
         self.roll.summaries.remove(dir);
         self.clear_covers(dir);
@@ -338,8 +302,6 @@ impl Session {
         self.save_defaults();
         self.toast(format!("Removed {name} from the list"), false);
     }
-
-    /// A roll's folder moved: `new` takes the place of `old` in Projects.
     pub fn relocate_project(&mut self, old: &Path, new: &Path) {
         sidecar::relocate_project(&mut self.defaults, old, new);
         self.roll.summaries.remove(old);

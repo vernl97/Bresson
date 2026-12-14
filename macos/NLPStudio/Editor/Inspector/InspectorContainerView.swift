@@ -14,11 +14,20 @@ struct InspectorContainerView: View {
 
             ScrollView(.vertical) {
                 VStack(spacing: Spacing.s) {
-                    if isAdjustTool {
-                        adjustCards
-                    } else {
-                        activeToolCard
+                    // The outgoing cards and the incoming tool card overlap
+                    // while they crossfade, so the swap does not shove the
+                    // scroll content around.
+                    ZStack(alignment: .top) {
+                        if isAdjustTool {
+                            VStack(spacing: Spacing.s) { adjustCards }
+                                .transition(contentSwap)
+                        } else {
+                            VStack(spacing: Spacing.s) { activeToolCard }
+                                .id(store.activeTool)
+                                .transition(contentSwap)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .top)
                 }
                 .padding(.horizontal, Spacing.m)
                 .padding(.top, Spacing.m)
@@ -28,15 +37,26 @@ struct InspectorContainerView: View {
             .scrollEdgeEffectStyle(.hard, for: .top)
             .scrollEdgeEffectStyle(.hard, for: .bottom)
 
-            if isAdjustTool {
-                inspectorFooter
-            } else if store.activeTool == .crop {
-                cropFooter
+            ZStack(alignment: .bottom) {
+                if isAdjustTool {
+                    inspectorFooter
+                        .transition(.opacity)
+                } else if store.activeTool == .crop {
+                    cropFooter
+                        .transition(.opacity)
+                }
             }
         }
         .frame(width: EditorMetrics.inspectorWidth)
+        .animation(EditorAnimation.inspectorSwap, value: store.activeTool)
         .inspectorPanel()
         .accessibilityIdentifier("editor-inspector")
+    }
+
+    /// The card swap: a quick fade with a few points of travel, so the
+    /// sidebar changes content without the rest of the window reacting.
+    private var contentSwap: AnyTransition {
+        .opacity.combined(with: .offset(y: Spacing.xs))
     }
 
     @ViewBuilder
@@ -95,6 +115,8 @@ struct InspectorContainerView: View {
                     .appText(.panelTitle)
                     .foregroundStyle(EditorColor.foregroundPrimary)
                     .lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(EditorAnimation.inspectorSwap, value: headerTitle)
 
                 Spacer()
 

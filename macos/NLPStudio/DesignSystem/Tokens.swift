@@ -28,14 +28,17 @@ enum EditorAnimation {
     static let controlSpring = Animation.snappy(duration: 0.24, extraBounce: 0.04)
     static let panelSpring = Animation.smooth(duration: 0.32)
     static let toastSpring = Animation.snappy(duration: 0.30, extraBounce: 0.06)
+    /// Sidebar content swap on a tool change: a short crossfade, not a
+    /// panel transition, so the change reads as quiet rather than a pop.
+    static let inspectorSwap = Animation.smooth(duration: 0.18)
 }
 
 // MARK: - Metrics
 
 enum EditorMetrics {
-    static let inspectorWidth: CGFloat = 296
-    static let inspectorMinWidth: CGFloat = 272
-    static let inspectorMaxWidth: CGFloat = 368
+    static let inspectorWidth: CGFloat = 280
+    static let inspectorMinWidth: CGFloat = 260
+    static let inspectorMaxWidth: CGFloat = 352
     static let filmstripWidth: CGFloat = 152
     static let toolbarHeight: CGFloat = 48
 
@@ -55,6 +58,7 @@ enum EditorMetrics {
     static let modifiedIndicatorFrame: CGFloat = 14
 
     static let controlHeight: CGFloat = 28
+    static let documentTabHeight: CGFloat = 24
     static let pillButtonHeight: CGFloat = 30
     static let compactPillButtonHeight: CGFloat = 28
     static let zoomSliderWidth: CGFloat = 88
@@ -100,40 +104,43 @@ extension Color {
 // MARK: - EditorColor
 
 enum EditorColor {
-    // Studio surfaces (Pixelmator Pro macOS 26 dark neutral + translucent cards)
-    static let canvas = Color(hex: 0x1A1A1C)
-    static let toolbarBackground = Color(hex: 0x1E1E20)
-    static let panelGlassTint = Color(hex: 0x202024, opacity: 0.52)
-    static let panelBackground = Color(hex: 0x26262A, opacity: 0.78)
-    static let panelSpecularStroke = Color.white.opacity(0.14)
-    static let cardBackground = Color.white.opacity(0.065)
+    // Studio surfaces sampled from Pixelmator Pro with Digital Color Meter:
+    // canvas/window background #1E1E1E (0.118), top bar #323232 (0.197).
+    // Floating panels keep the system frosted glass so the gray behind
+    // them shows through.
+    static let canvasHex: UInt32 = 0x1E1E1E
+    static let canvas = Color(hex: canvasHex)
+    static let toolbarBackground = Color(hex: 0x323232)
+    static let panelBackground = Color(hex: 0x303030)
+    static let panelSpecularStroke = Color.white.opacity(0.10)
+    static let cardBackground = Color.white.opacity(0.07)
     static let cardHairline = Color.white.opacity(0.08)
-    static let controlSurface = Color.white.opacity(0.11)
-    static let controlSurfaceHover = Color.white.opacity(0.17)
-    static let controlSurfacePressed = Color.white.opacity(0.22)
-    static let controlHairline = Color.white.opacity(0.10)
+    static let controlSurface = Color(hex: 0x3A3A3A)
+    static let controlSurfaceHover = Color(hex: 0x444444)
+    static let controlSurfacePressed = Color(hex: 0x4C4C4C)
+    static let controlHairline = Color.white.opacity(0.08)
 
     // Pixelmator Pro coral-pink accent + foregrounds
-    static let accent = Color(hex: 0xFA2D55)
+    static let accent = Color(hex: 0xFF2D55)
     static let accentHover = Color(hex: 0xFF4267)
     static let accentPressed = Color(hex: 0xD81B43)
     static let onAccent = Color.white
-    static let foregroundPrimary = Color.white.opacity(0.95)
-    static let foregroundSecondary = Color.white.opacity(0.72)
-    static let foregroundTertiary = Color.white.opacity(0.46)
+    static let foregroundPrimary = Color.white.opacity(0.94)
+    static let foregroundSecondary = Color.white.opacity(0.62)
+    static let foregroundTertiary = Color.white.opacity(0.44)
     static let disabledForeground = Color.white.opacity(0.30)
 
     // Thumbs & tools
     static let thumbBackground = Color.white
-    static let thumbShadow = Color.black.opacity(0.42)
+    static let thumbShadow = Color.black.opacity(0.48)
     static let activeToolBackground = Color.white
     static let activeToolForeground = Color(hex: 0x1A1A1C)
-    static let toolHoverBackground = Color.white.opacity(0.12)
+    static let toolHoverBackground = Color.white.opacity(0.10)
 
     // Slider tracks
-    static let sliderTrackEmpty = Color.white.opacity(0.18)
-    static let sliderFill = Color.white.opacity(0.55)
-    static let sliderDefaultNotch = Color.white.opacity(0.32)
+    static let sliderTrackEmpty = Color.white.opacity(0.16)
+    static let sliderFill = Color.white.opacity(0.60)
+    static let sliderDefaultNotch = Color.white.opacity(0.30)
 
     // Semantic status + clipping
     static let statusPick = Color(hex: 0x62BA78)

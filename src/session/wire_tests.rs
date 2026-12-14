@@ -148,9 +148,7 @@ fn all_actions() -> Vec<Action> {
         Action::ConfirmExport { targets: vec![0], settings: ExportSettings::default() },
         Action::SetExportDir { dir: Some(dir.clone()) },
         Action::OpenRollDialog { dir: dir.clone(), new: true },
-        Action::ConfirmRollDialog {
-            dir: dir.clone(), info: RollInfo::default(), source: Some(Source::VueScanRaw)
-        },
+        Action::ConfirmRollDialog { dir: dir.clone(), info: RollInfo::default(), source: Some(Source::VueScanRaw) },
         Action::DismissNewRollDialog { dir: dir.clone() },
         Action::SaveRollInfo { dir: dir.clone(), info: RollInfo::default() },
         Action::RemoveProject { dir: dir.clone() },
@@ -185,17 +183,13 @@ fn all_events() -> Vec<SessionEvent> {
     let dir = PathBuf::from("/tmp/wire/roll");
     let file = PathBuf::from("/tmp/wire/roll/a.tif");
     vec![
-        SessionEvent::ThumbRendered {
-            path: file.clone(), negative: false, image_id: 7, width: 2, height: 3
-        },
+        SessionEvent::ThumbRendered { path: file.clone(), negative: false, image_id: 7, width: 2, height: 3 },
         SessionEvent::ClearNegativeThumb { path: file.clone() },
         SessionEvent::RollCoverRendered { dir: dir.clone(), image_ids: vec![1, 2] },
         SessionEvent::ClearRollCover { dir: dir.clone() },
         SessionEvent::ClearAllRollCovers,
         SessionEvent::EditorOpened { path: file.clone(), retry_load: true },
-        SessionEvent::EditorImageLoaded {
-            path: file.clone(), ok: false, error: Some("boom".into())
-        },
+        SessionEvent::EditorImageLoaded { path: file.clone(), ok: false, error: Some("boom".into()) },
         SessionEvent::EditorCommitted { path: file.clone() },
         SessionEvent::EditorClosed { reset: true },
         SessionEvent::InvalidateEditor,
@@ -271,10 +265,8 @@ fn snapshot_and_image_registry_round_trip() {
     assert_eq!((rgb.width, rgb.height, rgb.rgb.len()), (1, 1, 3));
     assert!(registry.get_rgba(rgb_id).is_none());
     let rgba_id = registry.insert_rgba(RgbaImage::new(1, 1, vec![255, 0, 0, 255]));
-    assert_eq!(
-        registry.get_rgba(rgba_id).expect("rgba stored").rgba,
-        vec![255, 0, 0, 255]
-    );
+    let rgba = registry.get_rgba(rgba_id).expect("rgba stored");
+    assert_eq!(rgba.rgba, vec![255, 0, 0, 255]);
     assert!(registry.get_rgb(rgba_id).is_none());
     assert_eq!(registry.len(), 2);
     assert!(registry.release(rgb_id));
@@ -327,11 +319,8 @@ fn json_replay_open_convert_export() {
     let image_id = thumb_id.expect("thumb_rendered carried an image_id");
     let pixels = session.images.get_rgb(image_id).expect("thumb pixels");
     assert!(pixels.width > 0 && pixels.height > 0 && !pixels.rgb.is_empty());
-    assert_eq!(
-        session.roll_snapshot().frames[0].thumb_id,
-        Some(image_id),
-        "the snapshot's thumb id is live until it is replaced"
-    );
+    let thumb = session.roll_snapshot().frames[0].thumb_id;
+    assert_eq!(thumb, Some(image_id), "snapshot thumb id");
     // `release_image` is for ids a UI fetched outside a snapshot slot.
     let scratch =
         session

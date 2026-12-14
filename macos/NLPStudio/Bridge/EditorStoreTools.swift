@@ -88,8 +88,8 @@ extension EditorStore {
         let grid = cropState.gridMode
         cropState = cropStateFromSettings(settings)
         cropState.gridMode = grid
-        zoom = 1
-        panOffset = .zero
+        // Keep the current zoom/pan: entering the tool only swaps the
+        // inspector and adds the crop overlay; the canvas must not jump.
         refreshPreviewIfNeeded(force: true)
     }
 

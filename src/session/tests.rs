@@ -13,6 +13,7 @@ use super::{
 use super::{JobResult, RenderedImage};
 use crate::engine::curve::ChannelLevels;
 use crate::engine::decode::SourceImage;
+use crate::engine::frame::Detected;
 use crate::engine::pipeline::{Analysis, AutoWb};
 use crate::engine::settings::{ExportSettings, FilmMetadata, Settings, Source};
 use crate::engine::sidecar::{Flag, RollInfo};
@@ -399,21 +400,41 @@ fn roll_info_propagates_metadata_and_crosstalk() {
 }
 
 #[test]
+fn converted_frame_base_is_fixed_on_crop() {
+    let mut f = frame(&fake_dir("base"), "a.tif");
+    f.sc.analysis = Some(synthetic_analysis()); // base [0.85, 0.60, 0.40]
+    assert_eq!(f.base_for(&src_image(4)), [0.85, 0.60, 0.40]);
+    f.sc.settings.crop = [10.0, 10.0, 10.0, 10.0];
+    f.sc.settings.straighten = 3.0;
+    f.sc.settings.rotation = 1;
+    // The analysis base stays fixed across crop, rotation and source size.
+    assert_eq!(f.base_for(&src_image(4)), [0.85, 0.60, 0.40]);
+    assert_eq!(f.base_for(&src_image(9)), [0.85, 0.60, 0.40]);
+}
+
+#[test]
 fn conversion_tickets_and_source_change_headless() {
     let dir = make_dir("convert");
-    let path = dir.join("a.tif");
-    crate::engine::testchart::write_synth_negative(&path, 0.0).unwrap();
+    let path_a = dir.join("a.tif");
+    let path_b = dir.join("b.tif");
+    crate::engine::testchart::write_synth_negative(&path_a, 0.0).unwrap();
+    crate::engine::testchart::write_synth_negative(&path_b, 0.0).unwrap();
     let mut s = Session::headless();
     s.folder = Some(dir.clone());
-    let mut f = s.new_frame(path.clone());
-    f.proxy = ProxyState::Ready(Arc::new(jobs::load_proxy(&path).unwrap()));
-    assert_eq!(f.auto, AutoConvert::On);
-    s.frames.push(f);
-    let item = s.convert_item(0, true);
-    let ticket = item.ticket;
-    assert_eq!(s.frames[0].convert_ticket.map(|t| t.id), Some(ticket));
+    let mut fa = s.new_frame(path_a.clone());
+    fa.proxy = ProxyState::Ready(Arc::new(jobs::load_proxy(&path_a).unwrap()));
+    assert_eq!(fa.auto, AutoConvert::On);
+    let mut fb = s.new_frame(path_b.clone());
+    fb.proxy = ProxyState::Ready(Arc::new(src_image(4)));
+    s.frames = vec![fa, fb];
+
+    // Crop made while the conversion runs is kept: the detected geometry
+    // only applies when the crop still matches the ticket's.
+    let item = s.convert_item(0, false);
+    s.frames[0].sc.settings.crop = [5.0, 6.0, 7.0, 8.0];
+    s.frames[0].sc.settings.straighten = 2.0;
     let jobs::JobResult::Converted {
-        frames,
+        mut frames,
         roll,
         errors,
         auto,
@@ -428,18 +449,64 @@ fn conversion_tickets_and_source_change_headless() {
     );
     assert_eq!(frames.len(), 1);
     assert!(frames[0].thumb.width <= THUMB_SIZE && frames[0].thumb.height <= THUMB_SIZE);
-    s.frames[0].convert_ticket = None; // ticket moved on: result is stale
-    s.auto.progress.start(1); // the conversion was counted when it started
-    s.on_converted(frames, roll, errors, auto);
-    assert!(!s.frames[0].sc.is_converted());
-    assert_eq!(s.frames[0].auto, AutoConvert::Queued);
-    s.frames[0].auto = AutoConvert::Off;
-    s.frames[0].convert_ticket = Some(ConvertTicket {
-        id: ticket + 1000,
-        crop: [0.0; 4],
-        straighten: 0.0,
-        auto: true,
+    frames[0].detected = Some(Detected {
+        crop: [1.0, 1.0, 1.0, 1.0],
+        straighten: 1.0,
     });
+    s.on_converted(frames, roll, errors, auto);
+    assert!(s.frames[0].sc.is_converted());
+    assert_eq!(s.frames[0].sc.settings.crop, [5.0, 6.0, 7.0, 8.0]);
+    assert_eq!(s.frames[0].sc.settings.straighten, 2.0);
+    assert!(s.frames[0].convert_ticket.is_none());
+
+    // Unconvert during conversion sticks and cancels the waiting export.
+    s.frames[1].exporting = true;
+    s.auto
+        .export_waiting
+        .push((path_b.clone(), dir.join("b.jpg"), ExportSettings::default()));
+    s.export_progress.start(1);
+    let item = s.convert_item(1, false);
+    s.dispatch(Action::Unconvert { indices: vec![1] });
+    assert!(s.frames[1].convert_ticket.is_none());
+    s.on_converted(
+        vec![converted_frame(&path_b, item.ticket, 3)],
+        None,
+        vec![],
+        false,
+    );
+    assert!(!s.frames[1].sc.is_converted());
+    assert!(s.auto.export_waiting.is_empty());
+    assert!(!s.frames[1].exporting);
+    assert_eq!((s.export_progress.total, s.export_progress.done), (1, 1));
+    assert!(
+        s.toasts
+            .iter()
+            .any(|t| t.error && t.text.contains("Cancelled the export"))
+    );
+
+    // An older conversion does not overwrite a newer one: the stale result
+    // is dropped while the newer ticket is in flight, then the newer wins.
+    let older = s.convert_item(1, false);
+    let newer = s.convert_item(1, false);
+    assert_ne!(older.ticket, newer.ticket);
+    let mut stale = converted_frame(&path_b, older.ticket, 3);
+    stale.analysis.base = [0.11, 0.22, 0.33];
+    s.on_converted(vec![stale], None, vec![], false);
+    assert!(!s.frames[1].sc.is_converted());
+    assert_eq!(s.frames[1].convert_ticket.map(|t| t.id), Some(newer.ticket));
+    let mut fresh = converted_frame(&path_b, newer.ticket, 3);
+    fresh.analysis.base = [0.81, 0.61, 0.41];
+    s.on_converted(vec![fresh], None, vec![], false);
+    assert!(s.frames[1].sc.is_converted());
+    assert_eq!(
+        s.frames[1].sc.analysis.as_ref().map(|a| a.base),
+        Some([0.81, 0.61, 0.41])
+    );
+
+    // Changing the roll source during an auto conversion requeues the frame
+    // and drops the stale result that used the old source.
+    s.frames[0].auto = AutoConvert::On;
+    let item = s.convert_item(0, true);
     let _ = s.take_events();
     s.dispatch(Action::SetRollSource {
         source: Source::VueScanRaw,
@@ -449,11 +516,21 @@ fn conversion_tickets_and_source_change_headless() {
         s.frames[0].sc.settings.film_base,
         Source::VueScanRaw.default_film_base()
     );
+    assert!(!s.frames[0].sc.is_converted());
     assert!(s.frames[0].convert_ticket.is_none());
     assert_eq!(s.frames[0].auto, AutoConvert::Queued);
     assert_eq!(s.auto.roll_pass, RollPass::Waiting);
-    let ev = s.take_events();
-    assert!(has_invalidate(&ev));
+    assert!(has_invalidate(&s.take_events()));
+    s.on_converted(
+        vec![converted_frame(&path_a, item.ticket, 3)],
+        None,
+        vec![],
+        true,
+    );
+    assert!(!s.frames[0].sc.is_converted());
+    assert_eq!(s.frames[0].sc.settings.source, Source::VueScanRaw);
+    assert_eq!(s.frames[0].auto, AutoConvert::Queued);
+    assert!(s.frames[0].convert_ticket.is_none());
     cleanup(&dir);
 }
 

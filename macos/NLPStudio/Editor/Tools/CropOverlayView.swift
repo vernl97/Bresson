@@ -42,23 +42,23 @@ struct CropOverlayView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Canvas { ctx, _ in draw(in: &ctx, bounds: geo.size) }
-                Color.clear.contentShape(Rectangle())
-                    .gesture(dragGesture)
-                    .onContinuousHover { updateCursor($0) }
-            }
+        ZStack {
+            Canvas { ctx, _ in draw(in: &ctx) }
+            Color.clear.contentShape(Rectangle())
+                .gesture(dragGesture)
+                .onContinuousHover { updateCursor($0) }
         }
         .accessibilityIdentifier("crop-overlay")
     }
 
     // MARK: - Drawing
 
-    private func draw(in ctx: inout GraphicsContext, bounds: CGSize) {
+    private func draw(in ctx: inout GraphicsContext) {
         let rect = cropRect
+        // Dim only the photo outside the crop box; the studio workspace
+        // around the image must not change (Pixelmator keeps it as it is).
         var mask = Path()
-        mask.addRect(CGRect(origin: .zero, size: bounds))
+        mask.addRect(imageRect)
         mask.addRect(rect)
         ctx.fill(mask, with: .color(EditorColor.canvas.opacity(0.8)), style: FillStyle(eoFill: true))
         let frame = Path(rect)
