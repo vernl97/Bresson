@@ -193,7 +193,6 @@ private struct EditorPanelModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .glassEffect(.regular, in: .rect(cornerRadius: Radius.panel))
-            .shadow(color: EditorColor.thumbShadow, radius: EditorMetrics.toastShadowRadius, y: EditorMetrics.toastShadowYOffset)
     }
 }
 
