@@ -81,7 +81,9 @@ private struct ToolButtonLabel: View {
 
     var body: some View {
         configuration.label
-            .appText(.panelSymbol)
+            // Match native toolbar item symbols so the tool pill and the
+            // adjacent action pills share the same icon scale and baseline.
+            .font(.system(size: EditorMetrics.toolbarIconSize, weight: .medium))
             .foregroundStyle(isActive ? EditorColor.activeToolForeground : EditorColor.foregroundPrimary)
             .frame(width: diameter, height: diameter)
             .background { Circle().fill(fill) }

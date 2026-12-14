@@ -64,12 +64,22 @@ struct EditorToolbarContent: ToolbarContent {
             .sharedBackgroundVisibility(.hidden)
         }
 
-        ToolbarItem(placement: .principal) {
+        ToolbarItemGroup(placement: .principal) {
             if store.hasOpenFrame {
-                editorToolRail
+                editorViewActions
             } else if inRollView, !(store.roll?.frames.isEmpty ?? true) {
                 RollFilterPills(store: store)
             }
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            if store.hasOpenFrame {
+                editorToolRail
+            }
+        }
+
+        if store.hasOpenFrame {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
@@ -145,8 +155,9 @@ struct EditorToolbarContent: ToolbarContent {
         store.activeTool == tool && (tool != .adjust || store.showInspector)
     }
 
+    /// Canvas view toggles that sit in their own centered pill.
     @ViewBuilder
-    private var editorTrailingItems: some View {
+    private var editorViewActions: some View {
         Button {
             withAnimation(EditorAnimation.controlSpring) {
                 store.showSplit.toggle()
@@ -170,7 +181,10 @@ struct EditorToolbarContent: ToolbarContent {
             Label("Pick", systemImage: store.editor?.frame.flag == .pick ? "flag.fill" : "flag")
         }
         .help("Pick Frame (P)")
+    }
 
+    @ViewBuilder
+    private var editorTrailingItems: some View {
         Button {
             let clockwise = NSEvent.modifierFlags.contains(.option)
             store.rotate(clockwise: clockwise)
