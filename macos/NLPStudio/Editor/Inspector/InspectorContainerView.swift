@@ -50,6 +50,9 @@ struct InspectorContainerView: View {
         }
         .frame(width: EditorMetrics.inspectorWidth)
         .animation(EditorAnimation.inspectorSwap, value: store.activeTool)
+        // Items inside the panel sit a little softer than the glass
+        // itself, matching the reference inspector.
+        .opacity(0.9)
         .inspectorPanel()
         .accessibilityIdentifier("editor-inspector")
     }
