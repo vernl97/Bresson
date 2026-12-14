@@ -116,9 +116,13 @@ enum EditorColor {
     static let panelSpecularStroke = Color.white.opacity(0.10)
     static let cardBackground = Color.white.opacity(0.07)
     static let cardHairline = Color.white.opacity(0.08)
-    static let controlSurface = Color(hex: 0x3A3A3A)
-    static let controlSurfaceHover = Color(hex: 0x444444)
-    static let controlSurfacePressed = Color(hex: 0x4C4C4C)
+    // Matches the native dropdown (`NSPopUpButton` via `PixelmatorPicker`),
+    // whose bezel fills with `NSColor.controlColor` (white ~25% in Dark
+    // Aqua): translucent, so buttons built on these tokens take the same
+    // colour as the dropdown over any surface.
+    static let controlSurface = Color(nsColor: .controlColor)
+    static let controlSurfaceHover = Color.white.opacity(0.33)
+    static let controlSurfacePressed = Color.white.opacity(0.41)
     static let controlHairline = Color.white.opacity(0.08)
 
     // Pixelmator Pro coral-pink accent + foregrounds
