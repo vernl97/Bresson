@@ -55,6 +55,7 @@ fn action_kind(action: &Action) -> &'static str {
         Action::MakeContactSheet { .. } => "make_contact_sheet",
         Action::OpenExportDialog { .. } => "open_export_dialog",
         Action::ConfirmExport { .. } => "confirm_export",
+        Action::ShareExport { .. } => "share_export",
         Action::SetExportDir { .. } => "set_export_dir",
         Action::OpenRollDialog { .. } => "open_roll_dialog",
         Action::ConfirmRollDialog { .. } => "confirm_roll_dialog",
@@ -102,6 +103,7 @@ fn event_kind(event: &SessionEvent) -> &'static str {
         SessionEvent::ScrollGridTo { .. } => "scroll_grid_to",
         SessionEvent::ResetGridForRoll => "reset_grid_for_roll",
         SessionEvent::ClearAllFrameTextures => "clear_all_frame_textures",
+        SessionEvent::ShareExported { .. } => "share_exported",
     }
 }
 
@@ -146,6 +148,7 @@ fn all_actions() -> Vec<Action> {
         Action::MakeContactSheet { indices: vec![0] },
         Action::OpenExportDialog { targets: vec![0] },
         Action::ConfirmExport { targets: vec![0], settings: ExportSettings::default() },
+        Action::ShareExport { targets: vec![0], settings: ExportSettings::default() },
         Action::SetExportDir { dir: Some(dir.clone()) },
         Action::OpenRollDialog { dir: dir.clone(), new: true },
         Action::ConfirmRollDialog { dir: dir.clone(), info: RollInfo::default(), source: Some(Source::VueScanRaw) },
@@ -196,13 +199,14 @@ fn all_events() -> Vec<SessionEvent> {
         SessionEvent::ScrollGridTo { index: 3 },
         SessionEvent::ResetGridForRoll,
         SessionEvent::ClearAllFrameTextures,
+        SessionEvent::ShareExported { paths: vec![file.clone()], error: None },
     ]
 }
 
 #[test]
 fn action_wire_round_trip_exhaustive() {
     let actions = all_actions();
-    assert_eq!(actions.len(), 63);
+    assert_eq!(actions.len(), 64);
     for action in &actions {
         let json = serde_json::to_string(action).unwrap();
         let back: Action = serde_json::from_str(&json).unwrap();
@@ -221,7 +225,7 @@ fn action_wire_round_trip_exhaustive() {
 #[test]
 fn event_wire_round_trip_exhaustive() {
     let events = all_events();
-    assert_eq!(events.len(), 13);
+    assert_eq!(events.len(), 14);
     for event in &events {
         let json = serde_json::to_string(event).unwrap();
         let back: SessionEvent = serde_json::from_str(&json).unwrap();

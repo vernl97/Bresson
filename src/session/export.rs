@@ -1,9 +1,11 @@
 //! Exporting frames: the dialog hook and the export jobs on the pool.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::Session;
+use super::events::SessionEvent;
 use super::jobs::JobResult;
+use super::types::ShareBatch;
 use crate::engine::settings::ExportSettings;
 
 /// Full-resolution exports the session runs at once. Each export decodes the
@@ -21,8 +23,9 @@ impl Session {
     }
 
     /// Export frames `idx`. Unconverted frames are converted first and
-    /// exported when their analysis arrives.
-    fn export_with_settings(&mut self, idx: Vec<usize>, ex: ExportSettings) {
+    /// exported when their analysis arrives. Returns the source paths of the
+    /// frames this call started.
+    fn export_with_settings(&mut self, idx: Vec<usize>, ex: ExportSettings) -> Vec<PathBuf> {
         let items: Vec<_> = idx
             .iter()
             .map(|&i| (self.frames[i].path.as_path(), &self.frames[i].sc.metadata))
@@ -30,6 +33,7 @@ impl Session {
         let targets = crate::engine::export::batch_paths(&items, &ex);
         let mut n = 0;
         let mut unconverted = Vec::new();
+        let mut started = Vec::new();
         for (i, target) in idx.into_iter().zip(targets) {
             let f = &mut self.frames[i];
             if f.exporting {
@@ -37,6 +41,7 @@ impl Session {
             }
             f.exporting = true;
             n += 1;
+            started.push(f.path.clone());
             if f.sc.is_converted() {
                 self.spawn_export(i, target, ex.clone());
             } else {
@@ -48,6 +53,7 @@ impl Session {
         }
         self.convert(unconverted, false);
         self.export_progress.start(n);
+        started
     }
 
     /// Close the dialog and start the chosen exports.
@@ -57,6 +63,80 @@ impl Session {
             self.save_frame(t);
         }
         self.export_with_settings(targets, ex);
+    }
+
+    /// Export frames to a temporary folder for a macOS share service. The
+    /// finished file paths come back as [`SessionEvent::ShareExported`];
+    /// unlike a regular export, no completion toast is shown.
+    pub fn share_export(&mut self, targets: Vec<usize>, ex: ExportSettings) {
+        if targets.is_empty() {
+            return;
+        }
+        if self.share.is_some() {
+            self.push_event(SessionEvent::ShareExported {
+                paths: Vec::new(),
+                error: Some("A share export is already running".into()),
+            });
+            return;
+        }
+        let started = self.export_with_settings(targets, ex);
+        if started.is_empty() {
+            let error = "The selected frames are already exporting".to_string();
+            self.toast(format!("Export failed: {error}"), true);
+            self.push_event(SessionEvent::ShareExported {
+                paths: Vec::new(),
+                error: Some(error),
+            });
+            return;
+        }
+        self.share = Some(ShareBatch {
+            sources: started,
+            ..Default::default()
+        });
+    }
+
+    /// Fail the share frames among `paths` that will not export after all
+    /// (a cancelled conversion, a closed roll).
+    pub fn fail_share_sources(&mut self, paths: &[PathBuf], message: &str) {
+        let error: Result<PathBuf, String> = Err(message.into());
+        for path in paths {
+            self.finish_share_frame(path, &error);
+        }
+    }
+
+    /// Fold one finished export into the active share batch. Returns `true`
+    /// when the result belonged to that batch (so its toast is suppressed).
+    pub fn finish_share_frame(&mut self, path: &Path, result: &Result<PathBuf, String>) -> bool {
+        let Some(batch) = self.share.as_mut() else {
+            return false;
+        };
+        let Some(pos) = batch.sources.iter().position(|p| p == path) else {
+            return false;
+        };
+        batch.sources.swap_remove(pos);
+        match result {
+            Ok(out) => batch.paths.push(out.clone()),
+            Err(e) => {
+                if batch.error.is_none() {
+                    batch.error = Some(e.clone());
+                }
+            }
+        }
+        let done = batch.sources.is_empty();
+        if done {
+            let batch = self.share.take().expect("share batch is set");
+            let error = batch.error.or_else(|| {
+                batch
+                    .paths
+                    .is_empty()
+                    .then(|| "No files were written".into())
+            });
+            self.push_event(SessionEvent::ShareExported {
+                paths: batch.paths,
+                error,
+            });
+        }
+        true
     }
 
     /// Queue an export of frame `i`; the pool takes on up to [`EXPORT_JOBS`]
@@ -77,6 +157,8 @@ impl Session {
             let Some(i) = self.index_of(&path) else {
                 // The frame left with its roll: count the export out.
                 self.export_progress.finish(1);
+                let error: Result<PathBuf, String> = Err("Frame left the roll".into());
+                self.finish_share_frame(&path, &error);
                 continue;
             };
             let f = &self.frames[i];

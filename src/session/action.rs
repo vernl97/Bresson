@@ -112,6 +112,11 @@ pub enum Action {
         targets: Vec<usize>,
         settings: ExportSettings,
     },
+    /// Export frames to a temporary folder for a macOS share service.
+    ShareExport {
+        targets: Vec<usize>,
+        settings: ExportSettings,
+    },
     SetExportDir {
         dir: Option<PathBuf>,
     },
@@ -265,6 +270,7 @@ impl Session {
 
             Action::OpenExportDialog { targets } => self.open_export_dialog(targets),
             Action::ConfirmExport { targets, settings } => self.confirm_export(targets, settings),
+            Action::ShareExport { targets, settings } => self.share_export(targets, settings),
             Action::SetExportDir { dir } => self.set_export_dir(dir),
 
             Action::OpenRollDialog { dir, new } => self.open_roll_dialog(&dir, new),

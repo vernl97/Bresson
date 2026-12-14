@@ -55,8 +55,8 @@ pub use snapshot::{
 };
 pub use types::{
     AutoConvert, AutoState, ConvertDialog, EditSection, Frame, GridFilter, Progress, ProxyState,
-    RenderedImage, RgbaImage, RollDialog, RollPass, RollState, RollSummary, Screen, Toast, View,
-    source_instructions, source_short,
+    RenderedImage, RgbaImage, RollDialog, RollPass, RollState, RollSummary, Screen, ShareBatch,
+    Toast, View, source_instructions, source_short,
 };
 
 pub struct Session {
@@ -76,6 +76,8 @@ pub struct Session {
     pub export_queue: VecDeque<(PathBuf, PathBuf, ExportSettings)>,
     /// Exports on the pool now, capped so their peak memory fits.
     pub exports_running: usize,
+    /// The temp-folder export backing a macOS share action, while it runs.
+    pub share: Option<ShareBatch>,
     /// Active grid filter (`All`, `Picks`, `Unflagged`, `Rejected`).
     pub filter: GridFilter,
     pub time: f64,
@@ -202,6 +204,7 @@ impl Session {
             export_progress: Progress::default(),
             export_queue: VecDeque::new(),
             exports_running: 0,
+            share: None,
             filter: GridFilter::All,
             time: 0.0,
             single_mode: false,

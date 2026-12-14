@@ -2,6 +2,8 @@
 //! their proxies load, then balanced together as a roll, and exports wait
 //! for their frame's conversion.
 
+use std::path::PathBuf;
+
 use crate::engine::settings::Source;
 
 use super::Session;
@@ -201,12 +203,18 @@ impl Session {
             return;
         }
         let path = self.frames[i].path.clone();
-        let before = self.auto.export_waiting.len();
-        self.auto.export_waiting.retain(|(p, _, _)| *p != path);
-        let dropped = before - self.auto.export_waiting.len();
-        if dropped > 0 {
+        let dropped: Vec<PathBuf> = self
+            .auto
+            .export_waiting
+            .iter()
+            .filter(|(p, _, _)| *p == path)
+            .map(|(p, _, _)| p.clone())
+            .collect();
+        if !dropped.is_empty() {
+            self.auto.export_waiting.retain(|(p, _, _)| *p != path);
             self.frames[i].exporting = false;
-            self.export_progress.finish(dropped);
+            self.export_progress.finish(dropped.len());
+            self.fail_share_sources(&dropped, "Export cancelled");
             let name = self.frames[i].name.clone();
             self.toast(
                 format!("Cancelled the export of {name}: it is no longer converted"),
@@ -225,10 +233,14 @@ impl Session {
                 Some(i) if matches!(self.frames[i].proxy, ProxyState::Failed(_)) => {
                     self.frames[i].exporting = false;
                     self.export_progress.finish(1);
+                    self.fail_share_sources(&[path], "The frame could not be read");
                 }
                 Some(_) => self.auto.export_waiting.push((path, target, ex)),
                 // The frame left with its roll: count the export out.
-                None => self.export_progress.finish(1),
+                None => {
+                    self.export_progress.finish(1);
+                    self.fail_share_sources(&[path], "Frame left the roll");
+                }
             }
         }
     }

@@ -271,4 +271,5 @@ struct WireSessionEvent: Codable, Equatable, Sendable {
     var error: String? = nil
     var reset: Bool? = nil
     var index: Int? = nil
+    var paths: [String]? = nil
 }

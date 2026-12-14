@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Native macOS 26 unified Liquid Glass toolbar shared by the Editor and
@@ -290,49 +291,10 @@ struct EditorToolbarContent: ToolbarContent {
         .menuIndicator(.hidden)
     }
 
-    // MARK: - Shared Export menu & helpers
+    // MARK: - Shared Export menu
 
     private func exportMenu(disabled: Bool) -> some View {
-        Menu {
-            Section("Quick Export") {
-                ForEach(quickExportPresets, id: \.name) { preset in
-                    Button {
-                        runQuickExport(preset)
-                    } label: {
-                        Text("\(presetFormatTag(preset.export))  /  \(preset.name)")
-                    }
-                }
-            }
-            Divider()
-            Button(store.hasOpenFrame ? "Export…" : "\(store.roll?.export_label ?? "Export")…") {
-                store.openExportDialog()
-            }
-        } label: {
-            Label("Export", systemImage: "square.and.arrow.up.on.square")
-        }
-        .menuIndicator(.hidden)
-        .disabled(disabled)
-        .help("Quick Export or Export… (⌘E)")
-    }
-
-    private var quickExportPresets: [WireExportPreset] {
-        store.presets.builtin_export_presets + (store.roll?.defaults.presets ?? [])
-    }
-
-    private func presetFormatTag(_ ex: WireExportSettings) -> String {
-        ex.format == "Tiff" ? "tif" : "jpg"
-    }
-
-    private func runQuickExport(_ preset: WireExportPreset) {
-        let targets = store.exportTargets()
-        guard !targets.isEmpty else { return }
-        let base = store.roll?.defaults.export ?? store.editor?.defaults.export ?? WireExportSettings()
-        var ex = preset.export
-        ex.placement = base.placement
-        ex.subfolder = base.subfolder
-        ex.output_dir = base.output_dir
-        ex.sharpening = base.sharpening
-        store.confirmExport(targets: targets, settings: ex)
+        ExportMenuButton(store: store, disabled: disabled)
     }
 
     private func selectTool(_ tool: EditorTool) {

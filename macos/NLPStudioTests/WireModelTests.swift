@@ -217,6 +217,41 @@ final class WireModelTests: XCTestCase {
         XCTAssertEqual(decoded.heal.first?.mode, "Clone")
     }
 
+    // MARK: - Share export
+
+    @MainActor
+    func testShareExportEmitsFilePathsWithoutExportToast() async throws {
+        let (bridge, root) = try await makeBridge(openEditor: false)
+        let shareDir = root.appendingPathComponent("share", isDirectory: true)
+        var ex = WireExportSettings()
+        ex.output_dir = shareDir.path
+        ex.name_template = "{name}"
+        let settings = try XCTUnwrap(bridge.jsonObject(ex))
+        XCTAssertTrue(bridge.dispatch([
+            "kind": "share_export", "targets": [0], "settings": settings,
+        ]))
+
+        var paths: [String]?
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline && paths == nil {
+            bridge.tick(visible: [0], negativesShown: false)
+            for event in bridge.takeEvents() where event.kind == "share_exported" {
+                XCTAssertNil(event.error)
+                paths = event.paths
+            }
+            if paths == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        let exported = try XCTUnwrap(paths, "share_exported event never arrived")
+        XCTAssertEqual(exported.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exported[0]))
+        XCTAssertTrue(exported[0].hasPrefix(shareDir.path))
+
+        let snapshot = try XCTUnwrap(bridge.rollSnapshot())
+        XCTAssertFalse(snapshot.export_progress.running)
+        XCTAssertTrue(snapshot.toasts.allSatisfy { !$0.text.hasPrefix("Exported") })
+        XCTAssertTrue(snapshot.toasts.allSatisfy { $0.reveal == nil })
+    }
+
     // MARK: - Editor snapshot
 
     @MainActor

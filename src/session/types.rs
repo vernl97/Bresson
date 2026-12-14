@@ -89,6 +89,15 @@ pub enum ProxyState {
     Failed(String),
 }
 
+/// A share export in flight: the source frames still to come back, the files
+/// written so far and the first error, reported as `ShareExported`.
+#[derive(Default)]
+pub struct ShareBatch {
+    pub sources: Vec<PathBuf>,
+    pub paths: Vec<PathBuf>,
+    pub error: Option<String>,
+}
+
 /// The latest conversion asked for a frame; results carrying another ticket
 /// are stale and dropped.
 #[derive(Clone, Copy, Debug)]

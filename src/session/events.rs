@@ -50,4 +50,10 @@ pub enum SessionEvent {
     ResetGridForRoll,
     /// Drop every frame texture, for example when closing a folder.
     ClearAllFrameTextures,
+    /// A share export finished: `paths` are the files to hand to the macOS
+    /// share service, or `error` explains why none were written.
+    ShareExported {
+        paths: Vec<PathBuf>,
+        error: Option<String>,
+    },
 }

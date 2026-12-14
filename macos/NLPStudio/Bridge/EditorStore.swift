@@ -74,6 +74,8 @@ final class EditorStore {
     var previousEditSettings: WireSettings?
     var cpuPreviewImageId: UInt64?
     var lastToastSignature: [WireToast] = []
+    /// The macOS share service chosen while its temp export runs.
+    var pendingShareTitle: String?
 
     init(openPath: String? = nil, configDir: String? = nil) {
         bridge = NlpBridge(configDir: configDir, openPath: openPath)
@@ -287,6 +289,8 @@ final class EditorStore {
                 cpuPreviewImageId = nil
             case "clear_all_roll_covers":
                 break // pruned by loadThumbnailImages against live ids
+            case "share_exported":
+                handleShareExported(event)
             default:
                 break
             }

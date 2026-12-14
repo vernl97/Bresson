@@ -109,7 +109,14 @@ impl Session {
         // count them out so the progress bar ends.
         let dropped = self.auto.export_waiting.len();
         if dropped > 0 {
+            let paths: Vec<PathBuf> = self
+                .auto
+                .export_waiting
+                .iter()
+                .map(|(p, _, _)| p.clone())
+                .collect();
             self.export_progress.finish(dropped);
+            self.fail_share_sources(&paths, "Export cancelled");
             self.toast(
                 format!("Cancelled {dropped} export(s) waiting for their conversion"),
                 true,
@@ -160,7 +167,14 @@ impl Session {
         // out so the progress bar ends, as `load_frames` does.
         let dropped = self.auto.export_waiting.len();
         if dropped > 0 {
+            let paths: Vec<PathBuf> = self
+                .auto
+                .export_waiting
+                .iter()
+                .map(|(p, _, _)| p.clone())
+                .collect();
             self.export_progress.finish(dropped);
+            self.fail_share_sources(&paths, "Roll closed");
         }
         self.frames.clear();
         self.selected.clear();

@@ -223,8 +223,9 @@ impl Session {
                     if let Some(i) = self.index_of(&path) {
                         self.frames[i].exporting = false;
                     }
+                    let shared = self.finish_share_frame(&path, &result);
                     match result {
-                        Ok(p) => {
+                        Ok(p) if !shared => {
                             if !self.export_progress.running() {
                                 let n = self.export_progress.total;
                                 let dir = p.parent().unwrap_or(&p).display().to_string();
@@ -239,6 +240,7 @@ impl Session {
                                 }
                             }
                         }
+                        Ok(_) => {}
                         Err(e) => self.toast(format!("Export failed: {e}"), true),
                     }
                 }

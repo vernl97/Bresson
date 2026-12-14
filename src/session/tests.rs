@@ -949,6 +949,65 @@ fn export_dialog_empty_is_noop_and_duplicate_exporting_is_skipped() {
 }
 
 #[test]
+fn share_export_reports_files_and_suppresses_export_toast() {
+    let dir = make_dir("share");
+    let mut s = session(&dir, &["a.tif"]);
+    s.frames[0].sc.analysis = Some(synthetic_analysis());
+    let src = s.frames[0].path.clone();
+    let out = dir.join("a.jpg");
+    s.dispatch(Action::ShareExport {
+        targets: vec![0],
+        settings: ExportSettings::default(),
+    });
+    assert!(s.share.is_some());
+    assert_eq!(s.exports_running, 1);
+    assert!(s.export_queue.is_empty());
+    // A second share while the first is running is refused without queueing.
+    s.take_events();
+    s.dispatch(Action::ShareExport {
+        targets: vec![0],
+        settings: ExportSettings::default(),
+    });
+    let refused = s.take_events();
+    assert!(refused.iter().any(|e| matches!(
+        e,
+        SessionEvent::ShareExported { paths, error: Some(_) } if paths.is_empty()
+    )));
+    assert!(s.finish_share_frame(&src, &Ok(out.clone())));
+    assert!(s.share.is_none());
+    let events = s.take_events();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        SessionEvent::ShareExported { paths, error: None } if paths == &vec![out.clone()]
+    )));
+    assert!(s.toasts.iter().all(|t| !t.text.starts_with("Exported")));
+    cleanup(&dir);
+}
+
+#[test]
+fn share_export_refuses_when_nothing_starts() {
+    let dir = make_dir("share-busy");
+    let mut s = session(&dir, &["a.tif"]);
+    s.frames[0].exporting = true;
+    s.dispatch(Action::ShareExport {
+        targets: vec![0],
+        settings: ExportSettings::default(),
+    });
+    assert!(s.share.is_none());
+    let events = s.take_events();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        SessionEvent::ShareExported { paths, error: Some(_) } if paths.is_empty()
+    )));
+    assert!(
+        s.toasts
+            .iter()
+            .any(|t| t.error && t.text.contains("Export failed"))
+    );
+    cleanup(&dir);
+}
+
+#[test]
 fn pump_exports_counts_out_gone_frames() {
     let dir = fake_dir("export-pump");
     let mut s = session(&dir, &["a.tif"]);
