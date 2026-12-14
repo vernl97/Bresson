@@ -213,7 +213,11 @@ struct CanvasGestureOverlay: NSViewRepresentable {
             window?.makeFirstResponder(self)
             let local = convert(event.locationInWindow, from: nil)
             if isInTitlebar(localPoint: local) {
-                window?.performDrag(with: event)
+                if event.clickCount == 2 {
+                    window?.performZoom(nil)
+                } else {
+                    window?.performDrag(with: event)
+                }
                 return
             }
             if event.clickCount == 2 {
