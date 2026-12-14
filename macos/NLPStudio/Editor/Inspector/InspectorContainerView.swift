@@ -32,6 +32,7 @@ struct InspectorContainerView: View {
                 .padding(.horizontal, Spacing.m)
                 .padding(.top, Spacing.m)
                 .padding(.bottom, Spacing.m)
+                .frame(width: EditorMetrics.inspectorWidth, alignment: .top)
             }
             .scrollIndicators(.hidden)
             .scrollEdgeEffectStyle(.hard, for: .top)
@@ -148,6 +149,7 @@ struct InspectorContainerView: View {
                     .accessibilityLabel("Inspector options")
                 }
             }
+            .frame(minHeight: EditorMetrics.iconButtonDiameter)
             .padding(.horizontal, Spacing.m)
             .padding(.top, Spacing.m)
             .padding(.bottom, Spacing.s)

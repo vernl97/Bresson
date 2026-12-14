@@ -71,6 +71,13 @@ private struct FullWidthPopUpButton: NSViewRepresentable {
         sync(nsView)
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
+        CGSize(
+            width: proposal.width ?? nsView.intrinsicContentSize.width,
+            height: EditorMetrics.controlHeight
+        )
+    }
+
     private func sync(_ button: NSPopUpButton) {
         let existing = button.itemTitles
         if existing != titles {
@@ -120,6 +127,8 @@ struct PixelmatorSegmentedControl<Value: Hashable>: View {
     var accessibilityLabel: String?
     var accessibilityIdentifier: String?
 
+    @Environment(\.isEnabled) private var isEnabled
+
     init(
         selection: Binding<Value>,
         segments: [(value: Value, label: String)],
@@ -132,16 +141,88 @@ struct PixelmatorSegmentedControl<Value: Hashable>: View {
         self.accessibilityIdentifier = accessibilityIdentifier
     }
 
+    private var selectedIndex: Int {
+        segments.firstIndex(where: { $0.value == selection }) ?? 0
+    }
+
     var body: some View {
-        Picker(accessibilityLabel ?? "", selection: $selection) {
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                Text(segment.label).tag(segment.value)
+        FullWidthSegmentedControl(
+            labels: segments.map(\.label),
+            selectedIndex: Binding(
+                get: { selectedIndex },
+                set: { idx in
+                    if segments.indices.contains(idx) {
+                        selection = segments[idx].value
+                    }
+                }
+            ),
+            isEnabled: isEnabled
+        )
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(accessibilityLabel ?? "")
+        .accessibilityIdentifier(accessibilityIdentifier ?? "segmented-control")
+    }
+}
+
+private struct FullWidthSegmentedControl: NSViewRepresentable {
+    let labels: [String]
+    @Binding var selectedIndex: Int
+    let isEnabled: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl()
+        control.segmentStyle = .automatic
+        control.trackingMode = .selectOne
+        control.segmentDistribution = .fillEqually
+        control.controlSize = .small
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        control.target = context.coordinator
+        control.action = #selector(Coordinator.selectionChanged(_:))
+        sync(control)
+        return control
+    }
+
+    func updateNSView(_ nsView: NSSegmentedControl, context: Context) {
+        context.coordinator.parent = self
+        sync(nsView)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
+        CGSize(
+            width: proposal.width ?? nsView.intrinsicContentSize.width,
+            height: nsView.intrinsicContentSize.height
+        )
+    }
+
+    private func sync(_ control: NSSegmentedControl) {
+        let currentLabels = (0..<control.segmentCount).map { control.label(forSegment: $0) ?? "" }
+        if currentLabels != labels {
+            control.segmentCount = labels.count
+            for (index, label) in labels.enumerated() {
+                control.setLabel(label, forSegment: index)
             }
         }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .controlSize(.regular)
-        .accessibilityIdentifier(accessibilityIdentifier ?? "segmented-control")
+        if !labels.isEmpty, selectedIndex >= 0, selectedIndex < control.segmentCount,
+           control.selectedSegment != selectedIndex {
+            control.selectedSegment = selectedIndex
+        }
+        control.isEnabled = isEnabled
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var parent: FullWidthSegmentedControl
+        init(_ parent: FullWidthSegmentedControl) { self.parent = parent }
+
+        @objc func selectionChanged(_ sender: NSSegmentedControl) {
+            let idx = sender.selectedSegment
+            if idx >= 0 {
+                parent.selectedIndex = idx
+            }
+        }
     }
 }
 
