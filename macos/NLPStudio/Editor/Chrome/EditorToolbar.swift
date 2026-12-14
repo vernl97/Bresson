@@ -70,9 +70,13 @@ struct EditorToolbarContent: ToolbarContent {
         }
 
         if store.hasOpenFrame {
+            // Own glass capsule (like the zoom pill) so the trailing padding
+            // below widens the gap to the trailing-actions pill instead of
+            // being absorbed into the shared system capsule.
             ToolbarItem(placement: .primaryAction) {
                 EditorToolRail(store: store)
             }
+            .sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
                 EditorTrailingItems(store: store)
@@ -129,7 +133,7 @@ private struct EditorZoomPill: View {
         .padding(.horizontal, Spacing.s)
         .frame(height: EditorMetrics.toolbarPillHeight)
         .glassEffect(.regular, in: .capsule)
-        .padding(.leading, Spacing.s)
+        .padding(.leading, Spacing.m)
         .help("Zoom \(Int(store.zoom * 100))% (100% = Fit)")
     }
 }
@@ -155,6 +159,11 @@ private struct EditorToolRail: View {
             }
         }
         .padding(.horizontal, Spacing.xs)
+        .frame(height: EditorMetrics.toolbarPillHeight)
+        .glassEffect(.regular, in: .capsule)
+        // Same Spacing.m the zoom pill adds after the fixed spacer on the
+        // leading side, so both pill pairs share one gap.
+        .padding(.trailing, Spacing.m)
     }
 
     /// Adjust is active only while its inspector panel is open, since the
