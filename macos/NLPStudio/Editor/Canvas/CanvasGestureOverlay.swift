@@ -87,7 +87,8 @@ struct CanvasGestureOverlay: NSViewRepresentable {
                 // Ignore events when a sheet is presented or pointer is outside our canvas view
                 if !(self.window?.sheets.isEmpty ?? true) { return event }
                 let local = self.convert(event.locationInWindow, from: nil)
-                guard self.bounds.contains(local) else { return event }
+                guard self.bounds.contains(local),
+                      !self.isInTitlebar(localPoint: local) else { return event }
                 // Let ScrollViews (e.g. floating inspector or filmstrip) above us handle their own scroll/magnify
                 if let hit = self.window?.contentView?.hitTest(event.locationInWindow),
                    hit !== self, !hit.isDescendant(of: self), !self.isDescendant(of: hit) {
@@ -126,7 +127,24 @@ struct CanvasGestureOverlay: NSViewRepresentable {
                 || (spacePanEnabled && spaceHeld)
         }
 
+        /// The canvas extends under the unified window toolbar in windowed
+        /// mode. That band belongs to the titlebar: dragging it must move the
+        /// window (not pan the photo) and clicks there must not pick/zoom.
+        /// Zero in full screen, where there is no titlebar to drag.
+        private func isInTitlebar(localPoint: NSPoint) -> Bool {
+            guard let window, !window.styleMask.contains(.fullScreen) else { return false }
+            let content = convert(window.contentLayoutRect, from: nil)
+            return localPoint.y > content.maxY
+        }
+
         override func hitTest(_ point: NSPoint) -> NSView? {
+            // Hit-testing points are in the superview's coordinates; convert
+            // to local before testing the titlebar band.
+            let local = superview.map { convert(point, from: $0) } ?? point
+            // Always catch the titlebar band so the window can be dragged
+            // regardless of the active tool, without capturing the rest of
+            // the canvas unless an interaction is armed.
+            if isInTitlebar(localPoint: local) { return super.hitTest(point) }
             guard isCapturing else { return nil }
             return super.hitTest(point)
         }
@@ -193,6 +211,11 @@ struct CanvasGestureOverlay: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
+            let local = convert(event.locationInWindow, from: nil)
+            if isInTitlebar(localPoint: local) {
+                window?.performDrag(with: event)
+                return
+            }
             if event.clickCount == 2 {
                 if doubleClickEnabled {
                     onDoubleClick?(flippedLocation(of: event))
@@ -231,6 +254,12 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         }
 
         override func mouseMoved(with event: NSEvent) {
+            let local = convert(event.locationInWindow, from: nil)
+            if isInTitlebar(localPoint: local) {
+                onCursorMoved?(nil)
+                NSCursor.arrow.set()
+                return
+            }
             onCursorMoved?(flippedLocation(of: event))
             if canPanDrag && panAllowed {
                 NSCursor.openHand.set()
@@ -242,6 +271,11 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         }
 
         override func mouseEntered(with event: NSEvent) {
+            let local = convert(event.locationInWindow, from: nil)
+            guard !isInTitlebar(localPoint: local) else {
+                onCursorMoved?(nil)
+                return
+            }
             onCursorMoved?(flippedLocation(of: event))
         }
 
