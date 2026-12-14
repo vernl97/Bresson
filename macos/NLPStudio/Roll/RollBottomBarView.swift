@@ -67,9 +67,6 @@ struct RollBottomBarView: View {
             RollBarIconButton(symbol: "flag", help: "Pick") {
                 store.flagSelection(.pick)
             }
-            RollBarIconButton(symbol: "xmark.circle", help: "Reject") {
-                store.flagSelection(.reject)
-            }
             RollBarIconButton(symbol: "rotate.left", help: "Rotate Left") {
                 store.rotateSelection(clockwise: false)
             }
