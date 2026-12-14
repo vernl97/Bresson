@@ -12,6 +12,7 @@ use super::settings::{FilmMetadata, Settings, fold_point_sliders};
 
 mod cache;
 mod defaults;
+mod queue;
 #[cfg(test)]
 mod tests;
 
@@ -101,6 +102,9 @@ pub(super) fn legacy_sidecar_path(image: &Path) -> PathBuf {
 
 pub fn load(image: &Path) -> Option<Sidecar> {
     let p = sidecar_path(image);
+    if let Some(s) = queue::cached(&p) {
+        return parse(&s);
+    }
     let s = if let Ok(s) = std::fs::read_to_string(&p) {
         s
     } else {
@@ -154,77 +158,26 @@ pub fn save(image: &Path, sc: &Sidecar) -> Result<()> {
 }
 
 /// Serialize a sidecar on the caller's thread and write it from the
-/// background writer, so a slow (network) drive never stalls the UI. Writes
-/// go out in order and a newer one for the same file replaces a queued one.
-/// Failures come back from `take_save_errors`; `flush` waits for the queue.
+/// background writer, so a slow (network) drive never stalls the UI. Reads
+/// see the latest queued JSON; a newer write for the same file replaces a
+/// queued one. Failures come back from `take_save_errors`.
 pub fn save_queued(image: &Path, sc: &Sidecar) -> Result<()> {
     let mut sc = sc.clone();
     sc.version = VERSION;
     let json = serde_json::to_string_pretty(&sc)?;
-    let _ = writer().send(SaveMsg::Write(sidecar_path(image), json));
+    queue::save(sidecar_path(image), json);
     Ok(())
 }
 
-/// Wait until every queued sidecar write has reached the disk.
+/// Write every queued sidecar on the calling thread. Unlike waiting on the
+/// lower-QoS background writer, this never triggers a priority inversion.
 pub fn flush() {
-    let (tx, rx) = std::sync::mpsc::channel();
-    if writer().send(SaveMsg::Flush(tx)).is_ok() {
-        let _ = rx.recv();
-    }
+    queue::flush();
 }
 
 /// Messages about sidecars the writer could not save, oldest first.
 pub fn take_save_errors() -> Vec<String> {
-    std::mem::take(&mut *SAVE_ERRORS.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-enum SaveMsg {
-    Write(PathBuf, String),
-    Flush(std::sync::mpsc::Sender<()>),
-}
-
-static SAVE_ERRORS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-fn writer() -> &'static std::sync::mpsc::Sender<SaveMsg> {
-    use std::sync::OnceLock;
-    static TX: OnceLock<std::sync::mpsc::Sender<SaveMsg>> = OnceLock::new();
-    TX.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<SaveMsg>();
-        std::thread::Builder::new()
-            .name("sidecar-writer".into())
-            .spawn(move || {
-                while let Ok(first) = rx.recv() {
-                    // Take everything queued: the last write per file wins.
-                    let mut writes: Vec<(PathBuf, String)> = Vec::new();
-                    let mut flushes = Vec::new();
-                    let mut absorb = |m: SaveMsg| match m {
-                        SaveMsg::Write(p, j) => {
-                            writes.retain(|(q, _)| *q != p);
-                            writes.push((p, j));
-                        }
-                        SaveMsg::Flush(f) => flushes.push(f),
-                    };
-                    absorb(first);
-                    while let Ok(m) = rx.try_recv() {
-                        absorb(m);
-                    }
-                    for (path, json) in writes {
-                        if let Err(e) = write_atomic(&path, &json) {
-                            let name = path.file_name().unwrap_or_default().to_string_lossy();
-                            SAVE_ERRORS
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .push(format!("Could not save settings {name}: {e:#}"));
-                        }
-                    }
-                    for f in flushes {
-                        let _ = f.send(());
-                    }
-                }
-            })
-            .expect("spawn sidecar writer");
-        tx
-    })
+    queue::take_errors()
 }
 
 static WRITE_ATOMIC_COUNTER: std::sync::atomic::AtomicUsize =
@@ -235,6 +188,16 @@ static WRITE_ATOMIC_COUNTER: std::sync::atomic::AtomicUsize =
 /// writes (or writers in different processes) never clobber one another's
 /// `.tmp` file.
 pub(super) fn write_atomic(path: &Path, content: &str) -> Result<()> {
+    let tmp = write_temp(path, content)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = remove_temp(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// Write `content` to a unique temp file beside `path` for an atomic rename.
+pub(super) fn write_temp(path: &Path, content: &str) -> Result<PathBuf> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -242,11 +205,11 @@ pub(super) fn write_atomic(path: &Path, content: &str) -> Result<()> {
     let seq = WRITE_ATOMIC_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_file_name(format!("{name}.tmp-{}-{seq}", std::process::id()));
     std::fs::write(&tmp, content)?;
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.into());
-    }
-    Ok(())
+    Ok(tmp)
+}
+
+pub(super) fn remove_temp(tmp: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(tmp)
 }
 
 /// `$NLP_CONFIG_DIR`, else the platform config folder. Test builds always

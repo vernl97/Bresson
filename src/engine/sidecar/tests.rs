@@ -119,6 +119,25 @@ fn queued_saves_land_in_order_after_flush() {
 }
 
 #[test]
+fn queued_save_is_visible_to_load_before_flush() {
+    let tmp = std::env::temp_dir().join(format!("nlp_queue_read_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let img = tmp.join("q.tif");
+    let mut sc = Sidecar::default();
+    sc.settings.contrast = 12.0;
+    save_queued(&img, &sc).unwrap();
+    assert_eq!(load(&img).unwrap().settings.contrast, 12.0);
+    sc.settings.contrast = 34.0;
+    save_queued(&img, &sc).unwrap();
+    assert_eq!(load(&img).unwrap().settings.contrast, 34.0);
+    flush();
+    assert_eq!(load(&img).unwrap().settings.contrast, 34.0);
+    assert!(take_save_errors().is_empty());
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn sidecar_paths_use_nlp_subfolder() {
     let img = PathBuf::from("/photos/roll_1/frame_01.dng");
     assert_eq!(

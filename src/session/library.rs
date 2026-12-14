@@ -128,8 +128,8 @@ impl Session {
         self.export_targets = None;
         self.roll.dialog = None;
         self.filter = GridFilter::All;
-        // The frames below read their sidecars back from disk.
-        sidecar::flush();
+        // Sidecar loads see queued writes in memory, so the UI never waits
+        // for the background writer while switching rolls.
         jobs::set_network_folder(dir);
         let _ = std::fs::create_dir_all(dir.join("NLP"));
         self.roll.info = sidecar::load_roll_info(dir);
