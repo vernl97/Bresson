@@ -1,37 +1,6 @@
-use std::borrow::Cow;
-
 use rawler::Orientation;
 
 use super::TILE;
-
-/// Size of a `w`×`h` frame after orientation `o`.
-fn oriented_size(w: usize, h: usize, o: Orientation) -> (usize, usize) {
-    match o {
-        Orientation::Normal
-        | Orientation::Unknown
-        | Orientation::HorizontalFlip
-        | Orientation::Rotate180
-        | Orientation::VerticalFlip => (w, h),
-        Orientation::Transpose
-        | Orientation::Rotate90
-        | Orientation::Transverse
-        | Orientation::Rotate270 => (h, w),
-    }
-}
-
-/// Source pixel that orientation `o` puts at output pixel `(x, y)`.
-fn oriented_source(w: usize, h: usize, o: Orientation, x: usize, y: usize) -> (usize, usize) {
-    match o {
-        Orientation::Normal | Orientation::Unknown => (x, y),
-        Orientation::HorizontalFlip => (w - 1 - x, y),
-        Orientation::Rotate180 => (w - 1 - x, h - 1 - y),
-        Orientation::VerticalFlip => (x, h - 1 - y),
-        Orientation::Transpose => (y, x),
-        Orientation::Rotate90 => (y, h - 1 - x),
-        Orientation::Transverse => (w - 1 - y, h - 1 - x),
-        Orientation::Rotate270 => (w - 1 - y, x),
-    }
-}
 
 /// Source pixel that `quarter_turns` clockwise turns put at `(x, y)` of the
 /// turned frame (before the optional horizontal flip).
@@ -78,28 +47,37 @@ pub(super) fn source_index_map(
     }
 }
 
-/// `data` remapped under `o`, or `None` when `o` leaves it untouched.
-fn remap(
+/// `Orientation` as a quarter-turn + horizontal-flip pair; `None` when the
+/// orientation leaves the pixels unchanged.
+fn orientation_parts(o: Orientation) -> Option<(u8, bool)> {
+    match o {
+        Orientation::Normal | Orientation::Unknown => None,
+        Orientation::HorizontalFlip => Some((0, true)),
+        Orientation::Rotate180 => Some((2, false)),
+        Orientation::VerticalFlip => Some((2, true)),
+        Orientation::Transpose => Some((1, true)),
+        Orientation::Rotate90 => Some((1, false)),
+        Orientation::Transverse => Some((3, true)),
+        Orientation::Rotate270 => Some((3, false)),
+    }
+}
+
+/// Remap `data` through the turn/flip pair using the affine source map.
+fn remap_parts(
     data: &[[f32; 3]],
     w: usize,
     h: usize,
-    o: Orientation,
-) -> Option<(Vec<[f32; 3]>, usize, usize)> {
-    if matches!(o, Orientation::Normal | Orientation::Unknown) {
-        return None;
-    }
-    let (nw, nh) = oriented_size(w, h, o);
+    rotation: u8,
+    flip_h: bool,
+) -> (Vec<[f32; 3]>, usize, usize) {
+    let rotation = rotation % 4;
+    let (nw, nh) = if rotation % 2 == 1 { (h, w) } else { (w, h) };
     let mut out = vec![[0.0f32; 3]; nw * nh];
-    if nw > 0 && nh > 0 {
+    if nw > 0 && nh > 0 && w > 0 && h > 0 {
+        let (origin, step_x, step_y) = source_index_map(w, h, rotation, flip_h);
+        let src = data;
         use rayon::prelude::*;
-        let transposing = matches!(
-            o,
-            Orientation::Transpose
-                | Orientation::Rotate90
-                | Orientation::Transverse
-                | Orientation::Rotate270
-        );
-        if transposing {
+        if rotation % 2 == 1 {
             // Transposes read a source column per output row, so walk
             // 32×32 output tiles: the source rows they need stay in L1.
             out.par_chunks_mut(TILE * nw)
@@ -111,69 +89,68 @@ fn remap(
                     for x0 in (0..nw).step_by(TILE) {
                         let x1 = (x0 + TILE).min(nw);
                         for (yy, row) in rows.chunks_mut(nw).enumerate() {
-                            let y = y0 + yy;
-                            for (x, p) in row.iter_mut().enumerate().take(x1).skip(x0) {
-                                let (sx, sy) = oriented_source(w, h, o, x, y);
-                                *p = data[sy * w + sx];
+                            let ty = y0 + yy;
+                            let mut idx = origin + ty as isize * step_y + x0 as isize * step_x;
+                            for p in row.iter_mut().take(x1).skip(x0) {
+                                *p = src[idx as usize];
+                                idx += step_x;
                             }
                         }
                     }
                 });
         } else {
-            out.par_chunks_mut(nw).enumerate().for_each(|(y, row)| {
-                for (x, p) in row.iter_mut().enumerate() {
-                    let (sx, sy) = oriented_source(w, h, o, x, y);
-                    *p = data[sy * w + sx];
+            out.par_chunks_mut(nw).enumerate().for_each(|(ty, row)| {
+                let mut idx = origin + ty as isize * step_y;
+                for p in row.iter_mut() {
+                    *p = src[idx as usize];
+                    idx += step_x;
                 }
             });
         }
     }
-    Some((out, nw, nh))
+    (out, nw, nh)
 }
 
 /// Apply an EXIF orientation.
 pub fn orient_in_place(data: &mut Vec<[f32; 3]>, w: &mut usize, h: &mut usize, o: Orientation) {
-    if let Some((out, nw, nh)) = remap(&data[..], *w, *h, o) {
-        *data = out;
-        *w = nw;
-        *h = nh;
+    match o {
+        Orientation::Normal | Orientation::Unknown => {}
+        Orientation::HorizontalFlip => {
+            let n = *w * *h;
+            data.truncate(n);
+            if *w > 0 {
+                for row in data.chunks_mut(*w) {
+                    row.reverse();
+                }
+            }
+        }
+        Orientation::VerticalFlip => {
+            let (ww, hh) = (*w, *h);
+            data.truncate(ww * hh);
+            if ww > 0 {
+                for y in 0..hh / 2 {
+                    let a = y * ww;
+                    let b = (hh - 1 - y) * ww;
+                    let (left, right) = data.split_at_mut(b);
+                    left[a..a + ww].swap_with_slice(&mut right[..ww]);
+                }
+            }
+        }
+        Orientation::Rotate180 => {
+            let n = *w * *h;
+            data.truncate(n);
+            data.reverse();
+        }
+        _ => {
+            let Some((rotation, flip_h)) = orientation_parts(o) else {
+                return;
+            };
+            let (out, nw, nh) = remap_parts(data, *w, *h, rotation, flip_h);
+            *data = out;
+            *w = nw;
+            *h = nh;
+        }
     }
-}
-
-fn rotate_flip_cow<'a>(
-    data: Cow<'a, [[f32; 3]]>,
-    w: usize,
-    h: usize,
-    quarter_turns: u8,
-    flip_h: bool,
-) -> (Cow<'a, [[f32; 3]]>, usize, usize) {
-    let o = match quarter_turns % 4 {
-        1 => Orientation::Rotate90,
-        2 => Orientation::Rotate180,
-        3 => Orientation::Rotate270,
-        _ => Orientation::Normal,
-    };
-    if !flip_h {
-        return match remap(&data, w, h, o) {
-            Some((d, nw, nh)) => (Cow::Owned(d), nw, nh),
-            None => (data, w, h),
-        };
-    }
-    // The flip happens in turned space, so compose it into the one remap pass.
-    let (nw, nh) = oriented_size(w, h, o);
-    let src = &data[..];
-    use rayon::prelude::*;
-    let out = (0..nh)
-        .into_par_iter()
-        .flat_map_iter(|y| {
-            (0..nw).map(move |x| {
-                let (fx, fy) = (nw - 1 - x, y);
-                let (sx, sy) = oriented_source(w, h, o, fx, fy);
-                src[sy * w + sx]
-            })
-        })
-        .collect();
-    (Cow::Owned(out), nw, nh)
 }
 
 /// Rotate by quarter turns clockwise and optionally flip horizontally.
@@ -184,6 +161,9 @@ pub fn rotate_flip(
     quarter_turns: u8,
     flip_h: bool,
 ) -> (Vec<[f32; 3]>, usize, usize) {
-    let (d, nw, nh) = rotate_flip_cow(Cow::Borrowed(data), w, h, quarter_turns, flip_h);
-    (d.into_owned(), nw, nh)
+    let rotation = quarter_turns % 4;
+    if rotation == 0 && !flip_h {
+        return (data.to_vec(), w, h);
+    }
+    remap_parts(data, w, h, rotation, flip_h)
 }

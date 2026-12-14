@@ -55,16 +55,23 @@ pub(super) fn log_bilinear(d: &[[f32; 3]], w: usize, h: usize, x: f32, y: f32) -
 /// A copy of `data` with `spots` healed in order, so a spot sees the ones before it.
 pub fn apply(data: &[[f32; 3]], w: usize, h: usize, spots: &[HealSpot]) -> Vec<[f32; 3]> {
     let mut out = data.to_vec();
-    if w > 0 && h > 0 {
-        for spot in spots {
-            if spot.path.len() > 1 {
-                stroke::heal_stroke(&mut out, w, h, spot);
-            } else {
-                heal_spot(&mut out, w, h, spot);
-            }
+    apply_in_place(&mut out, w, h, spots);
+    out
+}
+
+/// [`apply`] on a buffer the caller already owns: no full-frame copy.
+pub fn apply_in_place(out: &mut [[f32; 3]], w: usize, h: usize, spots: &[HealSpot]) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let data: &mut [[f32; 3]] = out;
+    for spot in spots {
+        if spot.path.len() > 1 {
+            stroke::heal_stroke(data, w, h, spot);
+        } else {
+            heal_spot(data, w, h, spot);
         }
     }
-    out
 }
 
 /// Seamless cloning on a disc: the source patch plus the harmonic function that takes

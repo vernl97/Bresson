@@ -102,6 +102,19 @@ impl FlatField {
                 (x0, (x0 + 1).min(self.w - 1), gx - x0 as f32)
             })
             .collect();
+        // Horizontal interpolation depends only on the gain-map row and the
+        // output column, not on the output row: precompute it once per map
+        // row, then each output pixel is two loads and one vertical lerp
+        // instead of four loads and three lerps. Same arithmetic order as
+        // the direct bilinear lookup, bit for bit.
+        let mut hrows = vec![[0.0f32; 3]; self.h * w];
+        for (gy, dst) in hrows.chunks_mut(w).enumerate() {
+            let row = &self.gain[gy * self.w..gy * self.w + self.w];
+            for (x, o) in dst.iter_mut().enumerate() {
+                let (x0, x1, tx) = cols[x];
+                *o = std::array::from_fn(|k| row[x0][k] + (row[x1][k] - row[x0][k]) * tx);
+            }
+        }
         let mut out = vec![[0.0f32; 3]; data.len()];
         out.par_chunks_mut(w)
             .zip(data.par_chunks(w))
@@ -114,13 +127,11 @@ impl FlatField {
                     (y0, gy - y0 as f32)
                 };
                 let y1 = (y0 + 1).min(self.h - 1);
-                let row0 = &self.gain[y0 * self.w..y0 * self.w + self.w];
-                let row1 = &self.gain[y1 * self.w..y1 * self.w + self.w];
+                let row0 = &hrows[y0 * w..y0 * w + w];
+                let row1 = &hrows[y1 * w..y1 * w + w];
                 for (x, (o, p)) in dst.iter_mut().zip(src).enumerate() {
-                    let (x0, x1, tx) = cols[x];
                     let g = |k: usize| {
-                        let top = row0[x0][k] + (row0[x1][k] - row0[x0][k]) * tx;
-                        let bottom = row1[x0][k] + (row1[x1][k] - row1[x0][k]) * tx;
+                        let (top, bottom) = (row0[x][k], row1[x][k]);
                         top + (bottom - top) * ty
                     };
                     *o = [p[0] * g(0), p[1] * g(1), p[2] * g(2)];

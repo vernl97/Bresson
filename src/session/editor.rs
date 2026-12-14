@@ -1,8 +1,6 @@
 //! Editor session plumbing: which frame is open, applying and tracking edits,
 //! leaving, and moving between frames.
 
-use std::sync::Arc;
-
 use super::Session;
 use super::events::SessionEvent;
 use super::jobs::{self, JobResult};
@@ -44,9 +42,7 @@ impl Session {
         self.editor_image = ProxyState::Loading;
         let p = self.frames[i].path.clone();
         self.jobs.spawn(move || {
-            let result = jobs::load_editor(&p)
-                .map(Arc::new)
-                .map_err(|e| format!("{e:#}"));
+            let result = jobs::load_editor(&p).map_err(|e| format!("{e:#}"));
             JobResult::Editor { path: p, result }
         });
     }

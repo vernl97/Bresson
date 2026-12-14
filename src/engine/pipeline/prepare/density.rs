@@ -113,17 +113,41 @@ fn density_transform<const EDIT: bool, const MONO: bool>(
     k: &Density,
     d: Cow<'_, [[f32; 3]]>,
 ) -> Vec<[f32; 3]> {
+    density_transform_impl::<EDIT, MONO, false>(k, d)
+}
+
+/// [`density_transform`], optionally undoing the sRGB encode of a linear
+/// scan first in the same per-pixel pass (no clone and no extra pass).
+fn density_transform_impl<const EDIT: bool, const MONO: bool, const LINEAR: bool>(
+    k: &Density,
+    d: Cow<'_, [[f32; 3]]>,
+) -> Vec<[f32; 3]> {
     match d {
         Cow::Owned(mut data) => {
-            data.par_chunks_mut(DENSITY_CHUNK)
-                .for_each(|chunk| density_chunk_in_place::<EDIT, MONO>(k, chunk));
+            data.par_chunks_mut(DENSITY_CHUNK).for_each(|chunk| {
+                if LINEAR {
+                    for p in chunk.iter_mut() {
+                        *p = p.map(color::srgb_encode);
+                    }
+                }
+                density_chunk_in_place::<EDIT, MONO>(k, chunk);
+            });
             data
         }
         Cow::Borrowed(src) => {
             let mut data = vec![[0.0f32; 3]; src.len()];
             data.par_chunks_mut(DENSITY_CHUNK)
                 .zip(src.par_chunks(DENSITY_CHUNK))
-                .for_each(|(dst, src)| density_chunk::<EDIT, MONO>(k, src, dst));
+                .for_each(|(dst, src)| {
+                    if LINEAR {
+                        for (d, s) in dst.iter_mut().zip(src) {
+                            *d = s.map(color::srgb_encode);
+                        }
+                        density_chunk_in_place::<EDIT, MONO>(k, dst);
+                    } else {
+                        density_chunk::<EDIT, MONO>(k, src, dst);
+                    }
+                });
             data
         }
     }
@@ -146,9 +170,9 @@ pub fn prepare_density(src: &SourceImage, s: &Settings, base: [f32; 3]) -> Negat
         buf = Cow::Owned(f.apply(&buf, src.width, src.height));
     }
     if !s.heal.is_empty() {
-        buf = Cow::Owned(crate::engine::heal::apply(
-            &buf, src.width, src.height, &s.heal,
-        ));
+        let mut owned = buf.into_owned();
+        crate::engine::heal::apply_in_place(&mut owned, src.width, src.height, &s.heal);
+        buf = Cow::Owned(owned);
     }
     let (d, w, h) = decode::geometry_cow(
         buf,
@@ -164,17 +188,6 @@ pub fn prepare_density(src: &SourceImage, s: &Settings, base: [f32; 3]) -> Negat
     // decode. Done once, over the frame, so no pixel loop branches on it.
     let linear_scan =
         !src.is_raw && !src.info.icc_trc && s.source == crate::engine::settings::Source::LinearScan;
-    let d = if linear_scan {
-        let mut v = d.into_owned();
-        v.par_chunks_mut(DENSITY_CHUNK).for_each(|chunk| {
-            for p in chunk {
-                *p = p.map(color::srgb_encode);
-            }
-        });
-        Cow::Owned(v)
-    } else {
-        d
-    };
     let base = if linear_scan {
         base.map(color::srgb_encode)
     } else {
@@ -219,10 +232,13 @@ pub fn prepare_density(src: &SourceImage, s: &Settings, base: [f32; 3]) -> Negat
         k.mono,
         k.log_level
     );
-    let data = match (edit_only, s.is_monochrome()) {
-        (true, _) => density_transform::<true, false>(&k, d),
-        (false, true) => density_transform::<false, true>(&k, d),
-        (false, false) => density_transform::<false, false>(&k, d),
+    let data = match (edit_only, s.is_monochrome(), linear_scan) {
+        (true, _, false) => density_transform::<true, false>(&k, d),
+        (false, true, false) => density_transform::<false, true>(&k, d),
+        (false, false, false) => density_transform::<false, false>(&k, d),
+        (true, _, true) => density_transform_impl::<true, false, true>(&k, d),
+        (false, true, true) => density_transform_impl::<false, true, true>(&k, d),
+        (false, false, true) => density_transform_impl::<false, false, true>(&k, d),
     };
     Negative::new(w, h, data)
 }

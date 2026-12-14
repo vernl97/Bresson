@@ -233,29 +233,36 @@ fn set_sof_height(header: &mut [u8], h: u16) -> Result<()> {
 }
 
 /// Insert a DRI segment (restart interval in MCUs) before the SOS segment.
-fn insert_dri(header: &mut Vec<u8>, interval: u16) -> Result<()> {
-    let i = find_segment(header, 0xDA)
+fn insert_dri(jpeg: &mut Vec<u8>, interval: u16) -> Result<()> {
+    let i = find_segment(jpeg, 0xDA)
         .ok_or_else(|| anyhow::anyhow!("JPEG header has no SOS segment"))?;
+    let old_len = jpeg.len();
+    jpeg.resize(old_len + 6, 0);
+    jpeg.copy_within(i..old_len, i + 6);
     let [hi, lo] = interval.to_be_bytes();
-    header.splice(i..i, [0xFF, 0xDD, 0x00, 0x04, hi, lo]);
+    jpeg[i..i + 6].copy_from_slice(&[0xFF, 0xDD, 0x00, 0x04, hi, lo]);
     Ok(())
 }
 
 /// The header and scans of the strips as one JPEG: the first strip's header
 /// (with the full height and a restart interval) and every scan, separated by
-/// RST markers.
+/// RST markers. The first strip's buffer is reused and grown in place.
 fn join_strips(parts: Vec<Vec<u8>>, h: usize, interval: u16) -> Result<Vec<u8>> {
-    let first = &parts[0];
-    let at = scan_start(first).ok_or_else(|| anyhow::anyhow!("JPEG header has no SOS segment"))?;
-    anyhow::ensure!(first.len() >= at + 2, "truncated JPEG scan");
-    let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum::<usize>() + 16);
-    out.extend_from_slice(&first[..at]);
+    let extra = parts.iter().map(Vec::len).sum::<usize>() + 16;
+    let mut it = parts.into_iter();
+    let mut out = it
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("JPEG has no strips"))?;
+    out.reserve(extra.saturating_sub(out.len()));
+    let at = scan_start(&out).ok_or_else(|| anyhow::anyhow!("JPEG header has no SOS segment"))?;
+    anyhow::ensure!(out.len() >= at + 2, "truncated JPEG scan");
     set_sof_height(&mut out, h as u16)?;
     insert_dri(&mut out, interval)?;
-    out.extend_from_slice(&first[at..first.len() - 2]);
-    for (i, part) in parts.iter().enumerate().skip(1) {
+    out.truncate(out.len() - 2); // drop the first strip's EOI
+    for (i, part) in it.enumerate() {
+        let i = i + 1;
         let at =
-            scan_start(part).ok_or_else(|| anyhow::anyhow!("JPEG header has no SOS segment"))?;
+            scan_start(&part).ok_or_else(|| anyhow::anyhow!("JPEG header has no SOS segment"))?;
         anyhow::ensure!(part.len() >= at + 2, "truncated JPEG scan");
         out.extend_from_slice(&[0xFF, 0xD0 + (i as u8 & 7)]);
         out.extend_from_slice(&part[at..part.len() - 2]);

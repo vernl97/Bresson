@@ -1,5 +1,7 @@
 //! Quantizing the frame into strips and deflating each strip in parallel.
 
+use std::cell::RefCell;
+
 use anyhow::Result;
 use flate2::{Compress, Compression as FlateLevel, FlushCompress, Status};
 use rayon::prelude::*;
@@ -17,12 +19,11 @@ struct Deflater {
 }
 
 impl Deflater {
-    /// `raw_bytes`: the strip as it is fed to the compressor.
-    fn new(raw_bytes: usize) -> Self {
+    fn new() -> Self {
         Self {
             comp: Compress::new(FlateLevel::new(LEVEL), true),
-            wide: Vec::with_capacity(raw_bytes / 2),
-            raw: Vec::with_capacity(raw_bytes),
+            wide: Vec::new(),
+            raw: Vec::new(),
         }
     }
 
@@ -36,6 +37,19 @@ impl Deflater {
     fn deflate_wide(&mut self) -> std::io::Result<Vec<u8>> {
         deflate(&mut self.comp, bytemuck::cast_slice(&self.wide))
     }
+}
+
+thread_local! {
+    /// One deflater per worker, kept across strips and export calls so the
+    /// hash tables and strip buffers are allocated once per thread.
+    static DEFLATER: RefCell<Option<Deflater>> = const { RefCell::new(None) };
+}
+
+fn with_deflater<T>(f: impl FnOnce(&mut Deflater) -> T) -> T {
+    DEFLATER.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        f(slot.get_or_insert_with(Deflater::new))
+    })
 }
 
 /// Rows per strip: as many as fit under [`STRIP_BYTES`], but few enough rows
@@ -63,7 +77,7 @@ pub(super) fn compress_strips(
     // Every strip boundary is a row boundary, so the last chunk is the last strip.
     let strips = samples
         .par_chunks(strip_bytes)
-        .map_init(|| Deflater::new(0), |d, raw| deflate(&mut d.comp, raw))
+        .map(|raw| with_deflater(|d| deflate(&mut d.comp, raw)))
         .collect::<std::io::Result<Vec<_>>>()?;
     Ok((rows_per_strip, strips))
 }
@@ -81,9 +95,8 @@ pub(super) fn compress_pixel_strips(
     let strip_px = w * rows_per_strip;
     let strips = px
         .par_chunks(strip_px)
-        .map_init(
-            || Deflater::new(strip_px * bytes_per_px),
-            |d, strip| {
+        .map(|strip| {
+            with_deflater(|d| {
                 // Sixteen at a time on NEON, bit for bit
                 // `(v.clamp(0, 1) * 65535).round() as u16` (or `* 255`), and
                 // straight into the deflate input: 16-bit samples are native
@@ -97,8 +110,8 @@ pub(super) fn compress_pixel_strips(
                     super::super::quantize_u8_slice(strip, &mut d.raw);
                     d.deflate_raw()
                 }
-            },
-        )
+            })
+        })
         .collect::<std::io::Result<Vec<_>>>()?;
     Ok((rows_per_strip, strips))
 }

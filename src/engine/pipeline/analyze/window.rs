@@ -12,21 +12,33 @@ const ANALYSIS_MARGIN: f32 = 5.0;
 /// and light past the film are trimmed off the edges first (see
 /// [`frame_insets`]), then [`ANALYSIS_MARGIN`].
 pub fn analysis_buffer(neg: &Negative, s: &Settings) -> Negative {
+    // `decode::downscale` returns a copy when the frame is already small
+    // enough; crop and blur straight from the frame instead of copying first.
+    if neg.width == 0 || neg.height == 0 || neg.width.max(neg.height) <= ANALYSIS_SIZE {
+        return analysis_buffer_of(&neg.data, neg.width, neg.height, s);
+    }
     let (d, w, h) = decode::downscale(&neg.data, neg.width, neg.height, ANALYSIS_SIZE);
+    analysis_buffer_of(&d, w, h, s)
+}
+
+/// Crop and blur an already downscaled (or small enough) frame.
+fn analysis_buffer_of(data: &[[f32; 3]], w: usize, h: usize, s: &Settings) -> Negative {
     let first = if s.image_type == ImageType::EditOnly {
         [0.0; 4]
     } else {
-        frame_insets(&d, w, h)
+        frame_insets(data, w, h)
     };
     // The rebate trim and the margin are two crops of the same buffer; their
     // rounding composes into one rect, so the buffer is copied once.
     let (x0, y0, nw, nh) = combined_rect(crop_rect(w, h, first), [ANALYSIS_MARGIN; 4]);
-    let d = if (x0, y0, nw, nh) == (0, 0, w, h) {
-        d
+    let cropped;
+    let src: &[[f32; 3]] = if (x0, y0, nw, nh) == (0, 0, w, h) {
+        data
     } else {
-        crop_region(&d, w, x0, y0, nw, nh)
+        cropped = crop_region(data, w, x0, y0, nw, nh);
+        &cropped
     };
-    let d = look::gaussian_blur_3(&d, nw, nh, 2.0);
+    let d = look::gaussian_blur_3(src, nw, nh, 2.0);
     Negative::new(nw, nh, d)
 }
 
@@ -93,8 +105,12 @@ fn not_image(p: [f32; 3], opaque: f32) -> bool {
 /// frame's densest area. A holder or mask reads as dense as the scan can
 /// measure, which for many scanners and cameras is only 2–2.5 D.
 pub(super) fn opaque_density(d: &[[f32; 3]]) -> f32 {
-    let mut v: Vec<f32> = Vec::with_capacity(d.len());
-    v.extend(d.iter().map(|p| p[0].min(p[1]).min(p[2])));
+    let v: Vec<f32> = d.iter().map(|p| p[0].min(p[1]).min(p[2])).collect();
+    opaque_from_minima(v)
+}
+
+/// [`opaque_density`] from per-pixel minima already collected in a scan.
+pub(super) fn opaque_from_minima(mut v: Vec<f32>) -> f32 {
     (quantile(&mut v, 0.999) as f32 - 0.2).max(1.4)
 }
 

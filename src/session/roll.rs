@@ -149,7 +149,8 @@ impl Session {
             } else {
                 Vec::new()
             };
-            let sidecars: Vec<_> = scans.iter().map(|p| sidecar::load(p)).collect();
+            use rayon::prelude::*;
+            let sidecars: Vec<_> = scans.par_iter().map(|p| sidecar::load(p)).collect();
             let edited = scans
                 .iter()
                 .filter_map(|p| {

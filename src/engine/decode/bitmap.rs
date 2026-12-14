@@ -159,67 +159,140 @@ pub(super) enum PxLut {
     Icc16([Vec<f32>; 3]),
 }
 
-#[inline]
-fn u16_at(raw: &[u8], i: usize, le: bool) -> u16 {
-    let b = [raw[i], raw[i + 1]];
-    if le {
-        u16::from_le_bytes(b)
+/// Read one 16-bit sample from a fixed six-byte pixel in file byte order.
+#[inline(always)]
+fn sample16<const LE: bool>(b: &[u8; 6], k: usize) -> u16 {
+    let x = [b[k], b[k + 1]];
+    if LE {
+        u16::from_le_bytes(x)
     } else {
-        u16::from_be_bytes(b)
+        u16::from_be_bytes(x)
     }
+}
+
+#[inline(always)]
+fn pixel16<const LE: bool>(b: &[u8; 6]) -> [u16; 3] {
+    [
+        sample16::<LE>(b, 0),
+        sample16::<LE>(b, 2),
+        sample16::<LE>(b, 4),
+    ]
 }
 
 /// Convert four pixels per iteration so the twelve table loads are independent
 /// and the backend can overlap their latency.
 fn convert8(raw: &[u8], out: &mut [[f32; 3]], f: impl Fn(usize, u8) -> f32) {
-    let mut i = 0;
-    for (o, r) in out.chunks_exact_mut(4).zip(raw.chunks_exact(12)) {
-        let r: &[u8; 12] = r.try_into().unwrap();
-        o[0] = [f(0, r[0]), f(1, r[1]), f(2, r[2])];
-        o[1] = [f(0, r[3]), f(1, r[4]), f(2, r[5])];
-        o[2] = [f(0, r[6]), f(1, r[7]), f(2, r[8])];
-        o[3] = [f(0, r[9]), f(1, r[10]), f(2, r[11])];
-        i += 4;
+    let (px, _) = raw.as_chunks::<3>();
+    let (px4, px_rem) = px.as_chunks::<4>();
+    let (out4, out_rem) = out.as_chunks_mut::<4>();
+    for (p, o) in px4.iter().zip(out4) {
+        o[0] = [f(0, p[0][0]), f(1, p[0][1]), f(2, p[0][2])];
+        o[1] = [f(0, p[1][0]), f(1, p[1][1]), f(2, p[1][2])];
+        o[2] = [f(0, p[2][0]), f(1, p[2][1]), f(2, p[2][2])];
+        o[3] = [f(0, p[3][0]), f(1, p[3][1]), f(2, p[3][2])];
     }
-    for (k, p) in out[i..].iter_mut().enumerate() {
-        let b = (i + k) * 3;
-        *p = [f(0, raw[b]), f(1, raw[b + 1]), f(2, raw[b + 2])];
-    }
-}
-
-/// The same four-pixel unrolling for 16-bit samples. `SWAP` is false when the
-/// file is in the host byte order, so the sample load needs no byte swap.
-fn convert16<const SWAP: bool>(raw: &[u8], out: &mut [[f32; 3]], f: impl Fn(usize, u16) -> f32) {
-    let mut i = 0;
-    for (o, r) in out.chunks_exact_mut(4).zip(raw.chunks_exact(24)) {
-        let r: &[u8; 24] = r.try_into().unwrap();
-        let s = |k: usize| {
-            if SWAP {
-                u16::from_ne_bytes([r[k + 1], r[k]])
-            } else {
-                u16::from_ne_bytes([r[k], r[k + 1]])
-            }
-        };
-        o[0] = [f(0, s(0)), f(1, s(2)), f(2, s(4))];
-        o[1] = [f(0, s(6)), f(1, s(8)), f(2, s(10))];
-        o[2] = [f(0, s(12)), f(1, s(14)), f(2, s(16))];
-        o[3] = [f(0, s(18)), f(1, s(20)), f(2, s(22))];
-        i += 4;
-    }
-    for (k, p) in out[i..].iter_mut().enumerate() {
-        let b = (i + k) * 6;
-        let s = |k: usize| {
-            if SWAP {
-                u16::from_ne_bytes([raw[b + k + 1], raw[b + k]])
-            } else {
-                u16::from_ne_bytes([raw[b + k], raw[b + k + 1]])
-            }
-        };
-        *p = [f(0, s(0)), f(1, s(2)), f(2, s(4))];
+    for (p, o) in px_rem.iter().zip(out_rem) {
+        *o = [f(0, p[0]), f(1, p[1]), f(2, p[2])];
     }
 }
 
-pub(super) fn convert_strip(
+/// The same four-pixel unrolling for 16-bit samples. `LE` is the file's byte
+/// order; on a little-endian host the common `true` case is a native load.
+fn convert16<const LE: bool>(raw: &[u8], out: &mut [[f32; 3]], f: impl Fn(usize, u16) -> f32) {
+    let (px, _) = raw.as_chunks::<6>();
+    let (px4, px_rem) = px.as_chunks::<4>();
+    let (out4, out_rem) = out.as_chunks_mut::<4>();
+    for (p, o) in px4.iter().zip(out4) {
+        let (a, b, c, d) = (
+            pixel16::<LE>(&p[0]),
+            pixel16::<LE>(&p[1]),
+            pixel16::<LE>(&p[2]),
+            pixel16::<LE>(&p[3]),
+        );
+        o[0] = [f(0, a[0]), f(1, a[1]), f(2, a[2])];
+        o[1] = [f(0, b[0]), f(1, b[1]), f(2, b[2])];
+        o[2] = [f(0, c[0]), f(1, c[1]), f(2, c[2])];
+        o[3] = [f(0, d[0]), f(1, d[1]), f(2, d[2])];
+    }
+    for (p, o) in px_rem.iter().zip(out_rem) {
+        let s = pixel16::<LE>(p);
+        *o = [f(0, s[0]), f(1, s[1]), f(2, s[2])];
+    }
+}
+
+/// Fused horizontal predictor undo and 8-bit conversion for one row: each
+/// sample is the wrapping sum of itself and its channel predecessor three
+/// samples back, looked up straight into the output without a scratch copy.
+fn convert8_predictor(raw: &[u8], out: &mut [[f32; 3]], f: impl Fn(usize, u8) -> f32) {
+    let (px, _) = raw.as_chunks::<3>();
+    let (px4, px_rem) = px.as_chunks::<4>();
+    let (out4, out_rem) = out.as_chunks_mut::<4>();
+    let mut acc = [0u8; 3];
+    for (p, o) in px4.iter().zip(out4) {
+        let mut s = [[0u8; 3]; 4];
+        for (j, q) in p.iter().enumerate() {
+            acc = [
+                acc[0].wrapping_add(q[0]),
+                acc[1].wrapping_add(q[1]),
+                acc[2].wrapping_add(q[2]),
+            ];
+            s[j] = acc;
+        }
+        o[0] = [f(0, s[0][0]), f(1, s[0][1]), f(2, s[0][2])];
+        o[1] = [f(0, s[1][0]), f(1, s[1][1]), f(2, s[1][2])];
+        o[2] = [f(0, s[2][0]), f(1, s[2][1]), f(2, s[2][2])];
+        o[3] = [f(0, s[3][0]), f(1, s[3][1]), f(2, s[3][2])];
+    }
+    for (p, o) in px_rem.iter().zip(out_rem) {
+        acc = [
+            acc[0].wrapping_add(p[0]),
+            acc[1].wrapping_add(p[1]),
+            acc[2].wrapping_add(p[2]),
+        ];
+        *o = [f(0, acc[0]), f(1, acc[1]), f(2, acc[2])];
+    }
+}
+
+/// Fused horizontal predictor undo and 16-bit conversion for one row, with
+/// exact wrapping sample arithmetic in the file's byte order.
+fn convert16_predictor<const LE: bool>(
+    raw: &[u8],
+    out: &mut [[f32; 3]],
+    f: impl Fn(usize, u16) -> f32,
+) {
+    let (px, _) = raw.as_chunks::<6>();
+    let (px4, px_rem) = px.as_chunks::<4>();
+    let (out4, out_rem) = out.as_chunks_mut::<4>();
+    let mut acc = [0u16; 3];
+    for (p, o) in px4.iter().zip(out4) {
+        let mut s = [[0u16; 3]; 4];
+        for (j, q) in p.iter().enumerate() {
+            let v = pixel16::<LE>(q);
+            acc = [
+                acc[0].wrapping_add(v[0]),
+                acc[1].wrapping_add(v[1]),
+                acc[2].wrapping_add(v[2]),
+            ];
+            s[j] = acc;
+        }
+        o[0] = [f(0, s[0][0]), f(1, s[0][1]), f(2, s[0][2])];
+        o[1] = [f(0, s[1][0]), f(1, s[1][1]), f(2, s[1][2])];
+        o[2] = [f(0, s[2][0]), f(1, s[2][1]), f(2, s[2][2])];
+        o[3] = [f(0, s[3][0]), f(1, s[3][1]), f(2, s[3][2])];
+    }
+    for (p, o) in px_rem.iter().zip(out_rem) {
+        let v = pixel16::<LE>(p);
+        acc = [
+            acc[0].wrapping_add(v[0]),
+            acc[1].wrapping_add(v[1]),
+            acc[2].wrapping_add(v[2]),
+        ];
+        *o = [f(0, acc[0]), f(1, acc[1]), f(2, acc[2])];
+    }
+}
+
+/// Convert one predictor-free image row through the strip's lookup table.
+pub(super) fn convert_row(
     raw: &[u8],
     out: &mut [[f32; 3]],
     sample_bytes: usize,
@@ -232,40 +305,47 @@ pub(super) fn convert_strip(
             PxLut::Icc8(l) => convert8(raw, out, |c, v| l[c][v as usize]),
             _ => unreachable!("8-bit strip with a 16-bit table"),
         }
-    } else if le == cfg!(target_endian = "little") {
-        match lut {
-            PxLut::Srgb16(l) => convert16::<false>(raw, out, |_, v| l[v as usize]),
-            PxLut::Icc16(l) => convert16::<false>(raw, out, |c, v| l[c][v as usize]),
-            _ => unreachable!("16-bit strip with an 8-bit table"),
-        }
-    } else {
+    } else if le {
         match lut {
             PxLut::Srgb16(l) => convert16::<true>(raw, out, |_, v| l[v as usize]),
             PxLut::Icc16(l) => convert16::<true>(raw, out, |c, v| l[c][v as usize]),
             _ => unreachable!("16-bit strip with an 8-bit table"),
         }
+    } else {
+        match lut {
+            PxLut::Srgb16(l) => convert16::<false>(raw, out, |_, v| l[v as usize]),
+            PxLut::Icc16(l) => convert16::<false>(raw, out, |c, v| l[c][v as usize]),
+            _ => unreachable!("16-bit strip with an 8-bit table"),
+        }
     }
 }
 
-/// Undo TIFF horizontal differencing (Predictor 2) row by row, in place.
-pub(super) fn undo_predictor(buf: &mut [u8], w: usize, rows: usize, sample_bytes: usize, le: bool) {
-    let stride = w * 3;
+/// Undo horizontal differencing (Predictor 2) and convert one image row
+/// in a single pass, without a separate strip buffer or predictor pass.
+pub(super) fn convert_predictor_row(
+    raw: &[u8],
+    out: &mut [[f32; 3]],
+    sample_bytes: usize,
+    le: bool,
+    lut: &PxLut,
+) {
     if sample_bytes == 1 {
-        for row in buf[..rows * stride].chunks_exact_mut(stride) {
-            for i in 3..stride {
-                let v = row[i].wrapping_add(row[i - 3]);
-                row[i] = v;
-            }
+        match lut {
+            PxLut::Srgb8(l) => convert8_predictor(raw, out, |_, v| l[v as usize]),
+            PxLut::Icc8(l) => convert8_predictor(raw, out, |c, v| l[c][v as usize]),
+            _ => unreachable!("8-bit strip with a 16-bit table"),
+        }
+    } else if le {
+        match lut {
+            PxLut::Srgb16(l) => convert16_predictor::<true>(raw, out, |_, v| l[v as usize]),
+            PxLut::Icc16(l) => convert16_predictor::<true>(raw, out, |c, v| l[c][v as usize]),
+            _ => unreachable!("16-bit strip with an 8-bit table"),
         }
     } else {
-        for row in buf[..rows * stride * 2].chunks_exact_mut(stride * 2) {
-            for i in 3..stride {
-                let (p, q) = (i * 2, (i - 3) * 2);
-                let v = u16_at(row, p, le).wrapping_add(u16_at(row, q, le));
-                let e = if le { v.to_le_bytes() } else { v.to_be_bytes() };
-                row[p] = e[0];
-                row[p + 1] = e[1];
-            }
+        match lut {
+            PxLut::Srgb16(l) => convert16_predictor::<false>(raw, out, |_, v| l[v as usize]),
+            PxLut::Icc16(l) => convert16_predictor::<false>(raw, out, |c, v| l[c][v as usize]),
+            _ => unreachable!("16-bit strip with an 8-bit table"),
         }
     }
 }

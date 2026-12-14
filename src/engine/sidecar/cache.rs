@@ -8,10 +8,14 @@ use super::project_dir;
 /// header; earlier versions named them `.json`).
 pub const PROXY_EXT: &str = "prx";
 pub fn proxy_cache_path(image: &Path) -> Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     let key = cache_key(image)?;
-    let dir = dirs::cache_dir()?.join("nlp-studio").join("proxies");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir.join(format!("{key:016x}.{PROXY_EXT}")))
+    let dir = DIR.get_or_init(|| {
+        let dir = dirs::cache_dir()?.join("nlp-studio").join("proxies");
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir)
+    });
+    Some(dir.as_ref()?.join(format!("{key:016x}.{PROXY_EXT}")))
 }
 
 fn cache_key(image: &Path) -> Option<u64> {

@@ -3,6 +3,8 @@
 //! (Frontier, Noritsu) crop every frame this way. The plugin leaves cropping
 //! to Lightroom, so there is no Lua counterpart.
 
+use rayon::prelude::*;
+
 use super::decode::{self, SourceImage};
 use super::settings::Settings;
 
@@ -44,16 +46,20 @@ pub struct Detected {
 /// no plausible frame is found.
 pub fn detect(src: &SourceImage, s: &Settings, base: [f32; 3]) -> Option<Detected> {
     let (d, w, h) = decode::downscale(&src.data, src.width, src.height, SIZE);
-    let (d, w, h) = decode::rotate_flip(&d, w, h, s.rotation, s.flip_h);
+    let (d, w, h) = if s.rotation.is_multiple_of(4) && !s.flip_h {
+        (d, w, h)
+    } else {
+        decode::rotate_flip(&d, w, h, s.rotation, s.flip_h)
+    };
     if w < 32 || h < 32 {
         return None;
     }
-    let px: Vec<Px> = d.iter().map(|p| classify(*p, base)).collect();
-    let mask: Vec<bool> = px.iter().map(|p| p.class != Class::Image).collect();
+    let px: Vec<Px> = d.par_iter().map(|p| classify(*p, base)).collect();
+    let mask: Vec<bool> = px.par_iter().map(|p| p.class != Class::Image).collect();
     let angle = angle(&mask, w, h);
     let (px, w, h) = if angle != 0.0 {
         let (d, w, h) = decode::straighten(&d, w, h, angle);
-        (d.iter().map(|p| classify(*p, base)).collect(), w, h)
+        (d.par_iter().map(|p| classify(*p, base)).collect(), w, h)
     } else {
         (px, w, h)
     };
@@ -157,12 +163,19 @@ fn insets(px: &[Px], w: usize, h: usize) -> Option<[f32; 4]> {
     ];
     let mut out = [0.0f32; 4];
     for (k, &(n, horizontal, rev)) in sides.iter().enumerate() {
-        let line = |i: usize| {
-            let i = if rev { n - 1 - i } else { i };
-            line_border(px, w, h, horizontal, i)
-        };
         // First line where a run of image lines starts.
         let limit = (n as f32 * MAX_INSET / 100.0) as usize;
+        // Overlapping lookahead runs ask about the same lines several times.
+        let mut cache: Vec<Option<bool>> = vec![None; (limit + IMAGE_RUN).min(n)];
+        let mut line = |i: usize| {
+            if let Some(v) = cache[i] {
+                return v;
+            }
+            let line = if rev { n - 1 - i } else { i };
+            let v = line_border(px, w, h, horizontal, line);
+            cache[i] = Some(v);
+            v
+        };
         let edge = (0..=limit).find(|&i| (i..i + IMAGE_RUN).all(|j| j < n && !line(j)))?;
         out[k] = if edge == 0 {
             0.0

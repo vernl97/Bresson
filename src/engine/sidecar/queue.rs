@@ -5,13 +5,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use super::{remove_temp, write_temp};
 
 struct Job {
     seq: u64,
-    json: String,
+    json: Arc<str>,
 }
 
 struct State {
@@ -37,6 +38,8 @@ static READY: Condvar = Condvar::new();
 static WORKER: OnceLock<()> = OnceLock::new();
 static COMMIT_LOCK: Mutex<()> = Mutex::new(());
 static SAVE_ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Number of pending jobs, so `cached` can skip the mutex while idle.
+static PENDING: AtomicUsize = AtomicUsize::new(0);
 
 fn lock_state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -50,16 +53,22 @@ pub(super) fn save(path: PathBuf, json: String) {
             .spawn(writer_loop)
             .expect("spawn sidecar writer");
     });
+    let json: Arc<str> = Arc::from(json);
     let mut st = lock_state();
     let seq = st.next_seq;
     st.next_seq += 1;
-    st.pending.insert(path, Job { seq, json });
+    if st.pending.insert(path, Job { seq, json }).is_none() {
+        PENDING.fetch_add(1, Ordering::Release);
+    }
     drop(st);
     READY.notify_one();
 }
 
 /// Latest queued JSON for `path`, until its write commits to disk.
-pub(super) fn cached(path: &Path) -> Option<String> {
+pub(super) fn cached(path: &Path) -> Option<Arc<str>> {
+    if PENDING.load(Ordering::Acquire) == 0 {
+        return None;
+    }
     lock_state().pending.get(path).map(|job| job.json.clone())
 }
 
@@ -116,17 +125,16 @@ fn writer_loop() {
 }
 
 fn write_job(path: &Path, job: Job) {
+    // Skip writing a temp file for a job already superseded by a newer save.
+    if !is_current(path, &job) {
+        return;
+    }
     let tmp = match write_temp(path, &job.json) {
         Ok(tmp) => tmp,
         Err(e) => return fail(path, &job, e),
     };
     let _commit = COMMIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let current = {
-        let st = lock_state();
-        st.pending.get(path).is_some_and(|p| p.seq == job.seq)
-            && st.committed.get(path).copied().unwrap_or(0) < job.seq
-    };
-    if !current {
+    if !is_current(path, &job) {
         let _ = remove_temp(&tmp);
         return;
     }
@@ -139,7 +147,14 @@ fn write_job(path: &Path, job: Job) {
     st.committed.insert(path.to_path_buf(), job.seq);
     if st.pending.get(path).is_some_and(|p| p.seq == job.seq) {
         st.pending.remove(path);
+        PENDING.fetch_sub(1, Ordering::Release);
     }
+}
+
+fn is_current(path: &Path, job: &Job) -> bool {
+    let st = lock_state();
+    st.pending.get(path).is_some_and(|p| p.seq == job.seq)
+        && st.committed.get(path).copied().unwrap_or(0) < job.seq
 }
 
 fn fail(path: &Path, job: &Job, e: anyhow::Error) {
@@ -148,6 +163,7 @@ fn fail(path: &Path, job: &Job, e: anyhow::Error) {
         return;
     }
     st.pending.remove(path);
+    PENDING.fetch_sub(1, Ordering::Release);
     drop(st);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     SAVE_ERRORS

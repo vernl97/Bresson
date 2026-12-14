@@ -3,7 +3,8 @@
 use anyhow::Result;
 
 use super::bitmap::{
-    PxLut, convert_strip, srgb_u8_lut, srgb_u16_lut, trc_table_u8, trc_table_u16, undo_predictor,
+    PxLut, convert_predictor_row, convert_row, srgb_u8_lut, srgb_u16_lut, trc_table_u8,
+    trc_table_u16,
 };
 use super::{SourceImage, SourceInfo, color, icc};
 
@@ -113,39 +114,60 @@ pub(super) fn try_load_tiff_fast(bytes: &[u8]) -> Option<Result<SourceImage>> {
     };
     let row_bytes = w * 3 * sample_bytes;
     let mut data = vec![[0.0f32; 3]; w * h];
-    let res = data
-        .par_chunks_mut(rows_per_strip * w)
-        .enumerate()
-        .try_for_each_init(Vec::<u8>::new, |buf, (si, out)| -> Result<(), ()> {
-            let off = offsets[si] as usize;
-            let cnt = counts[si] as usize;
-            let rows = out.len() / w;
-            let expected = rows * row_bytes;
-            if compression == 1 && cnt < expected {
-                return Err(());
+    if compression == 1 {
+        for (si, &cnt) in counts.iter().enumerate() {
+            let rows = rows_per_strip.min(h - si * rows_per_strip);
+            if cnt < (rows * row_bytes) as u64 {
+                return None;
             }
-            if compression == 1 && predictor == 1 {
-                let raw = bytes.get(off..off + expected).ok_or(())?;
-                convert_strip(raw, out, sample_bytes, le, &lut);
-                return Ok(());
-            }
-            if compression == 1 {
-                buf.clear();
-                buf.extend_from_slice(bytes.get(off..off + expected).ok_or(())?);
-            } else {
+        }
+        let res = data
+            .par_chunks_mut(w)
+            .enumerate()
+            .try_for_each(|(r, out)| -> Result<(), ()> {
+                let si = r / rows_per_strip;
+                let off = offsets[si] as usize + (r - si * rows_per_strip) * row_bytes;
+                let raw = bytes.get(off..off + row_bytes).ok_or(())?;
+                if predictor == 1 {
+                    convert_row(raw, out, sample_bytes, le, &lut);
+                } else {
+                    convert_predictor_row(raw, out, sample_bytes, le, &lut);
+                }
+                Ok(())
+            });
+        if res.is_err() {
+            return None;
+        }
+    } else {
+        let par_rows = offsets.len() < rayon::current_num_threads() * 2;
+        let res = data
+            .par_chunks_mut(rows_per_strip * w)
+            .enumerate()
+            .try_for_each_init(Vec::<u8>::new, |buf, (si, out)| -> Result<(), ()> {
+                let off = offsets[si] as usize;
+                let cnt = counts[si] as usize;
+                let rows = out.len() / w;
+                let expected = rows * row_bytes;
                 buf.clear();
                 buf.resize(expected, 0);
                 let mut z = flate2::read::ZlibDecoder::new(bytes.get(off..off + cnt).ok_or(())?);
                 z.read_exact(buf.as_mut_slice()).map_err(|_| ())?;
-            }
-            if predictor == 2 {
-                undo_predictor(buf.as_mut_slice(), w, rows, sample_bytes, le);
-            }
-            convert_strip(buf.as_slice(), out, sample_bytes, le, &lut);
-            Ok(())
-        });
-    if res.is_err() {
-        return None;
+                convert_strip_rows(
+                    buf.as_slice(),
+                    out,
+                    w,
+                    row_bytes,
+                    sample_bytes,
+                    le,
+                    &lut,
+                    predictor,
+                    par_rows,
+                );
+                Ok(())
+            });
+        if res.is_err() {
+            return None;
+        }
     }
     Some(Ok(SourceImage {
         width: w,
@@ -165,6 +187,39 @@ pub(super) fn try_load_tiff_fast(bytes: &[u8]) -> Option<Result<SourceImage>> {
             icc_trc: trc.is_some(),
         },
     }))
+}
+
+/// Convert a decompressed strip's rows, optionally spreading them over the
+/// rayon pool when there are too few strips to keep every thread busy.
+#[allow(clippy::too_many_arguments)]
+fn convert_strip_rows(
+    raw: &[u8],
+    out: &mut [[f32; 3]],
+    w: usize,
+    row_bytes: usize,
+    sample_bytes: usize,
+    le: bool,
+    lut: &PxLut,
+    predictor: u32,
+    parallel: bool,
+) {
+    use rayon::prelude::*;
+    let one = |r: &[u8], o: &mut [[f32; 3]]| {
+        if predictor == 1 {
+            convert_row(r, o, sample_bytes, le, lut);
+        } else {
+            convert_predictor_row(r, o, sample_bytes, le, lut);
+        }
+    };
+    if parallel {
+        raw.par_chunks_exact(row_bytes)
+            .zip(out.par_chunks_mut(w))
+            .for_each(|(r, o)| one(r, o));
+    } else {
+        raw.chunks_exact(row_bytes)
+            .zip(out.chunks_exact_mut(w))
+            .for_each(|(r, o)| one(r, o));
+    }
 }
 
 /// The Software tag (305) of a TIFF-based file's first IFD.

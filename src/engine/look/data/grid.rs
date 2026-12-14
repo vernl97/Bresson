@@ -27,6 +27,35 @@ pub(super) fn node_weights(x: f32, n: usize) -> [(usize, f32); 2] {
 /// multiply and add per corner, never a fused one, so rounding matches.
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
+pub(super) fn grid_sum_v(
+    grid: &[[f32; 4]; GRID],
+    b00: usize,
+    b10: usize,
+    ht: f32,
+    sw: [f32; 2],
+    vw: [f32; 2],
+) -> std::arch::aarch64::float32x4_t {
+    use std::arch::aarch64::*;
+    // SAFETY: register arithmetic on four lanes loaded from the fixed-size
+    // grid; `base + row + col` stays below `GRID`, as in the scalar walk.
+    unsafe {
+        let mut sum = vdupq_n_f32(0.0);
+        for (base, hw) in [(b00, 1.0 - ht), (b10, ht)] {
+            let [s0, s1] = [base, base + VALUES];
+            let [w00, w01] = [hw * sw[0], hw * sw[1]];
+            for (row, ws) in [(s0, w00), (s1, w01)] {
+                let g0 = vld1q_f32(grid[row].as_ptr());
+                sum = vaddq_f32(sum, vmulq_n_f32(g0, ws * vw[0]));
+                let g1 = vld1q_f32(grid[row + 1].as_ptr());
+                sum = vaddq_f32(sum, vmulq_n_f32(g1, ws * vw[1]));
+            }
+        }
+        sum
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
 pub(super) fn grid_sum(
     grid: &[[f32; 4]; GRID],
     b00: usize,
@@ -36,23 +65,11 @@ pub(super) fn grid_sum(
     vw: [f32; 2],
 ) -> [f32; 4] {
     use std::arch::aarch64::*;
-    // SAFETY: register arithmetic on four lanes loaded from the fixed-size
-    // grid; `base + row + col` stays below `GRID`, as in the scalar walk.
-    unsafe {
-        let mut sum = vdupq_n_f32(0.0);
-        for (base, hw) in [(b00, 1.0 - ht), (b10, ht)] {
-            for (row, sw) in [(0usize, sw[0]), (VALUES, sw[1])] {
-                for (col, vw) in [(0usize, vw[0]), (1usize, vw[1])] {
-                    let w = hw * sw * vw;
-                    let g = vld1q_f32(grid[base + row + col].as_ptr());
-                    sum = vaddq_f32(sum, vmulq_n_f32(g, w));
-                }
-            }
-        }
-        let mut out = [0.0f32; 4];
-        vst1q_f32(out.as_mut_ptr(), sum);
-        out
-    }
+    let sum = grid_sum_v(grid, b00, b10, ht, sw, vw);
+    let mut out = [0.0f32; 4];
+    // SAFETY: contiguous four-lane store into a local array.
+    unsafe { vst1q_f32(out.as_mut_ptr(), sum) };
+    out
 }
 
 #[cfg(not(target_arch = "aarch64"))]

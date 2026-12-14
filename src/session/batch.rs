@@ -32,8 +32,15 @@ impl Session {
 
     /// Picks, unflagged and rejected frames, for the filter tabs.
     pub fn filter_counts(&self) -> (usize, usize, usize) {
-        let count = |flag| self.frames.iter().filter(|f| f.sc.flag == flag).count();
-        (count(Flag::Pick), count(Flag::None), count(Flag::Reject))
+        let (mut pick, mut none, mut reject) = (0, 0, 0);
+        for f in &self.frames {
+            match f.sc.flag {
+                Flag::Pick => pick += 1,
+                Flag::None => none += 1,
+                Flag::Reject => reject += 1,
+            }
+        }
+        (pick, none, reject)
     }
 
     /// The frames Export and the contact sheet act on: the selection, or else

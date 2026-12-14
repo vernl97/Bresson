@@ -2,13 +2,14 @@
 //! network-folder detection and proxy concurrency.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::engine::decode::{self, SourceImage};
 use crate::engine::sidecar;
 
 use super::super::types::THUMB_SIZE;
-use super::cache::{CACHE_CAP, read_cache_hit, thumb_cache_path, trim_cache, write_cache};
+use super::cache::{CACHE_CAP, maybe_trim_cache, read_cache_hit, thumb_cache_path, write_cache};
 use super::{EDITOR_SIZE, PROXY_SIZE};
 
 static NETWORK_FOLDER: AtomicBool = AtomicBool::new(false);
@@ -82,7 +83,25 @@ pub fn load_proxy(path: &Path) -> anyhow::Result<SourceImage> {
     let img = decode::load(path, Some(PROXY_SIZE))?;
     if let Some(c) = &cache {
         write_cache(c, &img);
-        trim_cache(c.parent(), sidecar::PROXY_EXT, CACHE_CAP);
+        maybe_trim_cache(c.parent(), sidecar::PROXY_EXT, CACHE_CAP);
+    }
+    Ok(img)
+}
+
+/// [`load_proxy`] for the grid's background job: a cache miss returns the
+/// decoded proxy immediately and streams the cache file to disk on the pool.
+fn load_proxy_async(path: &Path) -> anyhow::Result<Arc<SourceImage>> {
+    let cache = sidecar::proxy_cache_path(path);
+    if let Some(img) = cache.as_deref().and_then(read_cache_hit) {
+        return Ok(Arc::new(img));
+    }
+    let img = Arc::new(decode::load(path, Some(PROXY_SIZE))?);
+    if let Some(c) = cache {
+        let img = img.clone();
+        rayon::spawn(move || {
+            write_cache(&c, &img);
+            maybe_trim_cache(c.parent(), sidecar::PROXY_EXT, CACHE_CAP);
+        });
     }
     Ok(img)
 }
@@ -107,23 +126,35 @@ fn editor_cache_path(image: &Path) -> Option<PathBuf> {
 
 /// Load the editor preview, from the local disk cache when possible, so
 /// reopening a frame on a network drive does not read the whole file again.
-pub fn load_editor(path: &Path) -> anyhow::Result<SourceImage> {
+/// A cache miss writes the decoded preview to disk on the pool while the UI
+/// already receives the pixels, so a large/first write never delays the
+/// first rendered preview.
+pub fn load_editor(path: &Path) -> anyhow::Result<Arc<SourceImage>> {
     let cache = editor_cache_path(path);
     if let Some(img) = cache.as_deref().and_then(read_cache_hit) {
-        return Ok(img);
+        return Ok(Arc::new(img));
     }
-    let img = decode::load(path, Some(EDITOR_SIZE))?;
-    if let Some(c) = &cache {
-        write_cache(c, &img);
-        trim_cache(c.parent(), "ed", CACHE_CAP);
+    let img = Arc::new(decode::load(path, Some(EDITOR_SIZE))?);
+    if let Some(c) = cache {
+        let img = img.clone();
+        rayon::spawn(move || {
+            write_cache(&c, &img);
+            maybe_trim_cache(c.parent(), "ed", CACHE_CAP);
+        });
     }
     Ok(img)
 }
 
-pub(crate) fn load_proxy_and_thumb(path: &Path) -> anyhow::Result<(SourceImage, SourceImage)> {
-    let proxy = load_proxy(path)?;
+pub(crate) fn load_proxy_and_thumb(path: &Path) -> anyhow::Result<(Arc<SourceImage>, SourceImage)> {
+    let proxy = load_proxy_async(path)?;
+    let cached = thumb_cache_path(path);
+    if let Some(c) = &cached
+        && let Some(thumb) = super::cache::read_cache(c)
+    {
+        return Ok((proxy, thumb));
+    }
     let thumb = make_thumb(&proxy);
-    if let Some(c) = thumb_cache_path(path)
+    if let Some(c) = cached
         && !c.exists()
     {
         let _ = std::fs::create_dir_all(sidecar::project_dir(path));

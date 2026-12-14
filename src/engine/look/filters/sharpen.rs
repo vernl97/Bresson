@@ -3,6 +3,9 @@
 
 use rayon::prelude::*;
 
+#[cfg(target_arch = "aarch64")]
+use std::arch::aarch64::float32x4_t;
+
 use super::kernel::{Kernel, Plane};
 use crate::engine::color::luma;
 use crate::engine::presets::SharpenDef;
@@ -82,17 +85,10 @@ pub(super) fn sharpen_banded(
         {
             let src = &data[..];
             let kept = &keep[..];
-            // The originals: rows the previous band already overwrote come
-            // from the copies kept for that reason.
-            let orig = |y: usize, x: usize| -> [f32; 3] {
-                if y >= keep_from && y < keep_from + keep_len {
-                    kept[(y - keep_from) * w + x]
-                } else {
-                    src[y * w + x]
-                }
-            };
             // One contiguous copy of the rows every stage reads, all three
-            // channels split out in a single pass over the picture.
+            // channels split out in a single pass over the picture. Rows the
+            // previous band already overwrote come from the kept copies; the
+            // source is chosen once per row, not once per pixel.
             let rows = last - first;
             for buf in &mut ch {
                 buf.resize(w * rows, 0.0);
@@ -104,12 +100,12 @@ pub(super) fn sharpen_banded(
                 .enumerate()
                 .for_each(|(i, ((r0, r1), r2))| {
                     let y = first + i;
-                    for x in 0..w {
-                        let p = orig(y, x);
-                        r0[x] = p[0];
-                        r1[x] = p[1];
-                        r2[x] = p[2];
-                    }
+                    let row = if y >= keep_from && y < keep_from + keep_len {
+                        &kept[(y - keep_from) * w..][..w]
+                    } else {
+                        &src[y * w..][..w]
+                    };
+                    split_row(row, r0, r1, r2);
                 });
         }
         // The fine band only feeds the output rows; the wide band also covers
@@ -157,32 +153,207 @@ pub(super) fn sharpen_banded(
                 let m = i * w;
                 // Whole rows of scratch, hoisted so the pixel loop sees
                 // fixed-length slices and the bounds checks drop away.
-                let [c0, c1, c2] = [&cov[0][m..m + w], &cov[1][m..m + w], &cov[2][m..m + w]];
-                let [c3, c4, c5] = [&cov[3][m..m + w], &cov[4][m..m + w], &cov[5][m..m + w]];
-                let [f0, f1, f2] = [&fine[0][m..m + w], &fine[1][m..m + w], &fine[2][m..m + w]];
-                let [w0, w1, w2] = [&wide[0][l..l + w], &wide[1][l..l + w], &wide[2][l..l + w]];
-                let corr = |xy: f32, xx: f32, yy: f32| xy / (xx * yy).sqrt().max(1e-12);
-                for (x, p) in row.iter_mut().enumerate() {
-                    let r = (corr(c3[x], c0[x], c1[x])
-                        + corr(c4[x], c1[x], c2[x])
-                        + corr(c5[x], c0[x], c2[x]))
-                        / 3.0;
-                    // 0 for grain (uncorrelated) … 1 for an edge.
-                    let t = ((r - 0.3) / 0.5).clamp(0.0, 1.0);
-                    let edge = t * t * (3.0 - 2.0 * t);
-                    let f = [f0[x], f1[x], f2[x]];
-                    let mid = [w0[x] - f0[x], w1[x] - f1[x], w2[x] - f2[x]];
-                    let mut d = luma(f);
-                    if th > 0.0 && d.abs() < th {
-                        d *= d.abs() / th;
-                    }
-                    let a = def.amount * edge * d;
-                    for c in 0..3 {
-                        p[c] = (p[c] + a - GRAIN_DAMP * (1.0 - edge) * mid[c]).clamp(0.0, 1.0);
-                    }
-                }
+                let combine = Combine {
+                    cov: std::array::from_fn(|p| &cov[p][m..m + w]),
+                    fine: std::array::from_fn(|c| &fine[c][m..m + w]),
+                    wide: std::array::from_fn(|c| &wide[c][l..l + w]),
+                    amount: def.amount,
+                    threshold: th,
+                };
+                combine.row(row);
             });
         y0 = y1;
+    }
+}
+
+/// Split one interleaved RGB row into three channel rows.
+#[cfg(target_arch = "aarch64")]
+fn split_row(src: &[[f32; 3]], r0: &mut [f32], r1: &mut [f32], r2: &mut [f32]) {
+    use std::arch::aarch64::*;
+    let n = src.len();
+    let p = src.as_ptr() as *const f32;
+    let (d0, d1, d2) = (r0.as_mut_ptr(), r1.as_mut_ptr(), r2.as_mut_ptr());
+    let mut x = 0;
+    // SAFETY: x + 4 <= n, so the loads/stores cover four whole pixels inside
+    // the source and destination rows; the tail stays inside as well.
+    unsafe {
+        while x + 4 <= n {
+            let v = vld3q_f32(p.add(x * 3));
+            vst1q_f32(d0.add(x), v.0);
+            vst1q_f32(d1.add(x), v.1);
+            vst1q_f32(d2.add(x), v.2);
+            x += 4;
+        }
+        while x < n {
+            let v = *src.get_unchecked(x);
+            *d0.add(x) = v[0];
+            *d1.add(x) = v[1];
+            *d2.add(x) = v[2];
+            x += 1;
+        }
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+fn split_row(src: &[[f32; 3]], r0: &mut [f32], r1: &mut [f32], r2: &mut [f32]) {
+    for x in 0..src.len() {
+        let p = src[x];
+        r0[x] = p[0];
+        r1[x] = p[1];
+        r2[x] = p[2];
+    }
+}
+
+/// Row slices and parameters of the final sharpen combine.
+struct Combine<'a> {
+    cov: [&'a [f32]; 6],
+    fine: [&'a [f32]; 3],
+    wide: [&'a [f32]; 3],
+    amount: f32,
+    threshold: f32,
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+unsafe fn corr4(xy: float32x4_t, xx: float32x4_t, yy: float32x4_t) -> float32x4_t {
+    use std::arch::aarch64::*;
+    // SAFETY: aarch64 NEON; separate mul/sqrt/max/div keep scalar order.
+    unsafe {
+        vdivq_f32(
+            xy,
+            vmaxq_f32(vsqrtq_f32(vmulq_f32(xx, yy)), vdupq_n_f32(1e-12)),
+        )
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+unsafe fn clamp01_4(v: float32x4_t) -> float32x4_t {
+    use std::arch::aarch64::*;
+    // SAFETY: aarch64 NEON. Selects match `f32::clamp` for both signed zeros
+    // and NaNs as well.
+    unsafe {
+        let zero = vdupq_n_f32(0.0);
+        let one = vdupq_n_f32(1.0);
+        let v = vbslq_f32(vcgtq_f32(zero, v), zero, v);
+        vbslq_f32(vcgtq_f32(v, one), one, v)
+    }
+}
+
+impl Combine<'_> {
+    fn row(&self, row: &mut [[f32; 3]]) {
+        #[cfg(target_arch = "aarch64")]
+        self.neon_row(row);
+        #[cfg(not(target_arch = "aarch64"))]
+        self.scalar_row(row, 0, row.len());
+    }
+
+    fn scalar_row(&self, row: &mut [[f32; 3]], from: usize, to: usize) {
+        let corr = |xy: f32, xx: f32, yy: f32| xy / (xx * yy).sqrt().max(1e-12);
+        for x in from..to {
+            let r = (corr(self.cov[3][x], self.cov[0][x], self.cov[1][x])
+                + corr(self.cov[4][x], self.cov[1][x], self.cov[2][x])
+                + corr(self.cov[5][x], self.cov[0][x], self.cov[2][x]))
+                / 3.0;
+            // 0 for grain (uncorrelated) … 1 for an edge.
+            let t = ((r - 0.3) / 0.5).clamp(0.0, 1.0);
+            let edge = t * t * (3.0 - 2.0 * t);
+            let f = [self.fine[0][x], self.fine[1][x], self.fine[2][x]];
+            let mid = [
+                self.wide[0][x] - f[0],
+                self.wide[1][x] - f[1],
+                self.wide[2][x] - f[2],
+            ];
+            let mut d = luma(f);
+            if self.threshold > 0.0 && d.abs() < self.threshold {
+                d *= d.abs() / self.threshold;
+            }
+            let a = self.amount * edge * d;
+            for c in 0..3 {
+                row[x][c] = (row[x][c] + a - GRAIN_DAMP * (1.0 - edge) * mid[c]).clamp(0.0, 1.0);
+            }
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    fn neon_row(&self, row: &mut [[f32; 3]]) {
+        use std::arch::aarch64::*;
+        let n = row.len();
+        let mut x = 0;
+        let th_on = self.threshold > 0.0;
+        let p = row.as_mut_ptr();
+        // SAFETY: each iteration touches x..x+4 inside `row`, and every other
+        // slice is a whole row of the same length; intrinsics keep the scalar
+        // operation order (no fused multiply-adds).
+        unsafe {
+            let thv = vdupq_n_f32(self.threshold);
+            let one = vdupq_n_f32(1.0);
+            let (two, three, half) = (vdupq_n_f32(2.0), vdupq_n_f32(3.0), vdupq_n_f32(0.5));
+            let c03 = vdupq_n_f32(0.3);
+            while x + 4 <= n {
+                let ld = |s: &[f32]| s.as_ptr().add(x);
+                let (c0, c1, c2) = (
+                    vld1q_f32(ld(self.cov[0])),
+                    vld1q_f32(ld(self.cov[1])),
+                    vld1q_f32(ld(self.cov[2])),
+                );
+                let (c3, c4, c5) = (
+                    vld1q_f32(ld(self.cov[3])),
+                    vld1q_f32(ld(self.cov[4])),
+                    vld1q_f32(ld(self.cov[5])),
+                );
+                let (f0, f1, f2) = (
+                    vld1q_f32(ld(self.fine[0])),
+                    vld1q_f32(ld(self.fine[1])),
+                    vld1q_f32(ld(self.fine[2])),
+                );
+                let (w0, w1, w2) = (
+                    vld1q_f32(ld(self.wide[0])),
+                    vld1q_f32(ld(self.wide[1])),
+                    vld1q_f32(ld(self.wide[2])),
+                );
+                let r = vdivq_f32(
+                    vaddq_f32(
+                        vaddq_f32(corr4(c3, c0, c1), corr4(c4, c1, c2)),
+                        corr4(c5, c0, c2),
+                    ),
+                    three,
+                );
+                let t = clamp01_4(vdivq_f32(vsubq_f32(r, c03), half));
+                let edge = vmulq_f32(vmulq_f32(t, t), vsubq_f32(three, vmulq_f32(two, t)));
+                let mut d = vaddq_f32(
+                    vaddq_f32(vmulq_n_f32(f0, 0.2126), vmulq_n_f32(f1, 0.7152)),
+                    vmulq_n_f32(f2, 0.0722),
+                );
+                if th_on {
+                    let ad = vabsq_f32(d);
+                    let scaled = vmulq_f32(d, vdivq_f32(ad, thv));
+                    d = vbslq_f32(vcgtq_f32(thv, ad), scaled, d);
+                }
+                let a = vmulq_f32(vmulq_n_f32(edge, self.amount), d);
+                let damp = vmulq_n_f32(vsubq_f32(one, edge), GRAIN_DAMP);
+                let v = vld3q_f32(p.add(x) as *const f32);
+                let out = float32x4x3_t(
+                    clamp01_4(vsubq_f32(
+                        vaddq_f32(v.0, a),
+                        vmulq_f32(damp, vsubq_f32(w0, f0)),
+                    )),
+                    clamp01_4(vsubq_f32(
+                        vaddq_f32(v.1, a),
+                        vmulq_f32(damp, vsubq_f32(w1, f1)),
+                    )),
+                    clamp01_4(vsubq_f32(
+                        vaddq_f32(v.2, a),
+                        vmulq_f32(damp, vsubq_f32(w2, f2)),
+                    )),
+                );
+                vst3q_f32(p.add(x) as *mut f32, out);
+                x += 4;
+            }
+        }
+        if x < n {
+            self.scalar_row(row, x, n);
+        }
     }
 }
 

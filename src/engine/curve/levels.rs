@@ -2,6 +2,9 @@
 //! the neutral curve ([`ChannelLevels`]), the tone helpers, and the
 //! per-channel curve ([`ChannelCurve`]) that settings produce.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 use serde::{Deserialize, Serialize};
 
 use crate::engine::color;
@@ -82,43 +85,62 @@ pub const LUT_SIZE: usize = 8192;
 /// the profile table covers; strong tone edits reach past 0..1.
 pub const PROFILE_XMIN: f64 = -0.5;
 pub const PROFILE_XMAX: f64 = 1.5;
-/// Monotone cubic (Fritsch–Carlson) through the knots at `x`, continuing
-/// smoothly towards black below 0 and towards paper white above 1.
-pub(super) fn tone_curve(k: &[f64; KNOTS], x: f64) -> f64 {
-    let h = 1.0 / (KNOTS - 1) as f64;
-    let d: Vec<f64> = k.windows(2).map(|w| (w[1] - w[0]) / h).collect();
-    let tangent = |i: usize| -> f64 {
-        if i == 0 {
-            d[0]
-        } else if i == KNOTS - 1 {
-            d[KNOTS - 2]
-        } else if d[i - 1] * d[i] <= 0.0 {
-            0.0
-        } else {
-            2.0 / (1.0 / d[i - 1] + 1.0 / d[i])
+/// Monotone cubic (Fritsch–Carlson) through the knots, continuing smoothly
+/// towards black below 0 and towards paper white above 1. The slopes and
+/// tangents depend only on the knots, so a table build computes them once
+/// and evaluates all its samples through [`Self::at`].
+pub(super) struct ToneCurve {
+    k: [f64; KNOTS],
+    h: f64,
+    tangent: [f64; KNOTS],
+}
+
+impl ToneCurve {
+    pub(super) fn new(k: &[f64; KNOTS]) -> Self {
+        let h = 1.0 / (KNOTS - 1) as f64;
+        let mut d = [0.0; KNOTS - 1];
+        for i in 0..KNOTS - 1 {
+            d[i] = (k[i + 1] - k[i]) / h;
         }
-    };
-    if x <= 0.0 {
-        let s = tangent(0).max(1e-6);
-        return if k[0] > 1e-6 {
-            k[0] * (s * x / k[0]).exp()
-        } else {
-            (s * x).max(0.0)
-        };
+        let tangent = std::array::from_fn(|i| {
+            if i == 0 {
+                d[0]
+            } else if i == KNOTS - 1 {
+                d[KNOTS - 2]
+            } else if d[i - 1] * d[i] <= 0.0 {
+                0.0
+            } else {
+                2.0 / (1.0 / d[i - 1] + 1.0 / d[i])
+            }
+        });
+        Self { k: *k, h, tangent }
     }
-    if x >= 1.0 {
-        let room = (1.0 - k[KNOTS - 1]).max(1e-6);
-        let s = tangent(KNOTS - 1).max(1e-6);
-        return 1.0 - room * (-s * (x - 1.0) / room).exp();
+
+    pub(super) fn at(&self, x: f64) -> f64 {
+        let k = &self.k;
+        let h = self.h;
+        if x <= 0.0 {
+            let s = self.tangent[0].max(1e-6);
+            return if k[0] > 1e-6 {
+                k[0] * (s * x / k[0]).exp()
+            } else {
+                (s * x).max(0.0)
+            };
+        }
+        if x >= 1.0 {
+            let room = (1.0 - k[KNOTS - 1]).max(1e-6);
+            let s = self.tangent[KNOTS - 1].max(1e-6);
+            return 1.0 - room * (-s * (x - 1.0) / room).exp();
+        }
+        let i = ((x / h) as usize).min(KNOTS - 2);
+        let t = (x - i as f64 * h) / h;
+        let (m0, m1) = (self.tangent[i] * h, self.tangent[i + 1] * h);
+        let (t2, t3) = (t * t, t * t * t);
+        (2.0 * t3 - 3.0 * t2 + 1.0) * k[i]
+            + (t3 - 2.0 * t2 + t) * m0
+            + (-2.0 * t3 + 3.0 * t2) * k[i + 1]
+            + (t3 - t2) * m1
     }
-    let i = ((x / h) as usize).min(KNOTS - 2);
-    let t = (x - i as f64 * h) / h;
-    let (m0, m1) = (tangent(i) * h, tangent(i + 1) * h);
-    let (t2, t3) = (t * t, t * t * t);
-    (2.0 * t3 - 3.0 * t2 + 1.0) * k[i]
-        + (t3 - 2.0 * t2 + t) * m0
-        + (-2.0 * t3 + 3.0 * t2) * k[i + 1]
-        + (t3 - t2) * m1
 }
 
 /// Power that leaves 0 and 1 in place and continues straight outside them.
@@ -134,39 +156,74 @@ fn pow_ext(x: f64, g: f64) -> f64 {
 
 /// Smooth bump on 0..1, zero at both ends and 1 at its peak `a / (a + 2)`.
 /// Flat at 1, so a highlight bump leaves the white end's slope alone instead
-/// of folding the brightest tones together.
-fn bump(x: f64, a: f64) -> f64 {
-    if x <= 0.0 || x >= 1.0 {
-        return 0.0;
+/// of folding the brightest tones together. The peak normalisation depends
+/// only on the exponent, so it is computed once per curve rather than at
+/// every table entry.
+#[derive(Debug, Clone, Copy)]
+struct Bump {
+    a: f64,
+    max: f64,
+}
+
+impl Bump {
+    /// Highlight bump; `range` 1..=10 widens it towards the midtones.
+    fn new(range: f64) -> Self {
+        let a = 2.0 + (11.0 - range.clamp(1.0, 10.0)) * 0.8;
+        let peak = a / (a + 2.0);
+        let max = peak.powf(a) * (1.0 - peak).powi(2);
+        Self { a, max }
     }
-    let peak = a / (a + 2.0);
-    let max = peak.powf(a) * (1.0 - peak).powi(2);
-    x.powf(a) * (1.0 - x).powi(2) / max
+
+    fn highlight(&self, x: f64) -> f64 {
+        if x <= 0.0 || x >= 1.0 {
+            return 0.0;
+        }
+        x.powf(self.a) * (1.0 - x).powi(2) / self.max
+    }
+
+    fn shadow(&self, x: f64) -> f64 {
+        if x <= 0.0 || x >= 1.0 {
+            return 0.0;
+        }
+        let y = 1.0 - x;
+        if y <= 0.0 || y >= 1.0 {
+            return 0.0;
+        }
+        y.powf(self.a) * (1.0 - y).powi(2) / self.max
+    }
 }
 
-/// Highlight bump; `range` 1..=10 widens it towards the midtones.
-fn highlight_bump(x: f64, range: f64) -> f64 {
-    bump(x, 2.0 + (11.0 - range.clamp(1.0, 10.0)) * 0.8)
-}
-
-fn shadow_bump(x: f64, range: f64) -> f64 {
-    highlight_bump(1.0 - x, range)
-}
-
-/// Steepest slope of [`highlight_bump`] at `range`: an amount above its
-/// reciprocal would fold the tone curve.
+/// Steepest slope of [`Bump::highlight`] at `range`: an amount above its
+/// reciprocal would fold the tone curve. Ranges repeat across channels and
+/// settings, so memoise the 256-step scan.
 fn bump_steepness(range: f64) -> f64 {
+    static CACHE: OnceLock<Mutex<HashMap<u64, f64>>> = OnceLock::new();
+    let key = range.to_bits();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock()
+        && let Some(&v) = map.get(&key)
+    {
+        return v;
+    }
     const N: usize = 256;
-    (0..N)
+    let bump = Bump::new(range);
+    let steepness = (0..N)
         .map(|i| {
             let (a, b) = (i as f64 / N as f64, (i + 1) as f64 / N as f64);
-            (highlight_bump(b, range) - highlight_bump(a, range)).abs() * N as f64
+            (bump.highlight(b) - bump.highlight(a)).abs() * N as f64
         })
-        .fold(0.0, f64::max)
+        .fold(0.0, f64::max);
+    if let Ok(mut map) = cache.lock() {
+        map.insert(key, steepness);
+    }
+    steepness
 }
 
 /// A bump amount limited so the curve keeps a tenth of its slope.
 fn unfolded(amount: f64, range: f64) -> f64 {
+    if amount == 0.0 {
+        return amount;
+    }
     let max = 0.9 / bump_steepness(range);
     amount.clamp(-max, max)
 }
@@ -193,14 +250,16 @@ pub(super) struct ChannelCurve {
     mid_gamma: f64,
     whites: f64,
     blacks: f64,
-    /// Lights / Darks bump amounts.
+    /// Lights / Darks bump amounts and their bumps.
     highlights: f64,
     shadows: f64,
-    /// Highlight / shadow colour toning amounts and ranges.
+    highlight_bump: Bump,
+    shadow_bump: Bump,
+    /// Highlight / shadow colour toning amounts and bumps.
     tone_high: f64,
     tone_shadow: f64,
-    high_range: f64,
-    shadow_range: f64,
+    tone_high_bump: Bump,
+    tone_shadow_bump: Bump,
     contrast: f64,
     /// Paper log exposure added (filtration, white balance, print time).
     exposure: f64,
@@ -236,10 +295,12 @@ impl ChannelCurve {
             // Lab Glow / Fade add to Lights / Darks, so keep both unfolded.
             highlights: unfolded(0.10 * (f(s.highlights) + f(s.glow) / 1.5) / 50.0, 5.0),
             shadows: unfolded(0.10 * (f(s.shadows) - f(s.fade) / 1.5) / 50.0, 5.0),
+            highlight_bump: Bump::new(5.0),
+            shadow_bump: Bump::new(5.0),
             tone_high: unfolded(-f(high) / 75.0 * 0.12, f(s.high_range)),
             tone_shadow: unfolded(-f(shadow) / 75.0 * 0.12, f(s.shadow_range)),
-            high_range: f(s.high_range),
-            shadow_range: f(s.shadow_range),
+            tone_high_bump: Bump::new(f(s.high_range)),
+            tone_shadow_bump: Bump::new(f(s.shadow_range)),
             // Reciprocal below 0, so −50 flattens as much as +50 steepens.
             contrast: if s.contrast >= 0.0 {
                 1.0 + f(s.contrast) * 0.015
@@ -268,10 +329,18 @@ impl ChannelCurve {
         let slope = (1.0 + self.whites * 0.006 - self.blacks * 0.004).max(0.1);
         x = x * slope + self.blacks * 0.004;
         x = pow_ext(x, self.gamma * self.mid_gamma);
-        x += self.highlights * highlight_bump(x, 5.0);
-        x += self.shadows * shadow_bump(x, 5.0);
-        x += self.tone_high * highlight_bump(x, self.high_range);
-        x += self.tone_shadow * shadow_bump(x, self.shadow_range);
+        if self.highlights != 0.0 {
+            x += self.highlights * self.highlight_bump.highlight(x);
+        }
+        if self.shadows != 0.0 {
+            x += self.shadows * self.shadow_bump.shadow(x);
+        }
+        if self.tone_high != 0.0 {
+            x += self.tone_high * self.tone_high_bump.highlight(x);
+        }
+        if self.tone_shadow != 0.0 {
+            x += self.tone_shadow * self.tone_shadow_bump.shadow(x);
+        }
         0.5 + (x - 0.5) * self.contrast
     }
 

@@ -115,33 +115,32 @@ fn straighten_cow<'a>(
     let (nw, nh) = straightened_size(wf, hf, c, s);
     let (cx, cy) = ((wf - 1.0) / 2.0, (hf - 1.0) / 2.0);
     let (ox, oy) = ((nw as f32 - 1.0) / 2.0, (nh as f32 - 1.0) / 2.0);
+    let mut out = vec![[0.0f32; 3]; nw * nh];
     use rayon::prelude::*;
-    let out = (0..nh)
-        .into_par_iter()
-        .flat_map_iter(|y| {
-            // `dx = x - ox`, so the per-row part of the source coordinates is
-            // fixed and the loop only adds `x * c` / `-x * s`.
-            let dy = y as f32 - oy;
-            let sx0 = cx - ox * c + dy * s;
-            let sy0 = cy + ox * s + dy * c;
-            (0..nw).map(move |x| {
-                let xf = x as f32;
-                let sx = (sx0 + xf * c).clamp(0.0, wf - 1.001);
-                let sy = (sy0 - xf * s).clamp(0.0, hf - 1.001);
-                let (x0, y0) = (sx as usize, sy as usize);
-                let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
-                let p = |xx: usize, yy: usize| data[yy * w + xx];
-                let (a, b, cc, d) = (p(x0, y0), p(x0 + 1, y0), p(x0, y0 + 1), p(x0 + 1, y0 + 1));
-                let (rx, ry) = (1.0 - fx, 1.0 - fy);
-                let (w00, w10, w01, w11) = (rx * ry, fx * ry, rx * fy, fx * fy);
-                [
-                    a[0] * w00 + b[0] * w10 + cc[0] * w01 + d[0] * w11,
-                    a[1] * w00 + b[1] * w10 + cc[1] * w01 + d[1] * w11,
-                    a[2] * w00 + b[2] * w10 + cc[2] * w01 + d[2] * w11,
-                ]
-            })
-        })
-        .collect();
+    out.par_chunks_mut(nw).enumerate().for_each(|(y, row)| {
+        // `dx = x - ox`, so the per-row part of the source coordinates is
+        // fixed and the loop only adds `x * c` / `-x * s`.
+        let dy = y as f32 - oy;
+        let sx0 = cx - ox * c + dy * s;
+        let sy0 = cy + ox * s + dy * c;
+        for (x, p) in row.iter_mut().enumerate() {
+            let xf = x as f32;
+            let sx = (sx0 + xf * c).clamp(0.0, wf - 1.001);
+            let sy = (sy0 - xf * s).clamp(0.0, hf - 1.001);
+            let (x0, y0) = (sx as usize, sy as usize);
+            let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
+            let r0 = &data[y0 * w..y0 * w + w];
+            let r1 = &data[(y0 + 1) * w..(y0 + 1) * w + w];
+            let (a, b, cc, d) = (r0[x0], r0[x0 + 1], r1[x0], r1[x0 + 1]);
+            let (rx, ry) = (1.0 - fx, 1.0 - fy);
+            let (w00, w10, w01, w11) = (rx * ry, fx * ry, rx * fy, fx * fy);
+            *p = [
+                a[0] * w00 + b[0] * w10 + cc[0] * w01 + d[0] * w11,
+                a[1] * w00 + b[1] * w10 + cc[1] * w01 + d[1] * w11,
+                a[2] * w00 + b[2] * w10 + cc[2] * w01 + d[2] * w11,
+            ];
+        }
+    });
     (Cow::Owned(out), nw, nh)
 }
 

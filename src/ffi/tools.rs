@@ -236,12 +236,22 @@ pub unsafe extern "C" fn nlp_get_visualize_spots_image(h: *mut FfiHandle, level:
             fill_rgba(out, &img);
             return Some(());
         }
-        let (map, old) = match &handle.spot_map {
-            Some((m, cw, ch, _, id)) if *cw == w && *ch == hh => (m.clone(), *id),
-            _ => (heal::spot_map(&neg.data, w, hh), 0),
+        let (map, old) = match handle.spot_map.take() {
+            Some((m, cw, ch, _, id)) if cw == w && ch == hh => (m, id),
+            Some((_, _, _, _, id)) => {
+                if id != 0 {
+                    handle.session.release_image(id);
+                }
+                (heal::spot_map(&neg.data, w, hh), 0)
+            }
+            None => (heal::spot_map(&neg.data, w, hh), 0),
         };
         let gain = 100f32.powf(level);
-        let rgba: Vec<u8> = map.iter().flat_map(|v| { let g = ((v * gain).min(1.0) * 255.0) as u8; [g, g, g, 255] }).collect();
+        let mut rgba: Vec<u8> = Vec::with_capacity(map.len() * 4);
+        for v in &map {
+            let g = ((v * gain).min(1.0) * 255.0) as u8;
+            rgba.extend_from_slice(&[g, g, g, 255]);
+        }
         let id = handle.session.images.insert_rgba(RgbaImage::new(w, hh, rgba));
         if old != 0 && old != id {
             handle.session.release_image(old);

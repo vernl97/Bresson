@@ -109,6 +109,27 @@ pub fn to_c_string(s: String) -> *mut c_char {
         .into_raw()
 }
 
+/// Serialize `value` straight into the caller-owned C string, avoiding the
+/// intermediate `String` allocation and copy of `to_c_string(value.to_string())`.
+/// JSON output escapes NUL/control bytes, so appending a single NUL terminator
+/// is safe.
+pub fn to_c_string_json<T: serde::Serialize>(value: &T) -> *mut c_char {
+    to_c_string_json_or(value, "")
+}
+
+/// [`to_c_string_json`] with a fallback JSON literal on serialization error.
+pub fn to_c_string_json_or<T: serde::Serialize>(value: &T, fallback: &str) -> *mut c_char {
+    match serde_json::to_vec(value) {
+        Ok(mut bytes) => {
+            bytes.push(0);
+            // SAFETY: serde_json never emits a raw NUL byte in its output, and
+            // the explicit terminator above is the only NUL in `bytes`.
+            unsafe { CString::from_vec_unchecked(bytes) }.into_raw()
+        }
+        Err(_) => to_c_string(fallback.to_string()),
+    }
+}
+
 /// Borrow a C string as UTF-8, or `None` for null / invalid UTF-8. Callers
 /// must guarantee `p` stays valid for the returned borrow's lifetime.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]

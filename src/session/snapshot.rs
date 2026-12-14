@@ -221,6 +221,35 @@ impl Session {
 
     /// The whole roll screen as a [`RollSnapshot`].
     pub fn roll_snapshot(&self) -> RollSnapshot {
+        let shown = self.shown_frames();
+        let rejects_skipped = if self.selected.is_empty() {
+            shown
+                .iter()
+                .filter(|&&i| self.frames[i].sc.flag == Flag::Reject)
+                .count()
+        } else {
+            0
+        };
+        let export_n = if self.selected.is_empty() {
+            shown
+                .iter()
+                .filter(|&&i| self.frames[i].sc.flag != Flag::Reject)
+                .count()
+        } else {
+            self.selected.len()
+        };
+        let export_label = if self.selected.is_empty() {
+            match self.filter {
+                GridFilter::All if rejects_skipped == 0 => "Export all".to_string(),
+                GridFilter::Picks => "Export picks".to_string(),
+                _ if export_n == 0 => "Export".to_string(),
+                _ => format!("Export {export_n}"),
+            }
+        } else if export_n == 0 {
+            "Export".to_string()
+        } else {
+            format!("Export {export_n}")
+        };
         RollSnapshot {
             revision: self.revision(),
             screen: self.screen(),
@@ -231,14 +260,14 @@ impl Session {
             frames: (0..self.frames.len())
                 .filter_map(|i| self.frame_summary(i))
                 .collect(),
-            shown: self.shown_frames(),
+            shown,
             selected: self.sel_vec(),
             anchor: self.anchor,
             active: self.active,
             filter: self.filter,
             filter_counts: self.filter_counts(),
-            export_label: self.export_label(),
-            rejects_skipped: self.rejects_skipped(),
+            export_label,
+            rejects_skipped,
             has_clipboard: self.clipboard.is_some(),
             busy: self.jobs.busy(),
             auto_busy: self.auto_busy(),

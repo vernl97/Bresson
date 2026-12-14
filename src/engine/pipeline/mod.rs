@@ -136,3 +136,4 @@ pub use roll::{LOW_CONFIDENCE, RollAggregate, exposure_value};
 pub use roll::{
     RollBalance, aggregate_roll, auto_wb_for, common_ev, ev_spread, frame_ev, levels_for,
 };
+pub(crate) use roll::{common_ev_values, ev_spread_values};

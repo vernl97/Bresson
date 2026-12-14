@@ -1,10 +1,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::super::Negative;
-use super::wb::normalised;
 use crate::engine::curve::{self, Levels};
 use crate::engine::pipeline::roll::median;
 use crate::engine::settings::ImageType;
+
+/// One near-neutral pixel: its channel densities and colour offset.
+type Pixel = ([f32; 3], [f64; 2]);
 
 /// Fewest tonal steps from which a frame's neutral axis may bend.
 pub(crate) const BEND_STEPS: usize = 6;
@@ -53,6 +55,44 @@ pub(crate) fn bow_for(bend: f64, span_g: f64, span_c: f64) -> f64 {
     (-bend * span_g * span_g / span_c).clamp(-limit, limit)
 }
 
+/// Per-channel level constants hoisted once per pass. [`Norm::at`] performs
+/// exactly the arithmetic of [`ChannelLevels::normalise`] followed by the
+/// positive inversion in [`normalised`](super::wb::normalised).
+#[derive(Clone, Copy)]
+struct Norm {
+    lo: f64,
+    span: f64,
+    q: f64,
+    flip: bool,
+}
+
+impl Norm {
+    fn for_levels(l: &Levels, t: ImageType) -> [Self; 3] {
+        l.map(|c| Self {
+            lo: c.lo,
+            span: (c.hi - c.lo).max(1e-6),
+            q: c.bow.clamp(-curve::MAX_BOW, curve::MAX_BOW),
+            flip: t == ImageType::Positive,
+        })
+    }
+
+    fn at(&self, d: f64) -> f64 {
+        let y = (d - self.lo) / self.span;
+        let q = self.q;
+        let x = if q.abs() < 1e-9 {
+            y
+        } else if y <= 0.0 {
+            y / (1.0 + q)
+        } else if y >= 1.0 {
+            1.0 + (y - 1.0) / (1.0 - q)
+        } else {
+            let b = 1.0 + q;
+            2.0 * y / (b + (b * b - 4.0 * q * y).max(0.0).sqrt())
+        };
+        if self.flip { 1.0 - x } else { x }
+    }
+}
+
 /// The neutral axis of an image: near-neutral pixels (normalised channels
 /// within 0.1 of each other under the current levels `l`), binned by green
 /// density into ten tonal steps, and a line `D_c = a + b · D_green` through
@@ -64,24 +104,46 @@ pub(crate) fn bow_for(bend: f64, span_g: f64, span_c: f64) -> f64 {
 /// pixels in at least four steps.
 pub(super) fn neutral_axis(buf: &Negative, l: &Levels, t: ImageType) -> Option<NeutralAxis> {
     const BINS: usize = 10;
+    const CHUNK: usize = 16384;
+    let norms = Norm::for_levels(l, t);
     // Near-neutral pixels per tonal step, with their colour offset from the
-    // current axis (red and blue against green, normalised).
-    let mut bins: Vec<Vec<([f32; 3], [f64; 2])>> = (0..BINS)
-        .map(|_| Vec::with_capacity(buf.data.len() / (4 * BINS)))
+    // current axis (red and blue against green, normalised). Each chunk keeps
+    // buffer order within every bin; bins are joined in chunk order so the
+    // clustering below sees the exact serial pixel order.
+    use rayon::prelude::*;
+    let parts: Vec<[Vec<Pixel>; BINS]> = buf
+        .data
+        .par_chunks(CHUNK)
+        .map(|chunk| {
+            let mut bins: [Vec<Pixel>; BINS] =
+                std::array::from_fn(|_| Vec::with_capacity(chunk.len() / (4 * BINS)));
+            for p in chunk {
+                let x: [f64; 3] = std::array::from_fn(|c| norms[c].at(p[c] as f64));
+                let (lo, hi) = x
+                    .iter()
+                    .fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+                if hi - lo < 0.1 && (0.03..0.97).contains(&x[1]) {
+                    bins[((x[1] * BINS as f64) as usize).min(BINS - 1)]
+                        .push((*p, [x[0] - x[1], x[2] - x[1]]));
+                }
+            }
+            bins
+        })
         .collect();
-    for p in &buf.data {
-        let x: [f64; 3] = std::array::from_fn(|c| normalised(l, t, c, p[c] as f64));
-        let (lo, hi) = x
-            .iter()
-            .fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
-        if hi - lo < 0.1 && (0.03..0.97).contains(&x[1]) {
-            bins[((x[1] * BINS as f64) as usize).min(BINS - 1)]
-                .push((*p, [x[0] - x[1], x[2] - x[1]]));
+    let mut lens = [0usize; BINS];
+    for part in &parts {
+        for (b, v) in part.iter().enumerate() {
+            lens[b] += v.len();
+        }
+    }
+    let mut bins: [Vec<Pixel>; BINS] = std::array::from_fn(|b| Vec::with_capacity(lens[b]));
+    for part in parts {
+        for (b, v) in part.into_iter().enumerate() {
+            bins[b].extend(v);
         }
     }
     let min_count = (buf.data.len() / 500).max(8);
     // The steps are independent: cluster the bins in parallel, in order.
-    use rayon::prelude::*;
     let steps: Vec<[f64; 3]> = bins
         .into_par_iter()
         .filter(|b| b.len() >= min_count)

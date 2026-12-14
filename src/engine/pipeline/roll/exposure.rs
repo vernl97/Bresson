@@ -28,7 +28,13 @@ pub fn frame_ev(info: &decode::SourceInfo) -> Option<f64> {
 
 /// The most frequent exposure (ties go to the first frame).
 pub fn common_ev(frames: &[Analysis]) -> Option<f64> {
-    let evs: Vec<f64> = frames.iter().filter_map(|a| a.ev).collect();
+    let evs: Vec<Option<f64>> = frames.iter().map(|a| a.ev).collect();
+    common_ev_values(&evs)
+}
+
+/// [`common_ev`] over the exposures alone (known before analysis runs).
+pub(crate) fn common_ev_values(evs: &[Option<f64>]) -> Option<f64> {
+    let evs: Vec<f64> = evs.iter().copied().flatten().collect();
     let count = |e: f64| evs.iter().filter(|&&x| (x - e).abs() < 1e-9).count();
     evs.iter()
         .copied()
@@ -41,9 +47,14 @@ pub fn common_ev(frames: &[Analysis]) -> Option<f64> {
 /// Largest exposure difference from the common one; above 1 EV the app
 /// asks whether to continue without exposure data.
 pub fn ev_spread(frames: &[Analysis], common: f64) -> f64 {
-    frames
-        .iter()
-        .filter_map(|a| a.ev)
+    let evs: Vec<Option<f64>> = frames.iter().map(|a| a.ev).collect();
+    ev_spread_values(&evs, common)
+}
+
+/// [`ev_spread`] over the exposures alone.
+pub(crate) fn ev_spread_values(evs: &[Option<f64>], common: f64) -> f64 {
+    evs.iter()
+        .filter_map(|&e| e)
         .map(|e| (e - common).abs())
         .fold(0.0, f64::max)
 }

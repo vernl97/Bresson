@@ -1,8 +1,6 @@
 //! Proxies and thumbnails: requesting them, converting the source and
 //! feeding the per-frame render caches.
 
-use std::sync::Arc;
-
 use super::Session;
 use super::events::SessionEvent;
 use super::jobs::{self, JobResult};
@@ -69,9 +67,7 @@ impl Session {
         f.proxy = ProxyState::Loading;
         let path = f.path.clone();
         self.jobs.spawn(move || {
-            let result = jobs::load_proxy_and_thumb(&path)
-                .map(|(p, t)| (Arc::new(p), t))
-                .map_err(|e| format!("{e:#}"));
+            let result = jobs::load_proxy_and_thumb(&path).map_err(|e| format!("{e:#}"));
             JobResult::Proxy { path, result }
         });
     }

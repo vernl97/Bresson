@@ -11,6 +11,7 @@ use crate::session::gpu_data::{LocalData, NegData, ViewData};
 use crate::session::types::{Frame, RenderedImage, RgbaImage};
 
 mod cache;
+mod poll;
 #[cfg(test)]
 mod tests;
 

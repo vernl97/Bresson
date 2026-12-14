@@ -11,7 +11,7 @@ use serde_json::json;
 use super::{
     FfiHandle, NlpGpuViewData, NlpLocalDataView, NlpNegDataView, NlpRgbImageView, NlpRgbaImageView,
     PreviewRenderKey, clear_slot, fill_rgb, fill_rgba, from_c_str, handle_mut, handle_ref, out_ref,
-    replace_rgb, replace_rgba, sample_pixels, source_for, to_c_string,
+    replace_rgb, replace_rgba, sample_pixels, source_for, to_c_string_json,
 };
 use crate::engine::curve::{LUT_DMAX, LUT_DMIN, LUT_SIZE};
 use crate::engine::pipeline::{self, Renderer};
@@ -61,11 +61,14 @@ pub unsafe extern "C" fn nlp_invalidate_preview(h: *mut FfiHandle) {
 #[rustfmt::skip]
 pub unsafe extern "C" fn nlp_update_preview_json(h: *mut FfiHandle, req_json: *const c_char) -> *mut c_char {
     let run = |handle: &mut FfiHandle| -> Option<*mut c_char> {
-        let req = from_c_str(req_json).and_then(|t| serde_json::from_str::<UpdateReq>(t).ok())?;
+        let mut req =
+            from_c_str(req_json).and_then(|t| serde_json::from_str::<UpdateReq>(t).ok())?;
         let index = req.index;
-        let fs = handle.session.frames.get(index)?.sc.settings.clone();
         let src = source_for(&handle.session, Some(index))?;
-        let s = req.override_settings.clone().unwrap_or(fs);
+        let s = match req.override_settings.take() {
+            Some(o) => o,
+            None => handle.session.frames.get(index)?.sc.settings.clone(),
+        };
         let clip_view = ClipView {
             shadows: req.clip_shadows,
             highlights: req.clip_highlights,
@@ -143,7 +146,7 @@ pub unsafe extern "C" fn nlp_update_preview_json(h: *mut FfiHandle, req_json: *c
             "clip_id": handle.clip_id,
             "size": p.size,
         });
-        Some(to_c_string(value.to_string()))
+        Some(to_c_string_json(&value))
     };
     unsafe { handle_mut(h) }.and_then(run).unwrap_or_else(std::ptr::null_mut)
 }
@@ -274,7 +277,7 @@ pub unsafe extern "C" fn nlp_readout_json(h: *const FfiHandle, u: f32, v: f32) -
             text += &format!("  ·  D {:.2} {:.2} {:.2}", d[0], d[1], d[2]);
         }
         let value = json!({ "text": text, "rgb": [rgb[0] as u32, rgb[1] as u32, rgb[2] as u32], "density": density });
-        Some(to_c_string(value.to_string()))
+        Some(to_c_string_json(&value))
     };
     unsafe { handle_ref(h) }.and_then(run).unwrap_or_else(std::ptr::null_mut)
 }

@@ -21,7 +21,7 @@
 
 use rayon::prelude::*;
 
-use tile::{TileScratch, demosaic_tile};
+use tile::{ScratchGuard, demosaic_tile};
 
 mod passes;
 mod tile;
@@ -83,7 +83,7 @@ pub fn rcd(
 
     let mut rgb = vec![[0.0f32; 3]; w * h];
     rgb.par_chunks_mut(TILE_H * w).enumerate().for_each_init(
-        TileScratch::new,
+        ScratchGuard::take,
         |sc, (by, band_out)| {
             let y0 = by * TILE_H;
             let y1 = (y0 + TILE_H).min(h);

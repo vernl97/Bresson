@@ -59,8 +59,12 @@ impl Session {
     /// A frame for `path` in the open roll: its sidecar, or new settings with
     /// the roll's film details.
     pub fn new_frame(&self, path: PathBuf) -> Frame {
-        let roll_meta = self.roll.info.as_ref().map(|r| r.metadata.clone());
         let loaded = sidecar::load(&path);
+        self.frame_from_loaded(path, loaded)
+    }
+
+    fn frame_from_loaded(&self, path: PathBuf, loaded: Option<Sidecar>) -> Frame {
+        let roll_meta = self.roll.info.as_ref().map(|r| r.metadata.clone());
         let source_auto = loaded.is_none();
         let mut sc = loaded.unwrap_or_else(|| Sidecar {
             settings: self.defaults.settings.clone(),
@@ -135,7 +139,20 @@ impl Session {
         self.roll.info = sidecar::load_roll_info(dir);
         self.roll.banner = None;
         self.roll.summaries.clear();
-        self.frames = files.into_iter().map(|path| self.new_frame(path)).collect();
+        // Load sidecars in parallel (preserving file order): rolls on network
+        // shares otherwise pay one round trip per frame before the grid shows.
+        use rayon::prelude::*;
+        let loaded: Vec<(PathBuf, Option<Sidecar>)> = files
+            .into_par_iter()
+            .map(|path| {
+                let sc = sidecar::load(&path);
+                (path, sc)
+            })
+            .collect();
+        self.frames = loaded
+            .into_iter()
+            .map(|(path, sc)| self.frame_from_loaded(path, sc))
+            .collect();
         self.folder = Some(dir.to_path_buf());
         self.selected.clear();
         self.active = None;

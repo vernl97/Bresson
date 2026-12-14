@@ -138,9 +138,12 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
         let s = slotState(slot)
         let slotChanged = s.negID != neg.id || s.localID != local.id
         s.negTexture = negTex; s.localTexture = localTex; s.negID = neg.id; s.localID = local.id
-        let needTables = s.viewID != view.id || s.tablesBuffer == nil || (s.tablesBuffer?.length ?? 0) < view.tables.count * 16
-        if needTables {
-            s.tablesBuffer = device.makeBuffer(length: max(16, view.tables.count * 16), options: .storageModeShared); s.tablesBuffer?.label = "preview tables"
+        let needTables = s.viewID != view.id
+        let needTableBuffer = s.tablesBuffer == nil || (s.tablesBuffer?.length ?? 0) < view.tables.count * 16
+        if needTables || needTableBuffer {
+            if needTableBuffer {
+                s.tablesBuffer = device.makeBuffer(length: max(16, view.tables.count * 16), options: .storageModeShared); s.tablesBuffer?.label = "preview tables"
+            }
             view.tables.withUnsafeBytes { raw in if let b = raw.baseAddress { s.tablesBuffer?.contents().copyMemory(from: b, byteCount: raw.count) } }
             s.viewID = view.id
         }

@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::mpsc::{TryRecvError, channel};
+use std::sync::mpsc::channel;
 
 use super::{
     Built, HistCopy, NegCacheKey, PreviewEngine, PreviewRequest, PreviewUpdate, clip_overlay,
@@ -12,58 +12,6 @@ use crate::session::jobs::Jobs;
 use crate::session::types::RenderedImage;
 
 impl PreviewEngine {
-    pub fn invalidate(&mut self) {
-        self.neg_key = None;
-        self.dirty = true;
-        self.epoch = self.epoch.wrapping_add(1);
-    }
-
-    /// Take the pool's finished work: a rebuilt negative, and the GPU mode's
-    /// CPU copy for the histogram, readout and clipping overlay. Both keep
-    /// showing the previously installed state until they land. A landed
-    /// copy's clipping overlay is reported through `out.clip`.
-    pub fn poll_jobs(&mut self, out: &mut PreviewUpdate) {
-        if let Some(rx) = &self.neg_job {
-            match rx.try_recv() {
-                Ok(b) => {
-                    self.neg_ready = Some(b);
-                    self.neg_job = None;
-                    self.dirty = true;
-                    self.epoch = self.epoch.wrapping_add(1);
-                }
-                Err(TryRecvError::Disconnected) => {
-                    self.neg_job = None;
-                    self.neg_job_failed = true;
-                    self.dirty = true;
-                    self.epoch = self.epoch.wrapping_add(1);
-                }
-                Err(TryRecvError::Empty) => {}
-            }
-        }
-        if let Some(rx) = &self.hist_job {
-            match rx.try_recv() {
-                Ok(c) => {
-                    self.px = c.px;
-                    self.px_size = [c.w, c.h];
-                    self.hist = c.hist;
-                    out.clip = Some(c.clip);
-                    self.hist_job = None;
-                    if self.hist_again {
-                        self.hist_again = false;
-                        self.dirty = true;
-                    }
-                    self.epoch = self.epoch.wrapping_add(1);
-                }
-                Err(TryRecvError::Disconnected) => {
-                    self.hist_job = None;
-                    self.dirty = true;
-                    self.epoch = self.epoch.wrapping_add(1);
-                }
-                Err(TryRecvError::Empty) => {}
-            }
-        }
-    }
-
     pub fn prep_source(&mut self, src: &Arc<SourceImage>, low: bool) -> Arc<SourceImage> {
         if !low {
             return src.clone();
@@ -207,12 +155,16 @@ impl PreviewEngine {
                 }
             }
         }
-        // Dodge & burn: only the map is made again, so a stroke shows as it is
-        // painted. Keyed on the installed negative, so a pending rebuild does
-        // not re-attach the map every frame.
+        // Dodge & burn: keyed on the installed negative; compare borrowed
+        // first so an unchanged burn list is not cloned every tick.
         let installed = self.denoise_key.clone().unwrap();
-        let lkey = (installed.0, installed.1, s.burn.clone());
-        if self.local_key.as_ref() != Some(&lkey) || self.neg_small.is_none() {
+        let local_same = self.neg_small.is_some()
+            && self
+                .local_key
+                .as_ref()
+                .is_some_and(|(k, d, b)| *k == installed.0 && *d == installed.1 && b == &s.burn);
+        if !local_same {
+            let lkey = (installed.0, installed.1, s.burn.clone());
             let neg = self.neg.as_mut().unwrap();
             pipeline::attach_local(neg, prep_src, s);
             self.neg_small = Some(Arc::new(neg.downscaled(1024)));
@@ -351,7 +303,8 @@ impl PreviewEngine {
         let (w, h) = (cpu_neg.width, cpu_neg.height);
         if req.gpu {
             let local = self.gpu_local.clone().filter(|_| !req.before);
-            self.gpu_view = Some(ViewData::new(&r, local));
+            let view = ViewData::reuse(self.gpu_view.as_ref(), ViewData::new(&r, local));
+            self.gpu_view = Some(view);
         } else {
             out.preview = Some(RenderedImage::from_linear_rgb(&px, w, h));
         }
@@ -364,7 +317,6 @@ impl PreviewEngine {
         } else {
             out.clip = Some(None);
         }
-        self.gpu_before = None;
         if req.split && !req.before && !cropping {
             let b = req.baseline.unwrap_or(s);
             let b_levels =
@@ -373,7 +325,8 @@ impl PreviewEngine {
                 .with_megapixels(mp)
                 .without_local();
             if req.gpu {
-                self.gpu_before = Some(ViewData::new(&before, None));
+                let view = ViewData::reuse(self.gpu_before.as_ref(), ViewData::new(&before, None));
+                self.gpu_before = Some(view);
             } else {
                 out.before = Some(RenderedImage::from_linear_rgb(
                     &before.render(cpu_neg, scale.min(1.0)),
@@ -382,6 +335,7 @@ impl PreviewEngine {
                 ));
             }
         } else {
+            self.gpu_before = None;
             out.clear_before = true;
         }
         self.size = Some([full.width, full.height]);

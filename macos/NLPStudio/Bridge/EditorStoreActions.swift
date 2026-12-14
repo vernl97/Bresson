@@ -125,7 +125,8 @@ extension EditorStore {
         guard s != settings else { return }
         settings = s
         isDraggingEdit = true
-        send("preview_edit", ["index": idx, "settings": settingsDict(s)])
+        guard bridge.dispatch(PreviewEditAction(index: idx, settings: s)) else { return }
+        settlePreviewEdit()
         noteEdited()
     }
 
@@ -135,24 +136,24 @@ extension EditorStore {
         mutate(&s)
         guard s != settings else { return }
         settings = s
-        send("commit_edit", ["index": idx, "settings": settingsDict(s)])
         isEditTransactionActive = false
         isDraggingEdit = false
+        send("commit_edit", ["index": idx, "settings": settingsDict(s)])
         noteEdited()
     }
 
     func commitCurrentSettings() {
         guard let idx = activeIndex else { return }
-        send("commit_edit", ["index": idx, "settings": settingsDict(settings)])
         isEditTransactionActive = false
         isDraggingEdit = false
+        send("commit_edit", ["index": idx, "settings": settingsDict(settings)])
         noteEdited()
     }
 
     func cancelEdit() {
-        send("cancel_edit")
         isEditTransactionActive = false
         isDraggingEdit = false
+        send("cancel_edit")
     }
 
     // MARK: Resets, clipboard, defaults

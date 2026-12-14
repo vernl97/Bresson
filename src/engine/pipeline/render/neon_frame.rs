@@ -41,74 +41,94 @@ impl Renderer {
         neg: &Negative,
         local: Option<&[f32]>,
     ) -> Vec<[f32; 3]> {
+        let look = self.converted && !self.look.params().2;
+        match (self.converted && local.is_some(), look) {
+            (false, false) => self.render_neon_mode::<E, false, false>(neg, local),
+            (false, true) => self.render_neon_mode::<E, false, true>(neg, local),
+            (true, false) => self.render_neon_mode::<E, true, false>(neg, local),
+            (true, true) => self.render_neon_mode::<E, true, true>(neg, local),
+        }
+    }
+
+    /// The frame loop specialised on whether dodge & burn shifts the print
+    /// (`SHIFT`) and whether the look runs (`LOOK`): both are resolved for
+    /// the whole frame instead of branching per pixel/quad.
+    #[cfg(target_arch = "aarch64")]
+    fn render_neon_mode<E: neon::Encode, const SHIFT: bool, const LOOK: bool>(
+        &self,
+        neg: &Negative,
+        local: Option<&[f32]>,
+    ) -> Vec<[f32; 3]> {
         const TASK: usize = 1024;
         let lut = self.lut.tables();
-        let converted = self.converted;
-        let has_local = local.is_some();
-        let look = (converted && !self.look.params().2).then_some(self.look);
-        let mut out = vec![[0.0f32; 3]; neg.data.len()];
-        out.par_chunks_mut(TASK)
+        let n = neg.data.len();
+        // Allocate without zero-filling: every slot is written below.
+        let mut out: Vec<[f32; 3]> = Vec::with_capacity(n);
+        let spare = out.spare_capacity_mut();
+        spare
+            .par_chunks_mut(TASK)
             .enumerate()
             .for_each(|(task, dst)| {
                 let start = task * TASK;
                 let src = &neg.data[start..start + dst.len()];
-                let ev = local.map(|l| &l[start..start + dst.len()]);
+                let local = local.unwrap_or(&[]);
+                let ev = if SHIFT {
+                    &local[start..start + dst.len()]
+                } else {
+                    &[][..]
+                };
                 // A density straight through the hoisted print tables.
                 let print = |k: usize| -> [f32; 3] {
-                    if converted {
-                        if has_local {
-                            lut.apply_rgb_shifted(
-                                src[k],
-                                ev.unwrap()[k] * curve::PRINT_TONE_PER_STOP,
-                            )
-                        } else {
-                            lut.apply_rgb(src[k])
-                        }
+                    if SHIFT {
+                        lut.apply_rgb_shifted(src[k], ev[k] * curve::PRINT_TONE_PER_STOP)
                     } else {
                         lut.apply_rgb(src[k])
                     }
                 };
                 // Four positives through the look and the output stage in
                 // four lanes, and straight into the frame.
-                let run = |o: &mut [[f32; 3]], d: [[f32; 3]; 4]| {
+                let run = |o: *mut [f32; 3], d: [[f32; 3]; 4]| {
                     // SAFETY: NEON is baseline on aarch64; these are
                     // register-only operations on four pixels.
                     let (mut r, mut g, mut b) = unsafe { neon_ops::load_rgb3(&d) };
-                    if let Some(l) = look {
-                        (r, g, b) = unsafe { l.apply4_soa(r, g, b) };
+                    if LOOK {
+                        (r, g, b) = unsafe { self.look.apply4_soa(r, g, b) };
                     }
                     let (r, g, b) = self.output4::<E>(r, g, b);
-                    unsafe { neon_ops::store_rgb3(o, r, g, b) };
+                    unsafe { neon_ops::store_rgb3_ptr(o, r, g, b) };
                 };
+                let base = dst.as_mut_ptr().cast::<[f32; 3]>();
                 let mut i = 0;
                 // Two quads at a time: eight independent print lookups give
                 // the core more misses to overlap than one quad does.
                 while i + 8 <= dst.len() {
                     let p0 = [print(i), print(i + 1), print(i + 2), print(i + 3)];
                     let p1 = [print(i + 4), print(i + 5), print(i + 6), print(i + 7)];
-                    run(&mut dst[i..i + 4], p0);
-                    run(&mut dst[i + 4..i + 8], p1);
+                    // SAFETY: `i + 8 <= dst.len()`, both quads are in bounds
+                    // and written before `set_len`.
+                    unsafe {
+                        run(base.add(i), p0);
+                        run(base.add(i + 4), p1);
+                    }
                     i += 8;
                 }
                 if i + 4 <= dst.len() {
                     let p = [print(i), print(i + 1), print(i + 2), print(i + 3)];
-                    run(&mut dst[i..i + 4], p);
+                    // SAFETY: `i + 4 <= dst.len()`.
+                    unsafe { run(base.add(i), p) };
                     i += 4;
                 }
                 // The final task may end on a partial quad (and frames of
                 // fewer than four pixels are all remainder): exact scalars.
                 while i < dst.len() {
-                    let ev = ev.map_or(0.0, |l| l[i]);
-                    let p = if converted {
-                        lut.apply_rgb_shifted(src[i], ev * curve::PRINT_TONE_PER_STOP)
-                    } else {
-                        lut.apply_rgb(src[i])
-                    };
-                    let p = if converted { self.look.apply(p) } else { p };
-                    dst[i] = self.output_exact(p);
+                    let p = print(i);
+                    let p = if LOOK { self.look.apply(p) } else { p };
+                    dst[i].write(self.output_exact(p));
                     i += 1;
                 }
             });
+        // SAFETY: every chunk covered the whole spare capacity above.
+        unsafe { out.set_len(n) };
         out
     }
 

@@ -125,25 +125,66 @@ pub fn load(image: &Path) -> Option<Sidecar> {
 
 /// Parse a sidecar, keeping whatever part of an older one still applies.
 fn parse(s: &str) -> Option<Sidecar> {
+    // Current files decode straight into the typed struct: no DOM tree, no
+    // per-field clones. Legacy files (retired point-slider fields, or a DOM
+    // parse failure) fall through to the migration path below.
+    if !s.contains("\"white_clip\"")
+        && !s.contains("\"black_clip\"")
+        && let Ok(mut sc) = serde_json::from_str::<Sidecar>(s)
+    {
+        if sc.version < VERSION {
+            sc.analysis = None;
+            sc.roll = None;
+        }
+        return Some(sc);
+    }
     let mut v: serde_json::Value = serde_json::from_str(s).ok()?;
     if let Some(settings) = v.get_mut("settings") {
         fold_point_sliders(settings);
     }
-    let field = |k: &str| v.get(k).cloned().unwrap_or(serde_json::Value::Null);
     let version = v.get("version").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
     let current = version >= VERSION;
+    let mut take = |k: &str| {
+        v.as_object_mut()
+            .and_then(|o| o.remove(k))
+            .unwrap_or(serde_json::Value::Null)
+    };
     Some(Sidecar {
         version,
-        settings: serde_json::from_value(field("settings")).unwrap_or_default(),
+        settings: serde_json::from_value(take("settings")).unwrap_or_default(),
         analysis: current
-            .then(|| serde_json::from_value(field("analysis")).ok())
+            .then(|| serde_json::from_value(take("analysis")).ok())
             .flatten(),
         roll: current
-            .then(|| serde_json::from_value(field("roll")).ok())
+            .then(|| serde_json::from_value(take("roll")).ok())
             .flatten(),
-        metadata: serde_json::from_value(field("metadata")).unwrap_or_default(),
-        flag: serde_json::from_value(field("flag")).unwrap_or_default(),
+        metadata: serde_json::from_value(take("metadata")).unwrap_or_default(),
+        flag: serde_json::from_value(take("flag")).unwrap_or_default(),
     })
+}
+
+/// Borrowed view that injects the current [`VERSION`] without cloning the
+/// sidecar before serializing.
+#[derive(Serialize)]
+struct SidecarOut<'a> {
+    version: u32,
+    settings: &'a Settings,
+    analysis: &'a Option<Analysis>,
+    roll: &'a Option<RollData>,
+    metadata: &'a FilmMetadata,
+    flag: Flag,
+}
+
+fn to_json(sc: &Sidecar) -> Result<String> {
+    let out = SidecarOut {
+        version: VERSION,
+        settings: &sc.settings,
+        analysis: &sc.analysis,
+        roll: &sc.roll,
+        metadata: &sc.metadata,
+        flag: sc.flag,
+    };
+    Ok(serde_json::to_string(&out)?)
 }
 
 pub fn save(image: &Path, sc: &Sidecar) -> Result<()> {
@@ -151,9 +192,7 @@ pub fn save(image: &Path, sc: &Sidecar) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut sc = sc.clone();
-    sc.version = VERSION;
-    std::fs::write(&path, serde_json::to_string_pretty(&sc)?)?;
+    std::fs::write(&path, to_json(sc)?)?;
     Ok(())
 }
 
@@ -162,9 +201,7 @@ pub fn save(image: &Path, sc: &Sidecar) -> Result<()> {
 /// see the latest queued JSON; a newer write for the same file replaces a
 /// queued one. Failures come back from `take_save_errors`.
 pub fn save_queued(image: &Path, sc: &Sidecar) -> Result<()> {
-    let mut sc = sc.clone();
-    sc.version = VERSION;
-    let json = serde_json::to_string_pretty(&sc)?;
+    let json = to_json(sc)?;
     queue::save(sidecar_path(image), json);
     Ok(())
 }

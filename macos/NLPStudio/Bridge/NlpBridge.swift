@@ -228,9 +228,11 @@ final class NlpBridge {
         var tables: [SIMD4<Float>] = []
         if let ptr = out.tables_ptr {
             let n = Int(out.tables_len) / 4
-            tables.reserveCapacity(n)
-            for i in 0..<n {
-                tables.append(SIMD4<Float>(ptr[i * 4], ptr[i * 4 + 1], ptr[i * 4 + 2], ptr[i * 4 + 3]))
+            tables = [SIMD4<Float>](repeating: SIMD4<Float>(repeating: 0), count: n)
+            tables.withUnsafeMutableBytes { raw in
+                if let base = raw.baseAddress {
+                    base.copyMemory(from: UnsafeRawPointer(ptr), byteCount: min(raw.count, Int(out.tables_len) * 4))
+                }
             }
         }
         func v4(_ a: (Float, Float, Float, Float)) -> SIMD4<Float> { SIMD4<Float>(a.0, a.1, a.2, a.3) }
@@ -315,6 +317,12 @@ struct UpdatePreviewRequest: Encodable {
     var clip_highlights: Bool
     var gpu: Bool
     var override_settings: WireSettings?
+}
+
+struct PreviewEditAction: Encodable {
+    var kind = "preview_edit"
+    var index: Int
+    var settings: WireSettings
 }
 
 struct ExportPreviewNameReply: Decodable {
