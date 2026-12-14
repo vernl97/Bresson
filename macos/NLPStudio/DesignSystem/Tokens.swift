@@ -43,7 +43,7 @@ enum EditorMetrics {
     static let toolbarHeight: CGFloat = 48
     /// Height of the system Liquid Glass toolbar capsules (Back/Filmstrip,
     /// tool rail); custom pills opt out of the shared background and match it.
-    static let toolbarPillHeight: CGFloat = 40
+    static let toolbarPillHeight: CGFloat = 34
 
     // Pixelmator-accurate compact slider geometry
     static let sliderTrackHeight: CGFloat = 4
