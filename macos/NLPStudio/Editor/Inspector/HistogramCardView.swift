@@ -208,7 +208,7 @@ struct HistogramCardView: View {
                 .overlay {
                     CornerTriangleShape(isRight: isRight)
                         .stroke(
-                            store.showClipping ? EditorColor.accent : EditorColor.foregroundTertiary.opacity(0.6),
+                            store.showClipping ? EditorColor.accent : EditorColor.foregroundTertiary,
                             lineWidth: store.showClipping ? 1.25 : 0.75
                         )
                 }

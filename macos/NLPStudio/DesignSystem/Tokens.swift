@@ -91,7 +91,7 @@ enum EditorMetrics {
     static let toastMaxWidth: CGFloat = 360
 
     static let disabledOpacity: Double = 0.45
-    static let autoOpacity: Double = 0.90
+    static let autoOpacity: Double = 0.97
     static let trackGradientOpacity: Double = 1.0
 }
 
@@ -119,14 +119,12 @@ enum EditorColor {
     static let panelSpecularStroke = Color.white.opacity(0.10)
     static let cardBackground = Color.white.opacity(0.07)
     static let cardHairline = Color.white.opacity(0.08)
-    // Matches the native dropdown (`NSPopUpButton` via `PixelmatorPicker`),
-    // whose bezel fills with `NSColor.controlColor` (white ~25% in Dark
-    // Aqua): translucent, so buttons built on these tokens take the same
-    // colour as the dropdown over any surface.
-    static let controlSurface = Color(nsColor: .controlColor)
-    static let controlSurfaceHover = Color.white.opacity(0.33)
-    static let controlSurfacePressed = Color.white.opacity(0.41)
-    static let controlHairline = Color.white.opacity(0.08)
+    // Slightly more opaque than the native dropdown bezel (white ~25% in
+    // Dark Aqua), so sidebar pills hold their own over the glass panel.
+    static let controlSurface = Color.white.opacity(0.35)
+    static let controlSurfaceHover = Color.white.opacity(0.43)
+    static let controlSurfacePressed = Color.white.opacity(0.51)
+    static let controlHairline = Color.white.opacity(0.12)
 
     // Focused welcome window keeps a slight translucency over its editor palette.
     static let welcomePanelOpacity: Double = 0.92
@@ -136,10 +134,10 @@ enum EditorColor {
     static let accentHover = Color(hex: 0xFF4267)
     static let accentPressed = Color(hex: 0xD81B43)
     static let onAccent = Color.white
-    static let foregroundPrimary = Color.white.opacity(0.94)
-    static let foregroundSecondary = Color.white.opacity(0.62)
-    static let foregroundTertiary = Color.white.opacity(0.44)
-    static let disabledForeground = Color.white.opacity(0.30)
+    static let foregroundPrimary = Color.white
+    static let foregroundSecondary = Color.white.opacity(0.77)
+    static let foregroundTertiary = Color.white.opacity(0.60)
+    static let disabledForeground = Color.white.opacity(0.42)
 
     // Thumbs & tools
     static let thumbBackground = Color.white
@@ -149,9 +147,9 @@ enum EditorColor {
     static let toolHoverBackground = Color.white.opacity(0.10)
 
     // Slider tracks
-    static let sliderTrackEmpty = Color.white.opacity(0.16)
+    static let sliderTrackEmpty = Color.white.opacity(0.27)
     static let sliderFill = accent
-    static let sliderDefaultNotch = Color.white.opacity(0.30)
+    static let sliderDefaultNotch = Color.white.opacity(0.43)
 
     // Semantic status + clipping
     static let statusPick = Color(hex: 0x62BA78)
@@ -169,7 +167,7 @@ enum EditorColor {
     static let histogramBlueStroke = Color(hex: 0x4B8CF5, opacity: 0.85)
 
     // Selection
-    static let selectedSegmentBackground = Color.white.opacity(0.18)
+    static let selectedSegmentBackground = Color.white.opacity(0.23)
 
     // Gradient tracks (exact Pixelmator Temperatur / Färbung / CMY vibrancy)
     private static let gradientNeutral = Color(hex: 0x8A8A90)

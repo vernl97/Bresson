@@ -110,7 +110,7 @@ struct WelcomeView: View {
             Text("Bresson")
                 .appText(.welcomeBrand)
         }
-        .foregroundStyle(EditorColor.foregroundPrimary.opacity(0.92))
+        .foregroundStyle(EditorColor.foregroundPrimary)
         .padding(.bottom, Spacing.xxs)
     }
 

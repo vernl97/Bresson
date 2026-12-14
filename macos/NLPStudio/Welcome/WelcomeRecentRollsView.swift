@@ -31,7 +31,7 @@ struct WelcomeRecentRollsView: View {
             } else {
                 Text("No recently used rolls")
                     .appText(.welcomeMessage)
-                    .foregroundStyle(EditorColor.foregroundPrimary.opacity(0.92))
+                    .foregroundStyle(EditorColor.foregroundPrimary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .padding(.horizontal, Spacing.l + Spacing.xs)
             }
