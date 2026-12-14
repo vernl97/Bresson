@@ -58,17 +58,10 @@ struct EditorShellView: View {
         }
         .background(store.isWelcome ? Color.clear : EditorColor.canvas)
         .background(WindowConfigurator(isWelcome: store.isWelcome))
+        .background(EditorSheetHost(store: store))
         .overlay {
-            ToastOverlay(
-                toasts: store.toastItems,
-                placement: .topCenter,
-                onDismiss: { item in
-                    store.toastItems.removeAll { $0.id == item.id }
-                },
-                onRevealInFinder: { item in
-                    revealInFinder(item)
-                })
-            .allowsHitTesting(!store.toastItems.isEmpty)
+            // Isolated so toast changes never re-evaluate the editor shell.
+            ToastHostView(store: store)
         }
         .animation(EditorAnimation.panelSpring, value: store.hasOpenFrame)
         .animation(EditorAnimation.panelSpring, value: store.hasOpenRoll)
@@ -82,56 +75,7 @@ struct EditorShellView: View {
             keyHandler?.install()
         }
         .onDisappear { keyHandler?.uninstall() }
-        .sheet(
-            isPresented: Binding(
-                get: { store.roll?.convert_dialog != nil },
-                set: { if !$0 { store.dismissConvertDialog() } })
-        ) {
-            ConvertSheetView(store: store)
-        }
-        .sheet(
-            isPresented: Binding(
-                get: { store.roll?.export_targets != nil },
-                set: { if !$0 { store.dismissExportDialog() } })
-        ) {
-            ExportSheetView(store: store)
-        }
-        .sheet(isPresented: $store.showFilmSheet) {
-            FilmRollSheetView(store: store)
-        }
-        .sheet(isPresented: $store.showShortcutsSheet) {
-            ShortcutsSheetView(store: store)
-        }
-        .alert(
-            "Large exposure variance detected",
-            isPresented: Binding(
-                get: { store.roll?.exposure_prompt != nil },
-                set: { if !$0 { store.dismissExposurePrompt() } })
-        ) {
-            Button("Continue without exposure data") { store.continueExposureVariance() }
-            Button("Cancel", role: .cancel) { store.dismissExposurePrompt() }
-        } message: {
-            Text("The exposure metadata of these frames differs by up to "
-                + "\(spreadText) EV. This happens when exposure wasn't fixed during "
-                + "digital capture, or when other tools overwrote the scans' EXIF "
-                + "exposure data.\n\nYou can continue without adjusting for exposure, "
-                + "but the results may not be as accurate.")
-        }
         .accessibilityIdentifier("editor-shell")
-    }
-
-    private var spreadText: String {
-        String(format: "%.1f", Double(store.roll?.exposure_prompt?.spread ?? 0.0))
-    }
-
-    /// `ToastItem` carries no path; the matching wire toast's `reveal`
-    /// holds the exported file's path (its `message` wins when present).
-    private func revealInFinder(_ item: ToastItem) {
-        let path = item.message
-            ?? store.roll?.toasts.first { $0.text == item.title && $0.error == item.isError }?.reveal
-        guard let path, !path.isEmpty else { return }
-        NSWorkspace.shared.activateFileViewerSelecting(
-            [URL(fileURLWithPath: path)])
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -154,5 +98,97 @@ struct EditorShellView: View {
             if !urls.isEmpty { store.openPaths(urls) }
         }
         return true
+    }
+}
+
+/// Observes only `toastItems` so overlay churn stays off the shell body.
+private struct ToastHostView: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
+        let items = store.toastItems
+        ToastOverlay(
+            toasts: items,
+            placement: .topCenter,
+            onDismiss: { item in
+                store.toastItems.removeAll { $0.id == item.id }
+            },
+            onRevealInFinder: { item in
+                revealInFinder(item)
+            })
+        .allowsHitTesting(!items.isEmpty)
+    }
+
+    /// `ToastItem` carries no path; the matching wire toast's `reveal`
+    /// holds the exported file's path (its `message` wins when present).
+    private func revealInFinder(_ item: ToastItem) {
+        let path = item.message
+            ?? store.roll?.toasts.first { $0.text == item.title && $0.error == item.isError }?.reveal
+        guard let path, !path.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(
+            [URL(fileURLWithPath: path)])
+    }
+}
+
+/// Observes only the modal/sheet flags so dialog churn stays off the shell.
+private struct EditorSheetHost: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
+        let convertOpen = store.roll?.convert_dialog != nil
+        let exportOpen = store.roll?.export_targets != nil
+        let exposurePrompt = store.roll?.exposure_prompt
+        let filmSheetOpen = store.showFilmSheet
+        let shortcutsOpen = store.showShortcutsSheet
+
+        Color.clear
+            .allowsHitTesting(false)
+            .sheet(
+                isPresented: Binding(
+                    get: { convertOpen },
+                    set: { if !$0 { store.dismissConvertDialog() } })
+            ) {
+                ConvertSheetView(store: store)
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { exportOpen },
+                    set: { if !$0 { store.dismissExportDialog() } })
+            ) {
+                ExportSheetView(store: store)
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { filmSheetOpen },
+                    set: { store.showFilmSheet = $0 })
+            ) {
+                FilmRollSheetView(store: store)
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { shortcutsOpen },
+                    set: { store.showShortcutsSheet = $0 })
+            ) {
+                ShortcutsSheetView(store: store)
+            }
+            .alert(
+                "Large exposure variance detected",
+                isPresented: Binding(
+                    get: { exposurePrompt != nil },
+                    set: { if !$0 { store.dismissExposurePrompt() } })
+            ) {
+                Button("Continue without exposure data") { store.continueExposureVariance() }
+                Button("Cancel", role: .cancel) { store.dismissExposurePrompt() }
+            } message: {
+                Text("The exposure metadata of these frames differs by up to "
+                    + "\(spreadText(exposurePrompt?.spread ?? 0.0)) EV. This happens when exposure wasn't fixed during "
+                    + "digital capture, or when other tools overwrote the scans' EXIF "
+                    + "exposure data.\n\nYou can continue without adjusting for exposure, "
+                    + "but the results may not be as accurate.")
+            }
+    }
+
+    private func spreadText(_ spread: Double) -> String {
+        String(format: "%.1f", spread)
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Observation
 import SwiftUI
 
 /// `@MainActor` editor state: owns the FFI bridge, mirrors the latest
@@ -76,6 +77,13 @@ final class EditorStore {
     var lastToastSignature: [WireToast] = []
     /// The macOS share service chosen while its temp export runs.
     var pendingShareTitle: String?
+    @ObservationIgnored var dirtyPreviewRetryTask: Task<Void, Never>?
+    @ObservationIgnored var lastRollSnapshotRevision: UInt64?
+    @ObservationIgnored var lastEditorSnapshotStamp: SessionSnapshotStamp?
+    /// Thumbnail ids currently requested by visible views (grid viewport,
+    /// filmstrip, Quick Look, welcome covers). Off-screen thumbnails stay in
+    /// the Rust registry until their view asks for them.
+    @ObservationIgnored var requestedThumbnailIds: Set<UInt64> = []
 
     init(openPath: String? = nil, configDir: String? = nil) {
         bridge = NlpBridge(configDir: configDir, openPath: openPath)
@@ -216,8 +224,8 @@ final class EditorStore {
     func settleAfterDispatch() {
         processEvents(bridge.takeEvents())
         refreshSnapshots()
-        requestProjectCoversIfNeeded()
         refreshPreviewIfNeeded(force: false)
+        requestProjectCoversIfNeeded()
     }
 
     func visibleFrameIndices() -> [Int] {
@@ -274,19 +282,17 @@ final class EditorStore {
         for event in events {
             switch event.kind {
             case "thumb_rendered", "roll_cover_rendered":
-                for id in [event.image_id].compactMap({ $0 }) + (event.image_ids ?? []) {
-                    ensureThumbnail(id)
-                }
+                insertThumbnails([event.image_id].compactMap({ $0 }) + (event.image_ids ?? []))
             case "editor_opened", "editor_image_loaded", "editor_committed", "invalidate_editor":
                 break // snapshot + preview refresh below covers these
             case "editor_closed":
                 if event.reset == true {
-                    thumbImages.removeAll()
-                    cpuPreviewImageId = nil
+                    if !thumbImages.isEmpty { thumbImages.removeAll() }
+                    if cpuPreviewImageId != nil { cpuPreviewImageId = nil }
                 }
             case "clear_all_frame_textures":
-                thumbImages.removeAll()
-                cpuPreviewImageId = nil
+                if !thumbImages.isEmpty { thumbImages.removeAll() }
+                if cpuPreviewImageId != nil { cpuPreviewImageId = nil }
             case "clear_all_roll_covers":
                 break // pruned by loadThumbnailImages against live ids
             case "share_exported":
@@ -297,9 +303,31 @@ final class EditorStore {
         }
     }
 
+    /// Insert thumbnails for ids views actually need. Background render
+    /// events pass `requestedOnly: true` so off-screen frames are not copied
+    /// into AppKit images on the main thread.
+    func insertThumbnails(_ ids: [UInt64], requestedOnly: Bool = true) {
+        var additions: [UInt64: NSImage] = [:]
+        for id in ids where (!requestedOnly || requestedThumbnailIds.contains(id))
+            && thumbImages[id] == nil && additions[id] == nil
+        {
+            if let image = bridge.getImageRgbCGImage(id: id) {
+                additions[id] = image
+            }
+        }
+        guard !additions.isEmpty else { return }
+        var updated = thumbImages
+        for (id, image) in additions { updated[id] = image }
+        thumbImages = updated
+    }
+
+    func requestThumbnail(_ id: UInt64) {
+        requestedThumbnailIds.insert(id)
+        ensureThumbnail(id)
+    }
+
     func ensureThumbnail(_ id: UInt64) {
-        guard thumbImages[id] == nil, let image = bridge.getImageRgbCGImage(id: id) else { return }
-        thumbImages[id] = image
+        insertThumbnails([id], requestedOnly: false)
     }
 
     func flushAndClose() {

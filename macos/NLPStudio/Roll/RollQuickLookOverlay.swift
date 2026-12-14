@@ -24,7 +24,7 @@ struct RollQuickLookOverlay: View {
                 .contentShape(Rectangle())
                 .onTapGesture { store.quickLookIndex = nil }
 
-            preview(frame)
+            QuickLookPreviewImage(store: store, frame: frame)
                 .onTapGesture { /* swallow: only the scrim dismisses */ }
                 .padding(.horizontal, Spacing.xl * 2)
                 .padding(.vertical, EditorMetrics.toolbarHeight * 2)
@@ -36,31 +36,6 @@ struct RollQuickLookOverlay: View {
             }
         }
         .accessibilityIdentifier("roll-quick-look")
-    }
-
-    // MARK: - Preview
-
-    @ViewBuilder
-    private func preview(_ frame: WireFrameSummary) -> some View {
-        if let image = thumbImage(frame) {
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-                .shadow(
-                    color: EditorColor.thumbShadow,
-                    radius: EditorMetrics.toastShadowRadius,
-                    y: EditorMetrics.toastShadowYOffset
-                )
-                .accessibilityLabel(frame.name)
-                .accessibilityIdentifier("roll-quick-look-image")
-        } else {
-            Image(systemName: "film")
-                .appText(.toolbarSymbol)
-                .foregroundStyle(EditorColor.foregroundTertiary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel("Loading \(frame.name)")
-        }
     }
 
     // MARK: - Action pill
@@ -139,15 +114,52 @@ struct RollQuickLookOverlay: View {
             .frame(width: EditorMetrics.hairlineWidth, height: Spacing.l)
     }
 
-    private func thumbImage(_ frame: WireFrameSummary) -> NSImage? {
-        let id = store.showNegatives
-            ? (frame.thumb_neg_id ?? frame.thumb_id)
-            : frame.thumb_id
-        guard let id else { return nil }
-        return store.thumbImages[id]
-    }
-
     private func toggleFlag(_ flag: WireFlag, index: Int, frame: WireFrameSummary) {
         store.flagFrames([index], flag: frame.flag == flag ? .none : flag)
+    }
+}
+
+/// Leaf view owning the thumbnail lookup for Quick Look so thumbnail churn
+/// does not re-evaluate the overlay scrim and action pill.
+private struct QuickLookPreviewImage: View {
+    let store: EditorStore
+    let frame: WireFrameSummary
+
+    var body: some View {
+        Group {
+            if let image = thumbImage {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                    .shadow(
+                        color: EditorColor.thumbShadow,
+                        radius: EditorMetrics.toastShadowRadius,
+                        y: EditorMetrics.toastShadowYOffset
+                    )
+                    .accessibilityLabel(frame.name)
+                    .accessibilityIdentifier("roll-quick-look-image")
+            } else {
+                Image(systemName: "film")
+                    .appText(.toolbarSymbol)
+                    .foregroundStyle(EditorColor.foregroundTertiary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("Loading \(frame.name)")
+            }
+        }
+        .task(id: thumbId) {
+            if let id = thumbId { store.requestThumbnail(id) }
+        }
+    }
+
+    private var thumbId: UInt64? {
+        store.showNegatives
+            ? (frame.thumb_neg_id ?? frame.thumb_id)
+            : frame.thumb_id
+    }
+
+    private var thumbImage: NSImage? {
+        guard let id = thumbId else { return nil }
+        return store.thumbImages[id]
     }
 }

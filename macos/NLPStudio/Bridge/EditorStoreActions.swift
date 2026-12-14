@@ -122,6 +122,7 @@ extension EditorStore {
         guard let idx = activeIndex else { return }
         var s = settings
         mutate(&s)
+        guard s != settings else { return }
         settings = s
         isDraggingEdit = true
         send("preview_edit", ["index": idx, "settings": settingsDict(s)])
@@ -132,6 +133,7 @@ extension EditorStore {
         guard let idx = activeIndex else { return }
         var s = settings
         mutate(&s)
+        guard s != settings else { return }
         settings = s
         send("commit_edit", ["index": idx, "settings": settingsDict(s)])
         isEditTransactionActive = false

@@ -43,22 +43,30 @@ struct HealOverlayView: View {
                 .gesture(dragGesture)
                 .onContinuousHover { phase in
                     switch phase {
-                    case .active(let point): hoverPoint = point; updateCursor(at: point)
-                    case .ended: hoverPoint = nil; NSCursor.arrow.set()
+                    case .active(let point):
+                        guard hoverPoint != point else { return }
+                        hoverPoint = point
+                        updateCursor(at: point)
+                    case .ended:
+                        if hoverPoint != nil { hoverPoint = nil }
+                        NSCursor.arrow.set()
                     }
                 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
-                if event.keyCode == 49 { isSpaceHeld = event.type == .keyDown }
+                if event.keyCode == 49 {
+                    let held = event.type == .keyDown
+                    if isSpaceHeld != held { isSpaceHeld = held }
+                }
                 return event
             }
         }
         .onDisappear {
             if let spaceMonitor { NSEvent.removeMonitor(spaceMonitor) }
             spaceMonitor = nil
-            isSpaceHeld = false
+            if isSpaceHeld { isSpaceHeld = false }
         }
         .accessibilityIdentifier("heal-overlay")
     }
@@ -105,24 +113,43 @@ struct HealOverlayView: View {
         }
     }
     // Drawing
+    private struct SpotGeo {
+        let points: [CGPoint]
+        let source: [CGPoint]
+        let radius: CGFloat
+    }
     private func draw(in ctx: inout GraphicsContext) {
-        for index in spots.indices where spotShown(index: index) { drawSpot(index: index, in: &ctx) }
+        let selected = store.healState.selectedIndex
+        var geos = [SpotGeo?](repeating: nil, count: spots.count)
+        for index in spots.indices where spotShown(index: index) {
+            let spot = drawnSpot(at: index)
+            geos[index] = SpotGeo(
+                points: spotPoints(spot),
+                source: index == selected ? sourcePoints(spot) : [],
+                radius: store.screenRadius(spot.radius, imageRect: imageRect)
+            )
+        }
+        // One hover hit-test per draw pass, shared by every spot and the ring.
+        let hovered = hoveredSpot(geos: geos)
+        for index in spots.indices {
+            guard let geo = geos[index] else { continue }
+            drawSpot(index: index, geo: geo, hoveredIndex: hovered?.index, in: &ctx)
+        }
         if !paintPoints.isEmpty {
             outline(paintPoints.map(screen), radius: brushScreenRadius, color: EditorColor.thumbBackground, width: 1.5, in: &ctx)
         }
-        drawHoverRing(in: &ctx)
+        drawHoverRing(hovered: hovered, in: &ctx)
     }
-    private func drawSpot(index: Int, in ctx: inout GraphicsContext) {
+    private func drawSpot(index: Int, geo: SpotGeo, hoveredIndex: Int?, in ctx: inout GraphicsContext) {
         let spot = drawnSpot(at: index)
-        let pts = spotPoints(spot)
-        let r = store.screenRadius(spot.radius, imageRect: imageRect)
+        let pts = geo.points
+        let r = geo.radius
         if store.healState.selectedIndex == index {
-            let source = sourcePoints(spot)
-            drawArrow(in: &ctx, from: source.first, to: pts.first, fromRadius: r, toRadius: r, isStroke: spot.path.count > 1)
-            outline(source, radius: r, color: EditorColor.thumbBackground, width: 1, in: &ctx)
+            drawArrow(in: &ctx, from: geo.source.first, to: pts.first, fromRadius: r, toRadius: r, isStroke: spot.path.count > 1)
+            outline(geo.source, radius: r, color: EditorColor.thumbBackground, width: 1, in: &ctx)
             outline(pts, radius: r, color: EditorColor.thumbBackground, width: 2, in: &ctx)
         } else {
-            outline(pts, radius: r, color: EditorColor.thumbBackground.opacity(hoveredSpot?.index == index ? 0.9 : 0.47), width: 1, in: &ctx)
+            outline(pts, radius: r, color: EditorColor.thumbBackground.opacity(hoveredIndex == index ? 0.9 : 0.47), width: 1, in: &ctx)
         }
     }
     private func outline(_ pts: [CGPoint], radius r: CGFloat, color: Color, width: CGFloat, in ctx: inout GraphicsContext) {
@@ -172,8 +199,12 @@ struct HealOverlayView: View {
         guard dragMode == nil, !spacePanning, let hoverPoint, imageRect.contains(hoverPoint) else { return nil }
         return hitSpot(at: hoverPoint)
     }
-    private func drawHoverRing(in ctx: inout GraphicsContext) {
-        guard dragMode == nil, !spacePanning, hoveredSpot == nil, let hoverPoint, imageRect.contains(hoverPoint) else { return }
+    private func hoveredSpot(geos: [SpotGeo?]) -> (index: Int, grab: Grab)? {
+        guard dragMode == nil, !spacePanning, let hoverPoint, imageRect.contains(hoverPoint) else { return nil }
+        return hitSpot(at: hoverPoint, geos: geos)
+    }
+    private func drawHoverRing(hovered: (index: Int, grab: Grab)?, in ctx: inout GraphicsContext) {
+        guard dragMode == nil, !spacePanning, hovered == nil, let hoverPoint, imageRect.contains(hoverPoint) else { return }
         ring(center: hoverPoint, radius: brushScreenRadius, color: EditorColor.thumbBackground.opacity(0.78), width: EditorMetrics.hairlineWidth, in: &ctx)
     }
     private func updateCursor(at point: CGPoint) {
@@ -186,9 +217,16 @@ struct HealOverlayView: View {
         }
     }
     private func shapeDistance(_ pts: [CGPoint], to pos: CGPoint) -> CGFloat { // Rust `hit_spot`
-        guard let first = pts.first else { return .infinity }
+        guard let first = pts.first else { return CGFloat.infinity }
         if pts.count < 2 { return hypot(pos.x - first.x, pos.y - first.y) }
-        return zip(pts, pts.dropFirst()).map { segmentDistance(pos, $0.0, $0.1) }.min() ?? .infinity
+        var best = CGFloat.infinity
+        var prev = first
+        for next in pts.dropFirst() {
+            let d = segmentDistance(pos, prev, next)
+            if d < best { best = d }
+            prev = next
+        }
+        return best
     }
     private func segmentDistance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
         let abx = b.x - a.x, aby = b.y - a.y
@@ -206,6 +244,25 @@ struct HealOverlayView: View {
             let r = store.screenRadius(spot.radius, imageRect: imageRect)
             if spot.path.count > 1 {
                 if shapeDistance(spotPoints(spot), to: pos) < max(r, 4) { return (index, .spot) }
+            } else {
+                let center = screen(point(spot.at))
+                let d = hypot(pos.x - center.x, pos.y - center.y)
+                if abs(d - r) <= Self.rimGrab { return (index, .rim) }
+                if d < r { return (index, .spot) }
+            }
+        }
+        return nil
+    }
+    private func hitSpot(at pos: CGPoint, geos: [SpotGeo?]) -> (index: Int, grab: Grab)? {
+        if let selected = store.healState.selectedIndex, spots.indices.contains(selected), let geo = geos[selected] {
+            if shapeDistance(geo.source, to: pos) <= max(geo.radius, 6) { return (selected, .source) }
+        }
+        for index in spots.indices.reversed() {
+            guard let geo = geos[index] else { continue }
+            let spot = spots[index]
+            let r = geo.radius
+            if spot.path.count > 1 {
+                if shapeDistance(geo.points, to: pos) < max(r, 4) { return (index, .spot) }
             } else {
                 let center = screen(point(spot.at))
                 let d = hypot(pos.x - center.x, pos.y - center.y)

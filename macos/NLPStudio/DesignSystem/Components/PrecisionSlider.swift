@@ -61,35 +61,46 @@ struct PrecisionSlider: View {
     private func applyTrackDrag(locationX: CGFloat, translationX: CGFloat, width: CGFloat) {
         guard span > 0, width > 0 else { return }
         let fine = NSEvent.modifierFlags.contains(.shift)
-        isFineDrag = fine
+        if isFineDrag != fine { isFineDrag = fine }
         if dragStartValue == nil {
             dragStartValue = value
             onDragBegan?()
         }
+        let next: Double
         if fine, let start = dragStartValue {
             let delta = Double(translationX) / Double(width) * span * 0.1
-            value = snapped(min(max(start + delta, range.lowerBound), range.upperBound), step: effectiveStep)
+            next = snapped(min(max(start + delta, range.lowerBound), range.upperBound), step: effectiveStep)
         } else {
             let f = min(max(Double(locationX / width), 0), 1)
-            value = snapped(range.lowerBound + f * span, step: effectiveStep)
+            next = snapped(range.lowerBound + f * span, step: effectiveStep)
         }
+        if next != value { value = next }
     }
 
     private func applyReadoutScrub(translationX: CGFloat) {
         if dragStartValue == nil { dragStartValue = value; onDragBegan?() }
         guard let start = dragStartValue, span > 0 else { return }
-        isFineDrag = NSEvent.modifierFlags.contains(.shift)
+        let fine = NSEvent.modifierFlags.contains(.shift)
+        if isFineDrag != fine { isFineDrag = fine }
         let delta = Double(translationX) / EditorMetrics.sliderScrubPointsForFullRange * span * (isFineDrag ? 0.1 : 1)
-        value = snapped(min(max(start + delta, range.lowerBound), range.upperBound), step: effectiveStep)
+        let next = snapped(min(max(start + delta, range.lowerBound), range.upperBound), step: effectiveStep)
+        if next != value { value = next }
     }
 
-    private func endDrag() { dragStartValue = nil; isFineDrag = false; onDragEnded?() }
+    private func endDrag() {
+        if dragStartValue != nil { dragStartValue = nil }
+        if isFineDrag { isFineDrag = false }
+        onDragEnded?()
+    }
 
     private func resetToDefault() {
-        dragStartValue = nil
-        isEditing = false
-        withAnimation(EditorAnimation.controlSpring) {
-            value = snapped(defaultValue, step: step)
+        if dragStartValue != nil { dragStartValue = nil }
+        if isEditing { isEditing = false }
+        let next = snapped(defaultValue, step: step)
+        if next != value {
+            withAnimation(EditorAnimation.controlSpring) {
+                value = next
+            }
         }
     }
 
@@ -100,13 +111,14 @@ struct PrecisionSlider: View {
     }
 
     private func commitEditing() {
-        defer { isEditing = false }
+        defer { if isEditing { isEditing = false } }
         var text = editingText.trimmingCharacters(in: .whitespacesAndNewlines)
         if let unit, text.hasSuffix(unit) {
             text = String(text.dropLast(unit.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if let parsed = Double(text) {
-            value = snapped(parsed, step: step > 0 ? step : 1)
+            let next = snapped(parsed, step: step > 0 ? step : 1)
+            if next != value { value = next }
         }
     }
 

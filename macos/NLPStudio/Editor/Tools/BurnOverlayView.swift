@@ -15,7 +15,7 @@ struct BurnOverlayView: View {
     private static let pointStep: CGFloat = Spacing.xxs
 
     @State private var hoverPoint: CGPoint?
-    @State private var strokePoints: [CGPoint] = [] // UV points
+    @State private var strokePoints: [[Float]] = [] // UV pairs, appended incrementally
     @State private var lastStrokeScreen: CGPoint?
     @State private var strokeMode: BurnBrushMode = .dodge
     @State private var isPainting = false
@@ -55,10 +55,12 @@ struct BurnOverlayView: View {
                 .onContinuousHover { phase in
                     switch phase {
                     case .active(let point):
-                        hoverPoint = point
-                        if !spacePanning { NSCursor.crosshair.set() }
+                        if hoverPoint != point {
+                            hoverPoint = point
+                            if !spacePanning { NSCursor.crosshair.set() }
+                        }
                     case .ended:
-                        hoverPoint = nil
+                        if hoverPoint != nil { hoverPoint = nil }
                         NSCursor.arrow.set()
                     }
                 }
@@ -80,13 +82,16 @@ struct BurnOverlayView: View {
     // MARK: - Option-key tracking
 
     private func installFlagsMonitor() {
-        altHeld = NSEvent.modifierFlags.contains(.option)
+        let held = NSEvent.modifierFlags.contains(.option)
+        if altHeld != held { altHeld = held }
         // Space is a plain key, not a modifier flag: watch key events too.
         flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { event in
             if event.type == .flagsChanged {
-                altHeld = event.modifierFlags.contains(.option)
+                let alt = event.modifierFlags.contains(.option)
+                if altHeld != alt { altHeld = alt }
             } else if event.keyCode == 49 {
-                isSpaceHeld = event.type == .keyDown
+                let held = event.type == .keyDown
+                if isSpaceHeld != held { isSpaceHeld = held }
             }
             return event
         }
@@ -95,7 +100,7 @@ struct BurnOverlayView: View {
     private func removeFlagsMonitor() {
         if let monitor = flagsMonitor { NSEvent.removeMonitor(monitor) }
         flagsMonitor = nil
-        isSpaceHeld = false
+        if isSpaceHeld { isSpaceHeld = false }
     }
 
     // MARK: - Drawing (mirrors Rust `burn_overlay` rings)
@@ -136,7 +141,7 @@ struct BurnOverlayView: View {
         let mode = effectiveMode
         let ev: Float = mode == .dodge ? store.burnState.ev : mode == .burn ? -store.burnState.ev : 0
         return WireBurnStroke(
-            points: strokePoints.map { [Float($0.x), Float($0.y)] },
+            points: strokePoints,
             radius: store.burnState.radius,
             feather: store.burnState.feather,
             flow: store.burnState.flow,
@@ -154,7 +159,7 @@ struct BurnOverlayView: View {
                           let first = sourceUV(at: value.startLocation) else { return }
                     strokeMode = effectiveMode
                     isPainting = true
-                    strokePoints = [first]
+                    strokePoints = [[Float(first.x), Float(first.y)]]
                     lastStrokeScreen = value.startLocation
                     store.burnUpdatePending(makeStroke())
                     return
@@ -162,7 +167,7 @@ struct BurnOverlayView: View {
                 if let last = lastStrokeScreen,
                    hypot(value.location.x - last.x, value.location.y - last.y) >= Self.pointStep,
                    let next = sourceUV(at: value.location) {
-                    strokePoints.append(next)
+                    strokePoints.append([Float(next.x), Float(next.y)])
                     lastStrokeScreen = value.location
                     store.burnUpdatePending(makeStroke())
                 }

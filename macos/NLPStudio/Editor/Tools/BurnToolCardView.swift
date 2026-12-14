@@ -7,6 +7,9 @@ import SwiftUI
 struct BurnToolCardView: View {
     @Bindable var store: EditorStore
 
+    private static let modeSegments: [(value: BurnBrushMode, label: String)] =
+        BurnBrushMode.allCases.map { (value: $0, label: $0.rawValue) }
+
     private var sizeBinding: Binding<Double> {
         Binding(
             get: { Double(BurnToolState.sizeOf(radius: store.burnState.radius)) },
@@ -27,7 +30,7 @@ struct BurnToolCardView: View {
             VStack(alignment: .leading, spacing: Spacing.s) {
                 PixelmatorSegmentedControl(
                     selection: $store.burnState.mode,
-                    segments: BurnBrushMode.allCases.map { (value: $0, label: $0.rawValue) },
+                    segments: Self.modeSegments,
                     accessibilityLabel: "Dodge and burn mode"
                 )
                 .accessibilityIdentifier("burn-mode-segmented")

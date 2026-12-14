@@ -78,6 +78,7 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         private var lastDragPoint: NSPoint?
         private var draggingSplit = false
         private var trackingAreaRef: NSTrackingArea?
+        private var lastCursor: NSCursor?
 
         override var acceptsFirstResponder: Bool { true }
 
@@ -88,44 +89,61 @@ struct CanvasGestureOverlay: NSViewRepresentable {
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
-            spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-                if event.keyCode == 49 { self?.isSpaceHeld = event.type == .keyDown }
-                return event
-            }
-            gestureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .scrollWheel]) { [weak self] event in
-                guard let self, self.window != nil, event.window === self.window else { return event }
-                // Ignore events when a sheet is presented or pointer is outside our canvas view
-                if !(self.window?.sheets.isEmpty ?? true) { return event }
-                let local = self.convert(event.locationInWindow, from: nil)
-                guard self.bounds.contains(local),
-                      !self.isInTitlebar(localPoint: local) else { return event }
-                // Let ScrollViews (e.g. floating inspector or filmstrip) above us handle their own scroll/magnify
-                if let hit = self.window?.contentView?.hitTest(event.locationInWindow),
-                   hit !== self, !hit.isDescendant(of: self), !self.isDescendant(of: hit) {
-                    // Allow events over MetalPreviewView / canvas overlays, skip NSScrollView / NSControl
-                    var cursor: NSView? = hit
-                    while let v = cursor {
-                        if v is NSScrollView || v is NSControl { return event }
-                        cursor = v.superview
-                    }
-                }
-                if event.type == .magnify {
-                    self.handleMagnifyEvent(event)
-                    return nil
-                } else if event.type == .scrollWheel {
-                    self.handleScrollEvent(event)
-                    return nil
-                }
-                return event
-            }
         }
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
         isolated deinit {
-            if let spaceMonitor { NSEvent.removeMonitor(spaceMonitor) }
-            if let gestureMonitor { NSEvent.removeMonitor(gestureMonitor) }
+            removeMonitors()
+        }
+
+        private func installMonitors() {
+            if spaceMonitor == nil {
+                spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+                    if event.keyCode == 49 { self?.isSpaceHeld = event.type == .keyDown }
+                    return event
+                }
+            }
+            if gestureMonitor == nil {
+                gestureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .scrollWheel]) { [weak self] event in
+                    guard let self, self.window != nil, event.window === self.window else { return event }
+                    // Ignore events when a sheet is presented or pointer is outside our canvas view
+                    if !(self.window?.sheets.isEmpty ?? true) { return event }
+                    let local = self.convert(event.locationInWindow, from: nil)
+                    guard self.bounds.contains(local),
+                          !self.isInTitlebar(localPoint: local) else { return event }
+                    // Let ScrollViews (e.g. floating inspector or filmstrip) above us handle their own scroll/magnify
+                    if let hit = self.window?.contentView?.hitTest(event.locationInWindow),
+                       hit !== self, !hit.isDescendant(of: self), !self.isDescendant(of: hit) {
+                        // Allow events over MetalPreviewView / canvas overlays, skip NSScrollView / NSControl
+                        var cursor: NSView? = hit
+                        while let v = cursor {
+                            if v is NSScrollView || v is NSControl { return event }
+                            cursor = v.superview
+                        }
+                    }
+                    if event.type == .magnify {
+                        self.handleMagnifyEvent(event)
+                        return nil
+                    } else if event.type == .scrollWheel {
+                        self.handleScrollEvent(event)
+                        return nil
+                    }
+                    return event
+                }
+            }
+        }
+
+        private func removeMonitors() {
+            if let spaceMonitor {
+                NSEvent.removeMonitor(spaceMonitor)
+                self.spaceMonitor = nil
+            }
+            if let gestureMonitor {
+                NSEvent.removeMonitor(gestureMonitor)
+                self.gestureMonitor = nil
+            }
         }
 
         private var spaceHeld: Bool { isSpaceHeld }
@@ -167,7 +185,12 @@ struct CanvasGestureOverlay: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            installTrackingArea()
+            if window != nil {
+                installMonitors()
+                installTrackingArea()
+            } else {
+                removeMonitors()
+            }
         }
 
         override func updateTrackingAreas() {
@@ -225,6 +248,12 @@ struct CanvasGestureOverlay: NSViewRepresentable {
             handleScrollEvent(event)
         }
 
+        private func applyCursor(_ cursor: NSCursor) {
+            guard lastCursor !== cursor else { return }
+            lastCursor = cursor
+            cursor.set()
+        }
+
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
             let local = convert(event.locationInWindow, from: nil)
@@ -256,7 +285,7 @@ struct CanvasGestureOverlay: NSViewRepresentable {
             }
             if (canPanDrag || (spacePanEnabled && spaceHeld)) && panAllowed {
                 lastDragPoint = event.locationInWindow
-                NSCursor.closedHand.set()
+                applyCursor(.closedHand)
             }
         }
 
@@ -283,6 +312,7 @@ struct CanvasGestureOverlay: NSViewRepresentable {
             if lastDragPoint != nil {
                 lastDragPoint = nil
                 NSCursor.pop()
+                lastCursor = nil
             }
             super.mouseUp(with: event)
         }
@@ -291,18 +321,18 @@ struct CanvasGestureOverlay: NSViewRepresentable {
             let local = convert(event.locationInWindow, from: nil)
             if isInTitlebar(localPoint: local) {
                 onCursorMoved?(nil)
-                NSCursor.arrow.set()
+                applyCursor(.arrow)
                 return
             }
             onCursorMoved?(flippedLocation(of: event))
             if isOnSplitDivider(localPoint: local) {
-                NSCursor.resizeLeftRight.set()
+                applyCursor(.resizeLeftRight)
             } else if canPanDrag && panAllowed {
-                NSCursor.openHand.set()
+                applyCursor(.openHand)
             } else if canPanDrag {
-                NSCursor.arrow.set()
+                applyCursor(.arrow)
             } else if pickClickEnabled {
-                NSCursor.crosshair.set()
+                applyCursor(.crosshair)
             }
         }
 
@@ -316,6 +346,7 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         }
 
         override func mouseExited(with event: NSEvent) {
+            lastCursor = nil
             onCursorMoved?(nil)
         }
     }

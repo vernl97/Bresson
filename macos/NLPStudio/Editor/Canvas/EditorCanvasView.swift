@@ -80,12 +80,13 @@ struct EditorCanvasView: View {
                         onSplitDrag: { x in
                             guard rect.width > 0 else { return }
                             let p = (x - rect.minX) / rect.width
-                            store.splitPosition = Double(min(max(p, 0.02), 0.98))
+                            let position = Double(min(max(p, 0.02), 0.98))
+                            if store.splitPosition != position { store.splitPosition = position }
                         },
                         onMagnify: { factor, point in applyZoom(factor: factor, around: point, canvasSize: size) },
                         onScrollWheel: { dx, dy, isCommand, point in handleScroll(dx: dx, dy: dy, isCommand: isCommand, at: point, canvasSize: size) },
                         onPanDelta: { dx, dy in
-                            guard store.zoom > Self.fitZoomTolerance else { return }
+                            guard store.zoom > Self.fitZoomTolerance, dx != 0 || dy != 0 else { return }
                             store.panOffset.width += dx
                             store.panOffset.height += dy
                         },
@@ -108,9 +109,11 @@ struct EditorCanvasView: View {
             }
             .clipped()
             .onChange(of: rect) { _, newRect in
-                store.lastImageRect = newRect
+                if store.lastImageRect != newRect { store.lastImageRect = newRect }
                 // At fit the photo must be dead-centre; drop any stale pan.
-                if store.zoom <= Self.fitZoomTolerance { store.panOffset = .zero }
+                if store.zoom <= Self.fitZoomTolerance, store.panOffset != .zero {
+                    store.panOffset = .zero
+                }
             }
             .onChange(of: negSize) { old, new in
                 anchorAcrossCropSwitch(from: old, to: new, canvas: size)
@@ -197,10 +200,11 @@ struct EditorCanvasView: View {
         let newFit = fitRect(in: canvas, aspect: new.width / new.height)
         guard newFit.width > 0 else { return }
         let zoom = min(max(Double(target.width / newFit.width), 0.25), 8.0)
-        store.zoom = zoom
-        store.panOffset = zoom > Self.fitZoomTolerance
+        if store.zoom != zoom { store.zoom = zoom }
+        let pan = zoom > Self.fitZoomTolerance
             ? CGSize(width: target.midX - newFit.midX, height: target.midY - newFit.midY)
             : .zero
+        if store.panOffset != pan { store.panOffset = pan }
     }
 
     /// The fit area changed size (window resized/fullscreen, a floating
@@ -221,7 +225,7 @@ struct EditorCanvasView: View {
             oldZoom: store.zoom, oldFitSize: oldFit.size, newFitSize: newFit.size)
         guard newZoom != store.zoom else { return }
         store.zoom = newZoom
-        if newZoom <= Self.fitZoomTolerance { store.panOffset = .zero }
+        if newZoom <= Self.fitZoomTolerance, store.panOffset != .zero { store.panOffset = .zero }
     }
 
     /// The crop the preview is currently rendered with: the crop tool shows
@@ -299,11 +303,18 @@ struct EditorCanvasView: View {
 
     private func updateCursor(_ point: CGPoint?, rect: CGRect) {
         guard let point, rect.contains(point), rect.width > 0, rect.height > 0 else {
-            store.clearReadout()
+            if store.cursorUV != nil || store.readoutText != nil {
+                store.cursorUV = nil
+                store.clearReadout()
+            }
             return
         }
-        store.updateReadout(u: Float((point.x - rect.minX) / rect.width),
-                            v: Float((point.y - rect.minY) / rect.height))
+        let u = Float((point.x - rect.minX) / rect.width)
+        let v = Float((point.y - rect.minY) / rect.height)
+        let uv = CGPoint(x: CGFloat(u), y: CGFloat(v))
+        guard store.cursorUV != uv || store.readoutText == nil else { return }
+        store.cursorUV = uv
+        store.updateReadout(u: u, v: v)
     }
 
     private func handlePickClick(at point: CGPoint, rect: CGRect) {
@@ -322,18 +333,20 @@ struct EditorCanvasView: View {
         let k = CGFloat(newZoom / oldZoom)
         let newCenter = CGPoint(x: point.x - (point.x - oldCenter.x) * k, y: point.y - (point.y - oldCenter.y) * k)
         store.zoom = newZoom
+        let newPan: CGSize
         if newZoom > Self.fitZoomTolerance {
-            store.panOffset = CGSize(width: newCenter.x - fit.midX, height: newCenter.y - fit.midY)
+            newPan = CGSize(width: newCenter.x - fit.midX, height: newCenter.y - fit.midY)
         } else {
-            store.panOffset = .zero
+            newPan = .zero
         }
+        if store.panOffset != newPan { store.panOffset = newPan }
     }
 
     private func handleScroll(dx: CGFloat, dy: CGFloat, isCommand: Bool, at point: CGPoint, canvasSize: CGSize) {
         if isCommand {
             applyZoom(factor: exp(Double(dy) * 0.008), around: point, canvasSize: canvasSize)
         } else {
-            guard store.zoom > Self.fitZoomTolerance else { return }
+            guard store.zoom > Self.fitZoomTolerance, dx != 0 || dy != 0 else { return }
             store.panOffset.width += dx
             store.panOffset.height += dy
         }

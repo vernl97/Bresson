@@ -7,8 +7,6 @@ import SwiftUI
 struct EditorToolbarContent: ToolbarContent {
     @Bindable var store: EditorStore
 
-    private static let tools: [EditorTool] = [.adjust, .crop, .heal, .burn]
-
     private var inRollView: Bool { !store.hasOpenFrame && store.hasOpenRoll }
 
     var body: some ToolbarContent {
@@ -57,7 +55,7 @@ struct EditorToolbarContent: ToolbarContent {
             // Back/Filmstrip (or Roll Info) group across the spacer.
             ToolbarItem(placement: .navigation) {
                 if store.hasOpenFrame {
-                    zoomSliderPill
+                    EditorZoomPill(store: store)
                 } else {
                     RollSizeSliderPill(store: store)
                 }
@@ -67,7 +65,7 @@ struct EditorToolbarContent: ToolbarContent {
 
         ToolbarItemGroup(placement: .principal) {
             if store.hasOpenFrame {
-                editorViewActions
+                EditorViewActions(store: store)
             } else if inRollView, !(store.roll?.frames.isEmpty ?? true) {
                 RollFilterPills(store: store)
             }
@@ -75,26 +73,31 @@ struct EditorToolbarContent: ToolbarContent {
 
         if store.hasOpenFrame {
             ToolbarItem(placement: .primaryAction) {
-                editorToolRail
+                EditorToolRail(store: store)
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
-                editorTrailingItems
+                EditorTrailingItems(store: store)
             }
         } else if inRollView {
             ToolbarItemGroup(placement: .primaryAction) {
-                rollFlagItems
+                RollFlagItems(store: store)
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
-                rollTrailingItems
+                RollTrailingItems(store: store)
             }
         }
     }
+}
 
-    // MARK: - Editor items
+// MARK: - Editor leaf items
 
-    private var zoomSliderPill: some View {
+/// Leaf so zoom ticks only rebuild the pill, not the whole toolbar.
+private struct EditorZoomPill: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
         HStack(spacing: Spacing.m) {
             Button {
                 store.setZoom(store.zoom / 1.25, animated: true)
@@ -131,8 +134,14 @@ struct EditorToolbarContent: ToolbarContent {
         .padding(.leading, Spacing.s)
         .help("Zoom \(Int(store.zoom * 100))% (100% = Fit)")
     }
+}
 
-    private var editorToolRail: some View {
+private struct EditorToolRail: View {
+    @Bindable var store: EditorStore
+
+    private static let tools: [EditorTool] = [.adjust, .crop, .heal, .burn]
+
+    var body: some View {
         HStack(spacing: Spacing.xs) {
             ForEach(Array(Self.tools.enumerated()), id: \.offset) { _, tool in
                 Button {
@@ -154,147 +163,6 @@ struct EditorToolbarContent: ToolbarContent {
     /// button toggles that panel.
     private func isActive(_ tool: EditorTool) -> Bool {
         store.activeTool == tool && (tool != .adjust || store.showInspector)
-    }
-
-    /// Canvas view toggles that sit in their own centered pill.
-    @ViewBuilder
-    private var editorViewActions: some View {
-        Button {
-            withAnimation(EditorAnimation.controlSpring) {
-                store.showSplit.toggle()
-                if store.showSplit { store.showBefore = false }
-            }
-        } label: {
-            Label("Split View", systemImage: "rectangle.split.2x1")
-        }
-        .help("Split Before/After (⇧B)")
-
-        Button {
-            store.toggleClipping()
-        } label: {
-            Label("Clipping", systemImage: "exclamationmark.triangle")
-        }
-        .help("Show Clipping (J)")
-
-        Button {
-            store.toggleFlag()
-        } label: {
-            Label("Pick", systemImage: store.editor?.frame.flag == .pick ? "flag.fill" : "flag")
-        }
-        .help("Pick Frame (P)")
-    }
-
-    @ViewBuilder
-    private var editorTrailingItems: some View {
-        Button {
-            let clockwise = NSEvent.modifierFlags.contains(.option)
-            store.rotate(clockwise: clockwise)
-        } label: {
-            Label("Rotate Left", systemImage: "rotate.left")
-        }
-        .help("Rotate Left (⌘[) · Option-click to Rotate Right (⌘])")
-
-        exportMenu(disabled: false)
-
-        Menu {
-            Button("Copy Settings (⌘C)") { store.copySettings() }
-            Button("Paste Settings (⌘V)") { store.pasteSettings() }
-                .disabled(!(store.roll?.has_clipboard ?? false))
-            Button("Paste Settings to All Frames") { store.pasteSettingsToAll() }
-                .disabled(!(store.roll?.has_clipboard ?? false))
-            Divider()
-            Button("Save as Default") { store.saveAsDefault() }
-            Button("Apply Default") { store.applyDefault() }
-            Divider()
-            Button("Film & Roll…") { store.showFilmSheet = true }
-            Toggle("Show Print Curves", isOn: $store.showPrintCurves)
-            Toggle("Show Info Overlay (I)", isOn: $store.showInfo)
-            Divider()
-            Button("Keyboard Shortcuts (?)") { store.showShortcuts = true }
-            Button("Re-convert…") { store.openConvertDialog() }
-            Button("Unconvert") { store.unconvert() }
-                .disabled(!store.isConverted)
-            Divider()
-            Button("Open Photos/Folder… (⌘O)") { store.openPanel() }
-        } label: {
-            Label("More", systemImage: "ellipsis")
-        }
-        .menuIndicator(.hidden)
-    }
-
-    // MARK: - Roll items
-
-    @ViewBuilder
-    private var rollFlagItems: some View {
-        let hasSelection = !(store.roll?.selected.isEmpty ?? true)
-
-        Button {
-            store.toggleSelectionFlag(.pick)
-        } label: {
-            Label("Pick", systemImage: store.selectionHasFlag(.pick) ? "flag.fill" : "flag")
-        }
-        .disabled(!hasSelection)
-        .help("Pick Selected Frames (P)")
-
-        Button {
-            store.toggleSelectionFlag(.reject)
-        } label: {
-            Label("Reject", systemImage: store.selectionHasFlag(.reject) ? "xmark.circle.fill" : "xmark.circle")
-        }
-        .disabled(!hasSelection)
-        .help("Reject Selected Frames (X)")
-    }
-
-    @ViewBuilder
-    private var rollTrailingItems: some View {
-        let hasSelection = !(store.roll?.selected.isEmpty ?? true)
-        let exportScope = store.exportTargets()
-        let convertScope = hasSelection ? (store.roll?.selected ?? []) : (store.roll?.shown ?? [])
-
-        Button {
-            let clockwise = NSEvent.modifierFlags.contains(.option)
-            store.rotateSelection(clockwise: clockwise)
-        } label: {
-            Label("Rotate Left", systemImage: "rotate.left")
-        }
-        .disabled(!hasSelection)
-        .help("Rotate Left (⌘[) · Option-click to Rotate Right (⌘])")
-
-        exportMenu(disabled: exportScope.isEmpty)
-
-        Menu {
-            Button("Select All (⌘A)") { store.selectAllShown() }
-                .disabled(store.roll?.shown.isEmpty ?? true)
-            Button("Copy Settings (⌘C)") { store.copySettings() }
-                .disabled((store.roll?.selected.count ?? 0) != 1)
-            Button("Paste Settings (⌘V)") { store.pasteSettings() }
-                .disabled(!(store.roll?.has_clipboard ?? false) || !hasSelection)
-            Divider()
-            Button("Convert…") { store.openConvertFor(convertScope) }
-                .disabled(convertScope.isEmpty)
-            Button("Detect Frame") { store.detectFrames(convertScope) }
-                .disabled(convertScope.isEmpty)
-            Button("Contact Sheet") { store.makeContactSheet() }
-                .disabled(exportScope.isEmpty)
-            Divider()
-            Button("Film & Roll…") { store.showFilmSheet = true }
-            Toggle("Show Negatives (N)", isOn: Binding(
-                get: { store.showNegatives },
-                set: { _ in store.toggleShowNegatives() }
-            ))
-            Button("Keyboard Shortcuts (?)") { store.showShortcuts = true }
-            Divider()
-            Button("Open Photos/Folder… (⌘O)") { store.openPanel() }
-        } label: {
-            Label("More", systemImage: "ellipsis")
-        }
-        .menuIndicator(.hidden)
-    }
-
-    // MARK: - Shared Export menu
-
-    private func exportMenu(disabled: Bool) -> some View {
-        ExportMenuButton(store: store, disabled: disabled)
     }
 
     private func selectTool(_ tool: EditorTool) {
@@ -330,5 +198,152 @@ struct EditorToolbarContent: ToolbarContent {
         case .heal: "Q"
         case .burn: "K"
         }
+    }
+}
+
+/// Canvas view toggles that sit in their own centered pill.
+private struct EditorViewActions: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
+        Button {
+            withAnimation(EditorAnimation.controlSpring) {
+                store.showSplit.toggle()
+                if store.showSplit { store.showBefore = false }
+            }
+        } label: {
+            Label("Split View", systemImage: "rectangle.split.2x1")
+        }
+        .help("Split Before/After (⇧B)")
+
+        Button {
+            store.toggleClipping()
+        } label: {
+            Label("Clipping", systemImage: "exclamationmark.triangle")
+        }
+        .help("Show Clipping (J)")
+
+        Button {
+            store.toggleFlag()
+        } label: {
+            Label("Pick", systemImage: store.editor?.frame.flag == .pick ? "flag.fill" : "flag")
+        }
+        .help("Pick Frame (P)")
+    }
+}
+
+private struct EditorTrailingItems: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
+        Button {
+            let clockwise = NSEvent.modifierFlags.contains(.option)
+            store.rotate(clockwise: clockwise)
+        } label: {
+            Label("Rotate Left", systemImage: "rotate.left")
+        }
+        .help("Rotate Left (⌘[) · Option-click to Rotate Right (⌘])")
+
+        ExportMenuButton(store: store, disabled: false)
+
+        Menu {
+            Button("Copy Settings (⌘C)") { store.copySettings() }
+            Button("Paste Settings (⌘V)") { store.pasteSettings() }
+                .disabled(!(store.roll?.has_clipboard ?? false))
+            Button("Paste Settings to All Frames") { store.pasteSettingsToAll() }
+                .disabled(!(store.roll?.has_clipboard ?? false))
+            Divider()
+            Button("Save as Default") { store.saveAsDefault() }
+            Button("Apply Default") { store.applyDefault() }
+            Divider()
+            Button("Film & Roll…") { store.showFilmSheet = true }
+            Toggle("Show Print Curves", isOn: $store.showPrintCurves)
+            Toggle("Show Info Overlay (I)", isOn: $store.showInfo)
+            Divider()
+            Button("Keyboard Shortcuts (?)") { store.showShortcuts = true }
+            Button("Re-convert…") { store.openConvertDialog() }
+            Button("Unconvert") { store.unconvert() }
+                .disabled(!store.isConverted)
+            Divider()
+            Button("Open Photos/Folder… (⌘O)") { store.openPanel() }
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .menuIndicator(.hidden)
+    }
+}
+
+// MARK: - Roll leaf items
+
+private struct RollFlagItems: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
+        let hasSelection = !(store.roll?.selected.isEmpty ?? true)
+
+        Button {
+            store.toggleSelectionFlag(.pick)
+        } label: {
+            Label("Pick", systemImage: store.selectionHasFlag(.pick) ? "flag.fill" : "flag")
+        }
+        .disabled(!hasSelection)
+        .help("Pick Selected Frames (P)")
+
+        Button {
+            store.toggleSelectionFlag(.reject)
+        } label: {
+            Label("Reject", systemImage: store.selectionHasFlag(.reject) ? "xmark.circle.fill" : "xmark.circle")
+        }
+        .disabled(!hasSelection)
+        .help("Reject Selected Frames (X)")
+    }
+}
+
+private struct RollTrailingItems: View {
+    @Bindable var store: EditorStore
+
+    var body: some View {
+        let hasSelection = !(store.roll?.selected.isEmpty ?? true)
+        let exportScope = store.exportTargets()
+        let convertScope = hasSelection ? (store.roll?.selected ?? []) : (store.roll?.shown ?? [])
+
+        Button {
+            let clockwise = NSEvent.modifierFlags.contains(.option)
+            store.rotateSelection(clockwise: clockwise)
+        } label: {
+            Label("Rotate Left", systemImage: "rotate.left")
+        }
+        .disabled(!hasSelection)
+        .help("Rotate Left (⌘[) · Option-click to Rotate Right (⌘])")
+
+        ExportMenuButton(store: store, disabled: exportScope.isEmpty)
+
+        Menu {
+            Button("Select All (⌘A)") { store.selectAllShown() }
+                .disabled(store.roll?.shown.isEmpty ?? true)
+            Button("Copy Settings (⌘C)") { store.copySettings() }
+                .disabled((store.roll?.selected.count ?? 0) != 1)
+            Button("Paste Settings (⌘V)") { store.pasteSettings() }
+                .disabled(!(store.roll?.has_clipboard ?? false) || !hasSelection)
+            Divider()
+            Button("Convert…") { store.openConvertFor(convertScope) }
+                .disabled(convertScope.isEmpty)
+            Button("Detect Frame") { store.detectFrames(convertScope) }
+                .disabled(convertScope.isEmpty)
+            Button("Contact Sheet") { store.makeContactSheet() }
+                .disabled(exportScope.isEmpty)
+            Divider()
+            Button("Film & Roll…") { store.showFilmSheet = true }
+            Toggle("Show Negatives (N)", isOn: Binding(
+                get: { store.showNegatives },
+                set: { _ in store.toggleShowNegatives() }
+            ))
+            Button("Keyboard Shortcuts (?)") { store.showShortcuts = true }
+            Divider()
+            Button("Open Photos/Folder… (⌘O)") { store.openPanel() }
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .menuIndicator(.hidden)
     }
 }

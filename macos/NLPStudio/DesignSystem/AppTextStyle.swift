@@ -48,11 +48,20 @@ struct AppTextStyle: Sendable {
 private struct AppTextModifier: ViewModifier {
     let style: AppTextStyle
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
-            .font(style.font)
-            .tracking(style.tracking)
-            .textCase(style.textCase)
+        if style.tracking == 0, style.textCase == nil {
+            content.font(style.font)
+        } else if let textCase = style.textCase {
+            content
+                .font(style.font)
+                .tracking(style.tracking)
+                .textCase(textCase)
+        } else {
+            content
+                .font(style.font)
+                .tracking(style.tracking)
+        }
     }
 }
 

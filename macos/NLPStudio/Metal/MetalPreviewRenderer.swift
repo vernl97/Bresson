@@ -45,14 +45,17 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
         var out2: SIMD4<Float>; var look: SIMD4<Float>; var lut: SIMD4<Float>; var size: SIMD4<Float>
     }
     private struct OverlayParams { var uv: SIMD4<Float> }
+    private struct PipelineKey: Hashable { let formatRaw: UInt; let overlay: Bool }
     private final class Slot {
         var viewID: UInt64 = 0; var negID: UInt64 = 0; var localID: UInt64 = .max
         var tablesBuffer: MTLBuffer?; var paramsBuffer: MTLBuffer?; var negTexture: MTLTexture?; var localTexture: MTLTexture?
     }
     public let device: MTLDevice?
     private let queue: MTLCommandQueue?; private let library: MTLLibrary?; private let overlaySampler: MTLSamplerState?
-    private var previewPipelines: [String: MTLRenderPipelineState] = [:]; private var overlayPipelines: [String: MTLRenderPipelineState] = [:]
+    private var previewPipelines: [PipelineKey: MTLRenderPipelineState] = [:]; private var overlayPipelines: [PipelineKey: MTLRenderPipelineState] = [:]
     private var negCache: [UInt64: MTLTexture] = [:]; private var localCache: [UInt64: MTLTexture] = [:]; private var overlayCache: [UInt64: MTLTexture] = [:]
+    /// Small triple-buffered overlay UV buffers reused across draws.
+    private var overlayParamsBuffers: [MTLBuffer] = []; private var overlayParamsIndex = 0
     private var slots: [UInt8: Slot] = [:]
     public var mainNeg: MetalNegInput?; public var mainView: MetalViewInput?; public var mainLocal: MetalLocalInput?
     public var beforeView: MetalViewInput?; public var beforeLocal: MetalLocalInput?
@@ -82,55 +85,59 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
 
     // MARK: Uploads (cached by id, like GpuPreview::prepare)
     private func uploadedTexture(id: UInt64, format: MTLPixelFormat, w: UInt32, h: UInt32, label: String,
-                                 cache: [UInt64: MTLTexture], fill: (MTLTexture) -> Void) -> MTLTexture? {
-        if let tex = cache[id] { return tex }
+                                 cache: [UInt64: MTLTexture], fill: (MTLTexture) -> Void) -> (texture: MTLTexture, inserted: Bool)? {
+        if let tex = cache[id] { return (tex, false) }
         guard let device else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: Int(w), height: Int(h), mipmapped: false)
         d.usage = [.shaderRead]; d.storageMode = .shared
         guard let tex = device.makeTexture(descriptor: d) else { return nil }; tex.label = label
-        fill(tex); return tex
+        fill(tex); return (tex, true)
     }
     public func upload(neg: MetalNegInput) -> MTLTexture? {
         guard neg.width > 0, neg.height > 0, neg.texels.count >= Int(neg.width) * Int(neg.height) * 4 else { return nil }
-        let tex = uploadedTexture(id: neg.id, format: .rgba32Float, w: neg.width, h: neg.height, label: "preview negative", cache: negCache) { tex in
+        let result = uploadedTexture(id: neg.id, format: .rgba32Float, w: neg.width, h: neg.height, label: "preview negative", cache: negCache) { tex in
             neg.texels.withUnsafeBytes { raw in
                 if let b = raw.baseAddress {
                     tex.replace(region: MTLRegionMake2D(0, 0, Int(neg.width), Int(neg.height)), mipmapLevel: 0, withBytes: b, bytesPerRow: Int(neg.width) * 16)
                 }
             }
         }
-        if let tex { negCache[neg.id] = tex }; return tex
+        if let result, result.inserted { negCache[neg.id] = result.texture }; return result?.texture
     }
     public func upload(local: MetalLocalInput) -> MTLTexture? {
         guard local.width > 0, local.height > 0, local.texels.count >= Int(local.width) * Int(local.height) else { return nil }
-        let tex = uploadedTexture(id: local.id, format: .r32Float, w: local.width, h: local.height, label: "preview dodge & burn", cache: localCache) { tex in
+        let result = uploadedTexture(id: local.id, format: .r32Float, w: local.width, h: local.height, label: "preview dodge & burn", cache: localCache) { tex in
             local.texels.withUnsafeBytes { raw in
                 if let b = raw.baseAddress {
                     tex.replace(region: MTLRegionMake2D(0, 0, Int(local.width), Int(local.height)), mipmapLevel: 0, withBytes: b, bytesPerRow: Int(local.width) * 4)
                 }
             }
         }
-        if let tex { localCache[local.id] = tex }; return tex
+        if let result, result.inserted { localCache[local.id] = result.texture }; return result?.texture
     }
     public func upload(overlay: MetalRgbaOverlayInput) -> MTLTexture? {
         guard overlay.width > 0, overlay.height > 0, overlay.texels.count >= Int(overlay.width) * Int(overlay.height) * 4 else { return nil }
         // sRGB format: sampled decoded to linear, re-encoded by the sRGB
         // drawable on write, so overlay colours round-trip unchanged.
-        let tex = uploadedTexture(id: overlay.id, format: .rgba8Unorm_srgb, w: overlay.width, h: overlay.height, label: "preview overlay", cache: overlayCache) { tex in
+        let result = uploadedTexture(id: overlay.id, format: .rgba8Unorm_srgb, w: overlay.width, h: overlay.height, label: "preview overlay", cache: overlayCache) { tex in
             overlay.texels.withUnsafeBytes { raw in
                 if let b = raw.baseAddress {
                     tex.replace(region: MTLRegionMake2D(0, 0, Int(overlay.width), Int(overlay.height)), mipmapLevel: 0, withBytes: b, bytesPerRow: Int(overlay.width) * 4)
                 }
             }
         }
-        if let tex { overlayCache[overlay.id] = tex }; return tex
+        if let result, result.inserted { overlayCache[overlay.id] = result.texture }; return result?.texture
     }
 
     /// Upload changed data and keep the slot current (mirrors `prepare`).
     public func prepare(slot: UInt8, neg: MetalNegInput, view: MetalViewInput, local: MetalLocalInput?, uv: SIMD4<Float>, linearTarget: Bool) {
         let local = local ?? .none
+        let negWasCached = negCache[neg.id] != nil
+        let localWasCached = localCache[local.id] != nil
         guard let device, let negTex = upload(neg: neg), let localTex = upload(local: local) else { return }
-        let s = slotState(slot); s.negTexture = negTex; s.localTexture = localTex; s.negID = neg.id; s.localID = local.id
+        let s = slotState(slot)
+        let slotChanged = s.negID != neg.id || s.localID != local.id
+        s.negTexture = negTex; s.localTexture = localTex; s.negID = neg.id; s.localID = local.id
         let needTables = s.viewID != view.id || s.tablesBuffer == nil || (s.tablesBuffer?.length ?? 0) < view.tables.count * 16
         if needTables {
             s.tablesBuffer = device.makeBuffer(length: max(16, view.tables.count * 16), options: .storageModeShared); s.tablesBuffer?.label = "preview tables"
@@ -142,7 +149,8 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
         var params = Params(uv: uv, out0: row(0, SIMD4(1, 0, 0, 0)), out1: row(1, SIMD4(0, 1, 0, 0)), out2: row(2, SIMD4(0, 0, 1, 0)), look: view.look,
                             lut: SIMD4(view.lutMin, view.lutMax, view.lutSize, linearTarget ? 1 : 0), size: SIMD4(Float(neg.width), Float(neg.height), view.localK, straightenDegrees))
         withUnsafeBytes(of: &params) { raw in if let b = raw.baseAddress { s.paramsBuffer?.contents().copyMemory(from: b, byteCount: raw.count) } }
-        pruneUnusedCaches()
+        // Prune only when an upload added a texture or a slot switched ids.
+        if !negWasCached || !localWasCached || slotChanged { pruneUnusedCaches() }
     }
     private func slotState(_ slot: UInt8) -> Slot { if let s = slots[slot] { return s }; let s = Slot(); slots[slot] = s; return s }
     /// Keep only locals/negatives a slot still draws (id 0 local always kept).
@@ -155,7 +163,7 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
     // MARK: Pipelines
     private static func isLinearTarget(_ format: MTLPixelFormat) -> Bool { format == .bgra8Unorm_srgb || format == .rgba8Unorm_srgb }
     private func pipeline(format: MTLPixelFormat, overlay: Bool) -> MTLRenderPipelineState? {
-        let key = "\(format.rawValue)-\(overlay)"
+        let key = PipelineKey(formatRaw: format.rawValue, overlay: overlay)
         if let cached = (overlay ? overlayPipelines[key] : previewPipelines[key]) { return cached }
         guard let library,
               let vs = library.makeFunction(name: overlay ? "overlay_vs" : "preview_vs"),
@@ -196,13 +204,29 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
         pass.setFragmentTexture(localTex, index: 1); pass.setFragmentBuffer(tables, offset: 0, index: 1)
         pass.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
+    private func overlayParamsBuffer(uv: SIMD4<Float>) -> MTLBuffer? {
+        guard let device else { return nil }
+        let length = MemoryLayout<OverlayParams>.size
+        if overlayParamsBuffers.count < 3 {
+            guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else { return nil }
+            buffer.label = "preview overlay params"
+            overlayParamsBuffers.append(buffer)
+        }
+        let buffer = overlayParamsBuffers[overlayParamsIndex]
+        overlayParamsIndex = (overlayParamsIndex + 1) % overlayParamsBuffers.count
+        var params = OverlayParams(uv: uv)
+        withUnsafeBytes(of: &params) { raw in
+            if let b = raw.baseAddress { buffer.contents().copyMemory(from: b, byteCount: raw.count) }
+        }
+        return buffer
+    }
     private func encodeOverlay(_ ov: MetalRgbaOverlayInput, rect: CGRect, clip: CGRect, drawableSize: CGSize, in pass: MTLRenderCommandEncoder, format: MTLPixelFormat) {
-        guard let device, let clipped = Self.clippedUV(imageRect: rect, clipRect: clip, part: SIMD4(0, 0, 1, 1)),
+        let overlayWasCached = overlayCache[ov.id] != nil
+        guard let clipped = Self.clippedUV(imageRect: rect, clipRect: clip, part: SIMD4(0, 0, 1, 1)),
               let tex = upload(overlay: ov), let sampler = overlaySampler,
-              let pipe = pipeline(format: format, overlay: true) else { return }
-        var params = OverlayParams(uv: clipped.uv)
-        let buffer = withUnsafeMutableBytes(of: &params) { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
-        guard let buffer else { return }
+              let pipe = pipeline(format: format, overlay: true),
+              let buffer = overlayParamsBuffer(uv: clipped.uv) else { return }
+        if !overlayWasCached { overlayCache = overlayCache.filter { $0.key == ov.id } }
         pass.setViewport(viewport(for: clipped.vis, drawableSize: drawableSize)); pass.setRenderPipelineState(pipe)
         pass.setFragmentTexture(tex, index: 0); pass.setFragmentSamplerState(sampler, index: 0); pass.setFragmentBuffer(buffer, offset: 0, index: 0)
         pass.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -236,14 +260,8 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
             if let overlay { encodeOverlay(overlay, rect: imageRect, clip: clip, drawableSize: view.drawableSize, in: pass, format: format) }
         }
         pass.endEncoding()
-        if (view.layer as? CAMetalLayer)?.presentsWithTransaction == true {
-            cmd.commit()
-            cmd.waitUntilScheduled()
-            drawable.present()
-        } else {
-            cmd.present(drawable)
-            cmd.commit()
-        }
+        cmd.present(drawable)
+        cmd.commit()
     }
 
     // MARK: Offscreen parity renders

@@ -6,15 +6,31 @@ import SwiftUI
 /// `src/app/shortcuts.rs`. Undo/redo and copy/paste are forwarded to the
 /// first responder while a text field is being edited, so sheet text
 /// fields keep their standard behaviour; otherwise they act on the frame.
+///
+/// Each command group is its own leaf `Commands` value so snapshot ticks
+/// only invalidate the groups whose enablement flags actually changed.
 struct EditorCommands: Commands {
     @Bindable var store: EditorStore
 
-    private var anyModalOpen: Bool {
-        store.showFilmSheet || store.showShortcutsSheet
-            || store.roll?.convert_dialog != nil
-            || store.roll?.export_targets != nil
-            || store.roll?.exposure_prompt != nil
+    var body: some Commands {
+        EditorFileCommands(store: store)
+        EditorUndoRedoCommands(store: store)
+        EditorPasteboardCommands(store: store)
+        EditorToolbarCommands(store: store)
     }
+}
+
+private extension EditorStore {
+    var anyModalOpen: Bool {
+        showFilmSheet || showShortcutsSheet
+            || roll?.convert_dialog != nil
+            || roll?.export_targets != nil
+            || roll?.exposure_prompt != nil
+    }
+}
+
+private struct EditorFileCommands: Commands {
+    @Bindable var store: EditorStore
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -24,6 +40,13 @@ struct EditorCommands: Commands {
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(store.editor == nil && (store.roll?.frames.isEmpty ?? true))
         }
+    }
+}
+
+private struct EditorUndoRedoCommands: Commands {
+    @Bindable var store: EditorStore
+
+    var body: some Commands {
         CommandGroup(replacing: .undoRedo) {
             Button("Undo") {
                 if !forwardToTextResponder("undo:") { store.undo() }
@@ -34,12 +57,19 @@ struct EditorCommands: Commands {
             }
             .keyboardShortcut("z", modifiers: [.command, .shift])
         }
+    }
+}
+
+private struct EditorPasteboardCommands: Commands {
+    @Bindable var store: EditorStore
+
+    var body: some Commands {
         CommandGroup(replacing: .pasteboard) {
             Button("Select All") {
                 if !forwardToTextResponder("selectAll:") { store.selectAllShown() }
             }
             .keyboardShortcut("a", modifiers: .command)
-            .disabled(store.hasOpenFrame || !store.hasOpenRoll || anyModalOpen)
+            .disabled(store.hasOpenFrame || !store.hasOpenRoll || store.anyModalOpen)
             Divider()
             Button("Copy Settings") {
                 if !forwardToTextResponder("copy:") { store.copySettings() }
@@ -52,73 +82,81 @@ struct EditorCommands: Commands {
             Button("Paste to Every Frame") { store.pasteSettingsToAll() }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
         }
+    }
+}
+
+private struct EditorToolbarCommands: Commands {
+    @Bindable var store: EditorStore
+
+    var body: some Commands {
         CommandGroup(after: .toolbar) {
             Button("Rotate Left") {
                 if store.hasOpenFrame { store.rotate(clockwise: false) }
                 else { store.rotateSelection(clockwise: false) }
             }
             .keyboardShortcut("[", modifiers: .command)
-            .disabled((!store.hasOpenFrame && (store.roll?.selected.isEmpty ?? true)) || anyModalOpen)
+            .disabled((!store.hasOpenFrame && (store.roll?.selected.isEmpty ?? true)) || store.anyModalOpen)
             Button("Rotate Right") {
                 if store.hasOpenFrame { store.rotate(clockwise: true) }
                 else { store.rotateSelection(clockwise: true) }
             }
             .keyboardShortcut("]", modifiers: .command)
-            .disabled((!store.hasOpenFrame && (store.roll?.selected.isEmpty ?? true)) || anyModalOpen)
+            .disabled((!store.hasOpenFrame && (store.roll?.selected.isEmpty ?? true)) || store.anyModalOpen)
             Button("Flip Horizontally") { store.flipHorizontal() }
                 .keyboardShortcut("h", modifiers: [])
-                .disabled(store.editor == nil || anyModalOpen)
+                .disabled(store.editor == nil || store.anyModalOpen)
             Divider()
             Button("Before / After") { store.toggleBefore() }
                 .keyboardShortcut("b", modifiers: [])
-                .disabled(anyModalOpen)
+                .disabled(store.anyModalOpen)
             Button("Split View") { store.toggleSplit() }
                 .keyboardShortcut("b", modifiers: .shift)
-                .disabled(anyModalOpen)
+                .disabled(store.anyModalOpen)
             Button("Show Clipping") { store.toggleClipping() }
                 .keyboardShortcut("j", modifiers: [])
-                .disabled(anyModalOpen)
+                .disabled(store.anyModalOpen)
             Button("Filmstrip") {
                 withAnimation(EditorAnimation.panelSpring) { store.showFilmstrip.toggle() }
             }
             .keyboardShortcut("f", modifiers: [])
-            .disabled(anyModalOpen)
+            .disabled(store.anyModalOpen)
             Button("Image Info") { store.showInfo.toggle() }
                 .keyboardShortcut("i", modifiers: [])
-                .disabled(anyModalOpen)
+                .disabled(store.anyModalOpen)
             Toggle("Show Negatives", isOn: Binding(
                 get: { store.showNegatives },
                 set: { _ in store.toggleShowNegatives() }
             ))
             .keyboardShortcut("n", modifiers: [])
-            .disabled(anyModalOpen || !store.hasOpenRoll || store.hasOpenFrame)
+            .disabled(store.anyModalOpen || !store.hasOpenRoll || store.hasOpenFrame)
             Divider()
             Button("Zoom In") { store.setZoom(store.zoom * 1.5) }
                 .keyboardShortcut("+", modifiers: .command)
-                .disabled(anyModalOpen)
+                .disabled(store.anyModalOpen)
             Button("Zoom Out") { store.setZoom(store.zoom / 1.5) }
                 .keyboardShortcut("-", modifiers: .command)
-                .disabled(anyModalOpen)
+                .disabled(store.anyModalOpen)
             Button("Zoom to Fit") { store.setZoom(1.0) }
                 .keyboardShortcut("0", modifiers: .command)
-                .disabled(anyModalOpen)
+                .disabled(store.anyModalOpen)
             Divider()
             Button("Keyboard Shortcuts…") { store.showShortcutsSheet = true }
                 .keyboardShortcut("?", modifiers: [])
-                .disabled(anyModalOpen)
+                .disabled(store.anyModalOpen)
         }
     }
+}
 
-    /// Sends a standard text-editing action to the first responder when a
-    /// text field/view is being edited; returns whether it was forwarded.
-    private func forwardToTextResponder(_ selectorName: String) -> Bool {
-        guard EditorKeyHandler.isEditingText(),
-              let responder = NSApp.keyWindow?.firstResponder
-        else { return false }
-        let selector = Selector(selectorName)
-        guard responder.responds(to: selector) else { return false }
-        return NSApp.sendAction(selector, to: nil, from: nil)
-    }
+/// Sends a standard text-editing action to the first responder when a
+/// text field/view is being edited; returns whether it was forwarded.
+@MainActor
+private func forwardToTextResponder(_ selectorName: String) -> Bool {
+    guard EditorKeyHandler.isEditingText(),
+          let responder = NSApp.keyWindow?.firstResponder
+    else { return false }
+    let selector = Selector(selectorName)
+    guard responder.responds(to: selector) else { return false }
+    return NSApp.sendAction(selector, to: nil, from: nil)
 }
 
 /// Lightweight single-key editor shortcuts via a local event monitor,

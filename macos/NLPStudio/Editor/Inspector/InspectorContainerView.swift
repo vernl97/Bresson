@@ -172,14 +172,16 @@ struct InspectorContainerView: View {
     /// Whether the pending crop differs from the committed frame, so Reset
     /// is only offered when it would do something.
     private var cropIsModified: Bool {
-        let base = store.cropStateFromSettings(store.settings)
+        let base = store.settings
         let pending = store.cropState
         guard pending.insets.count == 4 else { return false }
-        return pending.insets != base.insets
-            || abs(pending.angle - base.angle) > 0.001
-            || pending.aspect != base.aspect
+        let baseInsets = base.crop.count == 4 ? base.crop : [0, 0, 0, 0]
+        let baseAspect = base.crop_aspect == "Free" ? "Original" : base.crop_aspect
+        return pending.insets != baseInsets
+            || abs(pending.angle - base.straighten) > 0.001
+            || pending.aspect != baseAspect
             || pending.rotation != base.rotation
-            || pending.flipH != base.flipH
+            || pending.flipH != base.flip_h
     }
 
     /// Pinned crop footer from the reference: Reset above Cancel/Apply.

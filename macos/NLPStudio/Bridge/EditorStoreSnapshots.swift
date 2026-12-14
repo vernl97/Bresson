@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 extension EditorStore {
@@ -8,14 +9,34 @@ extension EditorStore {
     func refreshSnapshots() {
         let previousIndex = editor?.index
         let previousFrame = editor?.frame
-        if let snap = bridge.rollSnapshot() { roll = snap }
-        let snap = (roll?.view == "editor") ? bridge.editorSnapshot() : nil
-        editor = snap
-        if let snap {
-            if snap.index != previousIndex {
-                handleFrameChange(from: previousFrame, to: snap)
+        let rollRevision = bridge.sessionRevision()
+        if roll == nil || rollRevision == nil || rollRevision != lastRollSnapshotRevision {
+            if let snap = bridge.rollSnapshot() {
+                if snap != roll { roll = snap }
+                lastRollSnapshotRevision = rollRevision ?? snap.revision
             }
-            settings = snap.frame.settings
+        }
+        let editorStamp = bridge.snapshotStamp()
+        if roll?.view == "editor" {
+            let canReuseEditor = editor != nil && editorStamp != nil
+                && editorStamp == lastEditorSnapshotStamp
+            if !canReuseEditor {
+                let snap = bridge.editorSnapshot()
+                if snap != editor { editor = snap }
+                if let snap {
+                    lastEditorSnapshotStamp = editorStamp
+                        ?? SessionSnapshotStamp(revision: snap.revision, previewEpoch: 0)
+                    if snap.index != previousIndex {
+                        handleFrameChange(from: previousFrame, to: snap)
+                    }
+                    if settings != snap.frame.settings { settings = snap.frame.settings }
+                } else {
+                    lastEditorSnapshotStamp = nil
+                }
+            }
+        } else {
+            if editor != nil { editor = nil }
+            lastEditorSnapshotStamp = nil
         }
         syncToastsFromRoll()
         loadThumbnailImages()
@@ -23,6 +44,7 @@ extension EditorStore {
     }
 
     func handleFrameChange(from previous: WireFrameSummary?, to snap: WireEditorSnapshot) {
+        cancelDirtyPreviewRetry()
         if let previous, lastEditedPath == previous.path, let last = lastEditedSettings {
             previousEditSettings = last
         }
@@ -83,19 +105,27 @@ extension EditorStore {
     func loadThumbnailImages() {
         var live: Set<UInt64> = []
         for frame in roll?.frames ?? [] {
-            if let id = frame.thumb_id { live.insert(id); ensureThumbnail(id) }
-            if let id = frame.thumb_neg_id { live.insert(id); ensureThumbnail(id) }
+            if let id = frame.thumb_id { live.insert(id) }
+            if let id = frame.thumb_neg_id { live.insert(id) }
         }
         if let editor {
-            if let id = editor.frame.thumb_id { live.insert(id); ensureThumbnail(id) }
-            if let id = editor.frame.thumb_neg_id { live.insert(id); ensureThumbnail(id) }
+            if let id = editor.frame.thumb_id { live.insert(id) }
+            if let id = editor.frame.thumb_neg_id { live.insert(id) }
         }
         for project in roll?.projects ?? [] {
-            for id in project.cover_ids { live.insert(id); ensureThumbnail(id) }
+            live.formUnion(project.cover_ids)
         }
         // Covers render into thumbImages too; keep everything the roll
-        // snapshot still references and drop the rest.
-        thumbImages = thumbImages.filter { live.contains($0.key) }
+        // snapshot still references and drop the rest. Thumbnails are
+        // converted lazily by the views that need them (`requestThumbnail`),
+        // never eagerly for every frame in the roll. Only touch the
+        // observable dictionary when the live set actually changed.
+        let stale = thumbImages.keys.filter { !live.contains($0) }
+        requestedThumbnailIds.formIntersection(live)
+        guard !stale.isEmpty else { return }
+        var updated = thumbImages
+        for id in stale { updated.removeValue(forKey: id) }
+        thumbImages = updated
     }
 
     // MARK: Preview
@@ -125,6 +155,7 @@ extension EditorStore {
     }
 
     func refreshPreviewIfNeeded(force: Bool) {
+        cancelDirtyPreviewRetry()
         guard let ed = editor else {
             metalNeg = nil
             metalView = nil
@@ -189,14 +220,38 @@ extension EditorStore {
             metalOverlay = nil
         }
 
-        // Pull the updated histogram, curves, and preview size produced by updatePreview.
-        if let updated = bridge.editorSnapshot() {
-            editor = updated
+        // Pull the updated histogram, curves, and preview size produced by
+        // updatePreview, but only when the preview epoch or session revision
+        // actually changed since the last decoded snapshot.
+        let stamp = bridge.snapshotStamp()
+        if editor == nil || stamp == nil || stamp != lastEditorSnapshotStamp {
+            if let updated = bridge.editorSnapshot() {
+                if updated != editor { editor = updated }
+                lastEditorSnapshotStamp = stamp
+                    ?? SessionSnapshotStamp(revision: updated.revision, previewEpoch: 0)
+            }
         }
         if reply.dirty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
-                self?.refreshPreviewIfNeeded(force: false)
+            scheduleDirtyPreviewRetry()
+        }
+    }
+
+    func cancelDirtyPreviewRetry() {
+        dirtyPreviewRetryTask?.cancel()
+        dirtyPreviewRetryTask = nil
+    }
+
+    func scheduleDirtyPreviewRetry() {
+        dirtyPreviewRetryTask?.cancel()
+        dirtyPreviewRetryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(30))
+            } catch {
+                return
             }
+            guard let self, !Task.isCancelled else { return }
+            self.dirtyPreviewRetryTask = nil
+            self.refreshPreviewIfNeeded(force: false)
         }
     }
 }
