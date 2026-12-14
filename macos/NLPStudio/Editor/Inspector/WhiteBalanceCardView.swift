@@ -11,6 +11,14 @@ struct WhiteBalanceCardView: View {
         store.settings.wb_mode.hasPrefix("Auto")
     }
 
+    /// `AutoWarm` etc. are wire variant names; show them as "Auto Warm".
+    private static func label(_ raw: String) -> String {
+        guard raw.hasPrefix("Auto"), let next = raw.dropFirst(4).first, next.isLetter else {
+            return raw
+        }
+        return "Auto " + raw.dropFirst(4)
+    }
+
     private var tempBinding: Binding<Double> {
         Binding(
             get: { Double(store.settings.wb_temp) },
@@ -48,7 +56,7 @@ struct WhiteBalanceCardView: View {
                             get: { store.settings.wb_mode },
                             set: { value in store.commitSettings { $0.wb_mode = value } }
                         ),
-                        options: store.presets.wb_modes.map { (value: $0.value, label: $0.label) },
+                        options: store.presets.wb_modes.map { (value: $0.value, label: Self.label($0.label)) },
                         accessibilityLabel: "White Balance Mode",
                         accessibilityIdentifier: "white-balance-mode-picker"
                     )

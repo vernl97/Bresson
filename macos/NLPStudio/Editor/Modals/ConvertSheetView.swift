@@ -183,8 +183,8 @@ struct ConvertSheetView: View {
         ("DigitalCamera", "Digital Camera"), ("VueScanRaw", "VueScan / SilverFast DNG"),
         ("TifScan", "TIF Scan (gamma 1.8 / 2.2)"), ("LinearScan", "Linear Scan (gamma 1.0)")]
     private static let wbModes: [(value: String, label: String)] = [
-        ("AutoNeutral", "Auto-Neutral"), ("AutoWarm", "Auto-Warm"), ("AutoCool", "Auto-Cool"), ("AutoMix", "Auto-Mix"),
-        ("AutoAvg", "Auto-AVG"), ("Standard", "Standard"), ("Kodak", "Kodak"), ("Fuji", "Fuji"),
+        ("AutoNeutral", "Auto Neutral"), ("AutoWarm", "Auto Warm"), ("AutoCool", "Auto Cool"), ("AutoMix", "Auto Mix"),
+        ("AutoAvg", "Auto Avg"), ("Standard", "Standard"), ("Kodak", "Kodak"), ("Fuji", "Fuji"),
         ("CineT", "Cine-T"), ("CineD", "Cine-D"), ("None", "None"), ("Custom", "Custom")]
     private static let colorModels: [(value: String, label: String)] = [
         ("Basic", "Basic"), ("Frontier", "Frontier"), ("Noritsu", "Noritsu"), ("BlackAndWhite", "B+W"), ("None", "None")]
