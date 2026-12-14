@@ -78,7 +78,7 @@ struct EditorToolbarContent: ToolbarContent {
     // MARK: - Editor items
 
     private var zoomSliderPill: some View {
-        HStack(spacing: Spacing.xs) {
+        HStack(spacing: Spacing.l) {
             Button {
                 store.setZoom(store.zoom / 1.25, animated: true)
             } label: {

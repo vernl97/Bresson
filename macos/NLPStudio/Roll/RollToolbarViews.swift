@@ -45,7 +45,7 @@ struct RollSizeSliderPill: View {
     @Bindable var store: EditorStore
 
     var body: some View {
-        HStack(spacing: Spacing.xs) {
+        HStack(spacing: Spacing.l) {
             Button {
                 store.setThumbSize(store.thumbSize - 28)
             } label: {
