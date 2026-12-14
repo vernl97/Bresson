@@ -18,6 +18,63 @@ extension EditorStore {
         openPaths(panel.urls)
     }
 
+    /// Welcome-screen action: pick one or more photos to open as tabs.
+    func openPhotosPanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.canCreateDirectories = false
+        panel.prompt = "Open"
+        panel.message = "Select photos to open as tabs."
+        if let start = openPanelDirectory { panel.directoryURL = start }
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        openPaths(panel.urls)
+    }
+
+    /// Welcome-screen action: pick an existing folder of scans as a roll.
+    func openFolderPanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.prompt = "Open"
+        panel.message = "Select a folder of scans to open as a film roll."
+        if let start = openPanelDirectory { panel.directoryURL = start }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openPaths([url])
+    }
+
+    /// Welcome-screen action: choose or create a folder and open it as a new
+    /// roll. The folder starts beside the last opened roll.
+    func newRollPanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Open"
+        panel.title = "New Film Roll"
+        panel.message = "Choose or create a folder for the new roll."
+        if let start = newRollDirectory { panel.directoryURL = start }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openPaths([url])
+    }
+
+    private var openPanelDirectory: URL? {
+        guard let path = roll?.defaults.last_folder, !path.isEmpty,
+              FileManager.default.fileExists(atPath: path)
+        else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    private var newRollDirectory: URL? {
+        guard let last = openPanelDirectory else { return nil }
+        let parent = last.deletingLastPathComponent()
+        return FileManager.default.fileExists(atPath: parent.path) ? parent : last
+    }
+
     /// Several photos open together as tabs; anything involving a folder is
     /// a roll (or a single photo, which replaces the window's contents).
     func openPaths(_ urls: [URL]) {

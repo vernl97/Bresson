@@ -90,6 +90,9 @@ extension EditorStore {
             if let id = editor.frame.thumb_id { live.insert(id); ensureThumbnail(id) }
             if let id = editor.frame.thumb_neg_id { live.insert(id); ensureThumbnail(id) }
         }
+        for project in roll?.projects ?? [] {
+            for id in project.cover_ids { live.insert(id); ensureThumbnail(id) }
+        }
         // Covers render into thumbImages too; keep everything the roll
         // snapshot still references and drop the rest.
         thumbImages = thumbImages.filter { live.contains($0.key) }
@@ -106,7 +109,8 @@ extension EditorStore {
         var changed = false
         if activeTool == .crop {
             s.crop = [0, 0, 0, 0]
-            s.straighten = cropState.angle
+            // Live straighten is rendered on GPU while cropping; applying the crop commits cropState.angle to Rust.
+            s.straighten = 0
             s.rotation = cropState.rotation
             s.flip_h = cropState.flipH
             changed = true

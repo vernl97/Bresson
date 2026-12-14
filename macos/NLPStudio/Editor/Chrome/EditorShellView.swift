@@ -51,13 +51,13 @@ struct EditorShellView: View {
                 RollGridView(store: store)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                EditorCanvasView(store: store)
+                WelcomeView(store: store)
                     .ignoresSafeArea(.container, edges: .top)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(EditorColor.canvas)
             }
         }
-        .background(EditorColor.canvas)
+        .background(store.isWelcome ? Color.clear : EditorColor.canvas)
+        .background(WindowConfigurator(isWelcome: store.isWelcome))
         .overlay {
             ToastOverlay(
                 toasts: store.toastItems,

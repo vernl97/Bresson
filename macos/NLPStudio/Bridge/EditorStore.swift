@@ -214,6 +214,7 @@ final class EditorStore {
     func settleAfterDispatch() {
         processEvents(bridge.takeEvents())
         refreshSnapshots()
+        requestProjectCoversIfNeeded()
         refreshPreviewIfNeeded(force: false)
     }
 

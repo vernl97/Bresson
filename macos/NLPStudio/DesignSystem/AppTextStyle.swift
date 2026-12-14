@@ -30,6 +30,19 @@ struct AppTextStyle: Sendable {
     static let panelSymbol = AppTextStyle(font: .body.weight(.medium))
     static let cardSymbol = AppTextStyle(font: .callout.weight(.medium))
     static let zoomStepSymbol = AppTextStyle(font: .system(size: 8, weight: .semibold))
+
+    // Welcome screen type
+    static let welcomeTitle = AppTextStyle(font: .system(size: 42, weight: .bold))
+    static let welcomeBrand = AppTextStyle(font: .system(size: 16, weight: .semibold))
+    static let welcomeVersion = AppTextStyle(font: .system(size: 13, weight: .medium))
+    static let welcomeAction = AppTextStyle(font: .system(size: 14, weight: .semibold))
+    static let welcomeActionSymbol = AppTextStyle(font: .system(size: 16, weight: .medium))
+    static let welcomeFilmSymbol = AppTextStyle(font: .system(size: 12, weight: .semibold))
+    static let welcomeSection = AppTextStyle(font: .system(size: 11, weight: .semibold))
+    static let welcomeRowTitle = AppTextStyle(font: .system(size: 13, weight: .semibold))
+    static let welcomeRowMeta = AppTextStyle(font: .system(size: 11.5))
+    static let welcomeMessage = AppTextStyle(font: .system(size: 16, weight: .semibold))
+    static let welcomeCloseSymbol = AppTextStyle(font: .system(size: 8, weight: .bold))
 }
 
 private struct AppTextModifier: ViewModifier {

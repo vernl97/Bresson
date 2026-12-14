@@ -137,9 +137,48 @@ final class WireModelTests: XCTestCase {
         XCTAssertEqual(snapshot.defaults.settings.lut, "Frontier")
         XCTAssertEqual(snapshot.defaults.settings.post_saturation, 5)
 
+        // Opened folders are remembered as projects for the welcome screen.
+        XCTAssertEqual(snapshot.projects.map(\.dir), [roll.path])
+
         // Settings round-trip through Codable unchanged.
         let data = try JSONEncoder().encode(settings)
         XCTAssertEqual(try JSONDecoder().decode(WireSettings.self, from: data), settings)
+    }
+
+    func testWireProjectRowDecodesSummaryAndCovers() throws {
+        let json = """
+        {
+          "dir": "/tmp/roll-a",
+          "summary": {
+            "loaded": true,
+            "exists": true,
+            "info": {
+              "name": "Summer",
+              "date": "2026-06",
+              "metadata": {"film_stock": "Portra 400"},
+              "notes": "",
+              "created": 1700000000
+            },
+            "count": 36,
+            "edited": 1700000100
+          },
+          "cover_ids": [7, 8, 9]
+        }
+        """
+        let row = try JSONDecoder().decode(WireProjectRow.self, from: Data(json.utf8))
+        XCTAssertEqual(row.dir, "/tmp/roll-a")
+        XCTAssertEqual(row.summary?.loaded, true)
+        XCTAssertEqual(row.summary?.count, 36)
+        XCTAssertEqual(row.summary?.edited, 1_700_000_100)
+        XCTAssertEqual(row.summary?.info?.name, "Summer")
+        XCTAssertEqual(row.summary?.info?.metadata.film_stock, "Portra 400")
+        XCTAssertEqual(row.cover_ids, [7, 8, 9])
+
+        let empty = try JSONDecoder().decode(
+            WireProjectRow.self,
+            from: Data(#"{"dir":"/tmp/roll-b"}"#.utf8))
+        XCTAssertNil(empty.summary)
+        XCTAssertTrue(empty.cover_ids.isEmpty)
     }
 
     func testWireSettingsSparseJSONFallsBackToDefaults() throws {

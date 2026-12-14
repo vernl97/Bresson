@@ -50,6 +50,7 @@ struct WireRollSnapshot: Codable, Equatable, Sendable {
     var export_targets: [Int]? = nil
     var exposure_prompt: WireExposurePrompt? = nil
     var roll_info: WireRollInfo? = nil
+    var projects: [WireProjectRow] = []
     var defaults: WireDefaultsSummary = WireDefaultsSummary()
     var has_modal: Bool = false
 }
@@ -87,6 +88,7 @@ extension WireRollSnapshot {
         export_targets = try c.decodeIfPresent([Int].self, forKey: .export_targets)
         exposure_prompt = try c.decodeIfPresent(WireExposurePrompt.self, forKey: .exposure_prompt)
         roll_info = try c.decodeIfPresent(WireRollInfo.self, forKey: .roll_info)
+        projects = try c.decodeIfPresent([WireProjectRow].self, forKey: .projects) ?? d.projects
         defaults = try c.decodeIfPresent(WireDefaultsSummary.self, forKey: .defaults) ?? d.defaults
         has_modal = try c.decodeIfPresent(Bool.self, forKey: .has_modal) ?? d.has_modal
     }

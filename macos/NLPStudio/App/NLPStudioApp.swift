@@ -32,9 +32,12 @@ struct NLPStudioApp: App {
         WindowGroup {
             EditorShellView(store: store)
                 .preferredColorScheme(.dark)
-                .frame(minWidth: 1080, minHeight: 680)
-                .navigationTitle(store.frameTitle)
-                .navigationSubtitle(store.frameSubtitle)
+                .frame(
+                    minWidth: store.isWelcome ? 780 : 1080,
+                    minHeight: store.isWelcome ? 440 : 680
+                )
+                .navigationTitle(store.isWelcome ? "" : store.frameTitle)
+                .navigationSubtitle(store.isWelcome ? "" : store.frameSubtitle)
                 .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     EditorToolbarContent(store: store)
@@ -44,12 +47,18 @@ struct NLPStudioApp: App {
                 // no toolbar background each item group adapts to the
                 // content beneath it (pale over a bright photo, black
                 // over the inspector) instead of staying dark glass.
+                // The welcome card is its own full-window composition.
                 .toolbarBackground(.regularMaterial, for: .windowToolbar)
-                .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+                .toolbarBackgroundVisibility(store.isWelcome ? .hidden : .visible, for: .windowToolbar)
                 .toolbarColorScheme(.dark, for: .windowToolbar)
         }
         .windowToolbarStyle(.unified(showsTitle: true))
-        .defaultSize(width: 1380, height: 860)
+        .defaultSize(
+            width: store.isWelcome ? 780 : 1380,
+            height: store.isWelcome ? 440 : 860
+        )
+        .defaultPosition(.center)
+        .restorationBehavior(.disabled)
         .commands {
             EditorCommands(store: store)
         }

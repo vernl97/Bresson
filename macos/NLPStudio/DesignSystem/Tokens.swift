@@ -128,6 +128,9 @@ enum EditorColor {
     static let controlSurfacePressed = Color.white.opacity(0.41)
     static let controlHairline = Color.white.opacity(0.08)
 
+    // Focused welcome window keeps a slight translucency over its editor palette.
+    static let welcomePanelOpacity: Double = 0.92
+
     // Pixelmator Pro coral-pink accent + foregrounds
     static let accent = Color(hex: 0xFF2D55)
     static let accentHover = Color(hex: 0xFF4267)
