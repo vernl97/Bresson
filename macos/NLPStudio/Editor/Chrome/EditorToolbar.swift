@@ -117,6 +117,7 @@ struct EditorToolbarContent: ToolbarContent {
         .padding(.horizontal, Spacing.s)
         .frame(height: EditorMetrics.toolbarPillHeight)
         .glassEffect(.regular, in: .capsule)
+        .padding(.leading, Spacing.s)
         .help("Zoom \(Int(store.zoom * 100))% (100% = Fit)")
     }
 
