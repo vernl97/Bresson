@@ -147,7 +147,8 @@ details.
   functions are caller-owned (`nlp_string_free`); borrowed image views stay
   valid until freed, replaced, or the handle is released.
 - **Build:** `cargo build --no-default-features --features ffi` (or
-  `scripts/build-rust-ffi.sh [debug|release]`).
+  `scripts/build-rust-ffi.sh [debug|fast|release]`; Xcode Debug uses the
+  `fast` profile, Release uses `release`).
 
 ### 3.3. Session — `src/session/`
 
@@ -270,8 +271,9 @@ details.
   scripts/build-rust-ffi.sh release     # -> target/release/libnlp_studio.a
   open macos/NLPStudio.xcodeproj        # build the SwiftUI app in Xcode
   ```
-  The Xcode project runs `scripts/build-rust-ffi.sh` as a build phase and
-  links `libnlp_studio.a`. `packaging/make_dmg.sh` runs a Release
+  The Xcode project runs `scripts/build-rust-ffi.sh "$RUST_PROFILE"` as a
+  build phase and links `libnlp_studio.a` (`RUST_PROFILE = fast` for Debug,
+  `release` for Release). `packaging/make_dmg.sh` runs a Release
   `xcodebuild`, applies the icon/version and Developer ID (or ad-hoc)
   signature, and writes the drag-to-Applications DMG.
 - **CI & diagnostics:** No hosted CI pipeline; `scripts/check-fast.sh` is
@@ -317,7 +319,8 @@ Local setup requires a recent stable Rust toolchain (<https://rustup.rs>):
 ```bash
 cargo build --release                    # CLI -> target/release/nlp_studio
 cargo run --release -- help              # CLI help (convert / synth)
-scripts/build-rust-ffi.sh release        # staticlib for the SwiftUI app
+scripts/build-rust-ffi.sh fast           # staticlib for SwiftUI app Debug (no LTO)
+scripts/build-rust-ffi.sh release        # staticlib for SwiftUI app Release/DMG
 open macos/NLPStudio.xcodeproj           # build/run the macOS app in Xcode
 scripts/check-fast.sh                    # fmt + clippy (-D warnings) + boundaries + 400-line check + golden tests (~4s warm)
 cargo fmt --all                          # deterministic formatting (rustfmt.toml)

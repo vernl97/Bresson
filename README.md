@@ -45,7 +45,8 @@ Positives as TIFF (8/16-bit) or JPEG in sRGB, AdobeRGB or ProPhoto, with an embe
 You need a recent stable [Rust toolchain](https://rustup.rs) and Xcode.
 
 ```bash
-scripts/build-rust-ffi.sh                # build libnlp_studio.a
+scripts/build-rust-ffi.sh                # build release libnlp_studio.a
+scripts/build-rust-ffi.sh fast           # faster optimized build for app Debug
 open macos/NLPStudio.xcodeproj           # build and run the app in Xcode
 
 cargo run --release -- help              # CLI help (convert / synth)
