@@ -157,7 +157,19 @@ extension EditorStore {
     }
 
     func toggleClipping() {
-        showClipping.toggle()
+        let show = !showClipping
+        showShadowClipping = show
+        showHighlightClipping = show
+        refreshPreviewIfNeeded(force: true)
+    }
+
+    func toggleShadowClipping() {
+        showShadowClipping.toggle()
+        refreshPreviewIfNeeded(force: true)
+    }
+
+    func toggleHighlightClipping() {
+        showHighlightClipping.toggle()
         refreshPreviewIfNeeded(force: true)
     }
 

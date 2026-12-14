@@ -427,6 +427,29 @@ fn preview_cpu_gpu_views_readout_and_cpu_reference() {
 }
 
 #[test]
+fn preview_clipping_overlay_honors_shadow_and_highlight_flags() {
+    let th = setup("clip", solid([0.45, 0.30, 0.20], 32, 24), true, false);
+    let out = update(&th, json!({ "index": 0 }));
+    assert!(out["clip_id"].is_null(), "{out}");
+
+    let out = update(&th, json!({ "index": 0, "clip_shadows": true }));
+    let shadow_id = out["clip_id"].as_u64().expect("shadow overlay");
+    assert!(unsafe { nlp_get_image_rgba(th.h.cast_const(), shadow_id, &mut rgba_view()) });
+
+    let out = update(&th, json!({ "index": 0, "clip_highlights": true }));
+    assert!(
+        out["clip_id"].as_u64().is_some(),
+        "highlight overlay: {out}"
+    );
+
+    let out = update(&th, json!({ "index": 0 }));
+    assert!(
+        out["clip_id"].is_null(),
+        "clipping off clears overlay: {out}"
+    );
+}
+
+#[test]
 fn pick_wb_and_film_base_update_settings() {
     let th = setup("pick", solid([0.45, 0.30, 0.20], 64, 48), true, false);
     let _ = update(&th, json!({ "index": 0 }));

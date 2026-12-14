@@ -217,6 +217,19 @@ final class WireModelTests: XCTestCase {
         XCTAssertEqual(decoded.heal.first?.mode, "Clone")
     }
 
+    // MARK: - Preview request
+
+    func testUpdatePreviewRequestEncodesSeparateClippingFlags() throws {
+        let req = UpdatePreviewRequest(
+            index: 2, dragging: false, cropping: false, before: false, split: false,
+            clip_shadows: true, clip_highlights: false, gpu: true, override_settings: nil)
+        let data = try JSONEncoder().encode(req)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["clip_shadows"] as? Bool, true)
+        XCTAssertEqual(json["clip_highlights"] as? Bool, false)
+        XCTAssertNil(json["clip_view"])
+    }
+
     // MARK: - Share export
 
     @MainActor

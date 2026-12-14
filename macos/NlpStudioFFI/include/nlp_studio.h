@@ -109,7 +109,7 @@ char *nlp_export_preview_name_json(FfiHandle *h, size_t index,
 /* --- Preview ----------------------------------------------------------- */
 void nlp_invalidate_preview(FfiHandle *h);
 /* One preview update for req JSON {index, dragging, cropping, before,
-   split, clip_view, gpu, override_settings?}. CPU outputs are stored in
+   split, clip_shadows, clip_highlights, gpu, override_settings?}. CPU outputs are stored in
    the session image registry (replaced slots are released). Reply JSON:
    {dirty, gpu_neg_id, gpu_view_id, gpu_before_id, gpu_local_id,
     cpu_preview_id, cpu_before_id, clip_id, size}; NULL on failure. */

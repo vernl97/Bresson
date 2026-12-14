@@ -98,24 +98,34 @@ struct HistogramCardView: View {
     }
 
     private func cornerTriangle(isRight: Bool, clipFill: Color?) -> some View {
-        Button {
-            store.toggleClipping()
+        let active = isRight ? store.showHighlightClipping : store.showShadowClipping
+        let activeColor = isRight ? EditorColor.clipHighlight : EditorColor.clipShadow
+        return Button {
+            if isRight {
+                store.toggleHighlightClipping()
+            } else {
+                store.toggleShadowClipping()
+            }
         } label: {
             CornerTriangleShape(isRight: isRight)
                 .fill(clipFill ?? .clear)
                 .overlay {
                     CornerTriangleShape(isRight: isRight)
                         .stroke(
-                            store.showClipping ? EditorColor.accent : EditorColor.foregroundTertiary,
-                            lineWidth: store.showClipping ? 1.25 : 0.75
+                            active ? activeColor : EditorColor.foregroundTertiary,
+                            lineWidth: active ? 1.5 : 0.75
                         )
                 }
-                .frame(width: Spacing.s, height: Spacing.s)
-                .frame(width: Spacing.l, height: Spacing.l, alignment: isRight ? .topTrailing : .topLeading)
+                .frame(width: Spacing.m, height: Spacing.m)
+                .frame(
+                    width: Spacing.l + Spacing.xs,
+                    height: Spacing.l + Spacing.xs,
+                    alignment: isRight ? .topTrailing : .topLeading
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Show Clipping (J)")
+        .help(isRight ? "Show Highlight Clipping" : "Show Shadow Clipping")
         .accessibilityLabel(isRight ? "Toggle highlight clipping" : "Toggle shadow clipping")
     }
 

@@ -173,7 +173,8 @@ extension EditorStore {
             cropping: activeTool == .crop,
             before: showBefore,
             split: showSplit,
-            clipView: showClipping,
+            clipShadows: showShadowClipping,
+            clipHighlights: showHighlightClipping,
             gpu: true,
             overrideSettings: previewOverrideSettings()
         ) else { return }

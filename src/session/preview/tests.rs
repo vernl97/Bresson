@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::{PreviewEngine, PreviewRequest, PreviewUpdate, clip_overlay};
+use super::{ClipView, PreviewEngine, PreviewRequest, PreviewUpdate, clip_overlay};
 use crate::engine::decode::SourceImage;
 use crate::engine::pipeline;
 use crate::engine::settings::Settings;
@@ -226,7 +226,11 @@ fn clip_overlay_marks_highlights_and_shadows() {
         [0.002, 0.003, 0.0], // one channel above the shadow floor
         [0.998, 0.5, 0.5],   // just below the highlight threshold
     ];
-    let img = clip_overlay(&px, 6, 1);
+    let both = ClipView {
+        shadows: true,
+        highlights: true,
+    };
+    let img = clip_overlay(&px, 6, 1, both);
     assert_eq!((img.width, img.height), (6, 1));
     assert_eq!(
         img.rgba,
@@ -234,6 +238,42 @@ fn clip_overlay_marks_highlights_and_shadows() {
             255, 40, 40, 255, // blown: red
             40, 110, 255, 255, // blocked: blue
             0, 0, 0, 0, 255, 40, 40, 255, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]
+    );
+
+    let highlights_only = clip_overlay(
+        &px,
+        6,
+        1,
+        ClipView {
+            shadows: false,
+            highlights: true,
+        },
+    );
+    assert_eq!(
+        highlights_only.rgba,
+        vec![
+            255, 40, 40, 255, // blown: red
+            0, 0, 0, 0, // blocked: hidden
+            0, 0, 0, 0, 255, 40, 40, 255, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]
+    );
+
+    let shadows_only = clip_overlay(
+        &px,
+        6,
+        1,
+        ClipView {
+            shadows: true,
+            highlights: false,
+        },
+    );
+    assert_eq!(
+        shadows_only.rgba,
+        vec![
+            0, 0, 0, 0, // blown: hidden
+            40, 110, 255, 255, // blocked: blue
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         ]
     );
 }
@@ -260,7 +300,7 @@ fn update_cpu_renders_preview_histogram_and_split_before() {
             cropping: false,
             before: false,
             split: true,
-            clip_view: false,
+            clip_view: ClipView::default(),
             gpu: false,
         },
         &jobs,
@@ -304,7 +344,7 @@ fn update_cpu_renders_preview_histogram_and_split_before() {
             cropping: false,
             before: false,
             split: true,
-            clip_view: false,
+            clip_view: ClipView::default(),
             gpu: false,
         },
         &jobs,

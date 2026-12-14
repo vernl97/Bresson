@@ -146,9 +146,16 @@ private struct TopCenterHudPill: View {
             guard store.settings.burn.isEmpty, store.burnState.pendingStroke == nil else { return nil }
             return "Drag to dodge or burn · Alt swaps them · [ ] change the size"
         case .adjust:
-            return store.showClipping
-                ? "Clipping · red: blown highlights · blue: blocked shadows · J"
-                : nil
+            switch (store.showHighlightClipping, store.showShadowClipping) {
+            case (true, true):
+                return "Clipping · red: blown highlights · blue: blocked shadows · J"
+            case (true, false):
+                return "Clipping · red: blown highlights · J"
+            case (false, true):
+                return "Clipping · blue: blocked shadows · J"
+            case (false, false):
+                return nil
+            }
         }
     }
 }

@@ -198,12 +198,14 @@ final class NlpBridge {
     }
 
     func updatePreview(index: Int, dragging: Bool = false, cropping: Bool = false,
-                       before: Bool = false, split: Bool = false, clipView: Bool = false,
+                       before: Bool = false, split: Bool = false,
+                       clipShadows: Bool = false, clipHighlights: Bool = false,
                        gpu: Bool = true, overrideSettings: WireSettings? = nil) -> WirePreviewUpdateReply? {
         guard let handle else { return nil }
         let req = UpdatePreviewRequest(index: index, dragging: dragging, cropping: cropping,
-                                       before: before, split: split, clip_view: clipView, gpu: gpu,
-                                       override_settings: overrideSettings)
+                                       before: before, split: split,
+                                       clip_shadows: clipShadows, clip_highlights: clipHighlights,
+                                       gpu: gpu, override_settings: overrideSettings)
         guard let json = encode(req) else { return nil }
         let text = json.withCString { nlp_update_preview_json(handle, $0) }
         return decode(WirePreviewUpdateReply.self, from: takeString(text))
@@ -309,7 +311,8 @@ struct UpdatePreviewRequest: Encodable {
     var cropping: Bool
     var before: Bool
     var split: Bool
-    var clip_view: Bool
+    var clip_shadows: Bool
+    var clip_highlights: Bool
     var gpu: Bool
     var override_settings: WireSettings?
 }

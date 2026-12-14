@@ -30,7 +30,9 @@ final class EditorStore {
     var showBefore = false
     var showSplit = false
     var splitPosition: Double = 0.5
-    var showClipping = false
+    var showShadowClipping = false
+    var showHighlightClipping = false
+    var showClipping: Bool { showShadowClipping || showHighlightClipping }
     var showInfo = false
     var showPrintCurves = false
     var showFilmSheet = false

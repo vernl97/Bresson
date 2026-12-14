@@ -307,7 +307,7 @@ impl PreviewEngine {
                 // The histogram, readout and clipping overlay need output
                 // pixels even in GPU mode: render that 1024 px copy on the
                 // pool and keep the installed one until it lands.
-                let want_clip = req.clip_view && !req.before && !cropping;
+                let want_clip = req.clip_view.any() && !req.before && !cropping;
                 if self.hist_job.is_some() {
                     self.hist_again = true;
                 } else {
@@ -324,7 +324,7 @@ impl PreviewEngine {
                                 hist[c][(p[c].clamp(0.0, 1.0) * 255.0) as usize] += 1;
                             }
                         }
-                        let clip = want_clip.then(|| clip_overlay(&px, w, h));
+                        let clip = want_clip.then(|| clip_overlay(&px, w, h, req.clip_view));
                         let _ = tx.send(HistCopy {
                             px,
                             w,
@@ -355,11 +355,11 @@ impl PreviewEngine {
         } else {
             out.preview = Some(RenderedImage::from_linear_rgb(&px, w, h));
         }
-        if req.clip_view && !req.before && !cropping {
+        if req.clip_view.any() && !req.before && !cropping {
             // In GPU mode the copy this would mark is on the pool: keep the
             // installed overlay until it lands.
             if !px.is_empty() {
-                out.clip = Some(Some(clip_overlay(&px, w, h)));
+                out.clip = Some(Some(clip_overlay(&px, w, h, req.clip_view)));
             }
         } else {
             out.clip = Some(None);

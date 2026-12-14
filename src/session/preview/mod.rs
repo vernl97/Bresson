@@ -84,6 +84,21 @@ pub struct PreviewUpdate {
     pub clear_burn_overlay: bool,
 }
 
+/// Which clipping overlays to mark on the preview.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct ClipView {
+    /// Mark blocked shadows in blue.
+    pub shadows: bool,
+    /// Mark blown highlights in red.
+    pub highlights: bool,
+}
+
+impl ClipView {
+    pub fn any(self) -> bool {
+        self.shadows || self.highlights
+    }
+}
+
 /// Everything [`PreviewEngine::update`] needs for one frame, supplied by
 /// the caller so the engine stays free of display concerns.
 pub struct PreviewRequest<'a> {
@@ -104,8 +119,8 @@ pub struct PreviewRequest<'a> {
     pub before: bool,
     /// Show the baseline beside the edited preview.
     pub split: bool,
-    /// Highlight clipped pixels.
-    pub clip_view: bool,
+    /// Clipped pixels to mark on the preview.
+    pub clip_view: ClipView,
     /// Draw the preview with GPU data instead of CPU pixels.
     pub gpu: bool,
 }
@@ -193,14 +208,15 @@ impl Default for PreviewEngine {
     }
 }
 
-/// Overlay marking clipped pixels: red where a channel is blown, blue where
-/// every channel is blocked, transparent elsewhere.
-pub fn clip_overlay(px: &[[f32; 3]], w: usize, h: usize) -> RgbaImage {
+/// Overlay marking clipped pixels: red where a channel is blown (when
+/// `clip_view.highlights`), blue where every channel is blocked (when
+/// `clip_view.shadows`), transparent elsewhere.
+pub fn clip_overlay(px: &[[f32; 3]], w: usize, h: usize, clip_view: ClipView) -> RgbaImage {
     let mut rgba = Vec::with_capacity(px.len() * 4);
     for p in px {
-        let pixel: [u8; 4] = if p.iter().any(|v| *v >= 0.999) {
+        let pixel: [u8; 4] = if clip_view.highlights && p.iter().any(|v| *v >= 0.999) {
             [255, 40, 40, 255]
-        } else if p.iter().all(|v| *v <= 0.002) {
+        } else if clip_view.shadows && p.iter().all(|v| *v <= 0.002) {
             [40, 110, 255, 255]
         } else {
             [0, 0, 0, 0]

@@ -17,7 +17,7 @@ use crate::engine::curve::{LUT_DMAX, LUT_DMIN, LUT_SIZE};
 use crate::engine::pipeline::{self, Renderer};
 use crate::engine::settings::{OutputSpace, Settings};
 use crate::session::gpu_data::ViewData;
-use crate::session::preview::{PreviewRequest, PreviewUpdate};
+use crate::session::preview::{ClipView, PreviewRequest, PreviewUpdate};
 use crate::session::types::RenderedImage;
 
 #[derive(Deserialize, Default)]
@@ -28,7 +28,8 @@ struct UpdateReq {
     cropping: bool,
     before: bool,
     split: bool,
-    clip_view: bool,
+    clip_shadows: bool,
+    clip_highlights: bool,
     gpu: bool,
     override_settings: Option<Settings>,
 }
@@ -65,6 +66,10 @@ pub unsafe extern "C" fn nlp_update_preview_json(h: *mut FfiHandle, req_json: *c
         let fs = handle.session.frames.get(index)?.sc.settings.clone();
         let src = source_for(&handle.session, Some(index))?;
         let s = req.override_settings.clone().unwrap_or(fs);
+        let clip_view = ClipView {
+            shadows: req.clip_shadows,
+            highlights: req.clip_highlights,
+        };
         let render_key = {
             let frame = &handle.session.frames[index];
             PreviewRenderKey {
@@ -77,7 +82,7 @@ pub unsafe extern "C" fn nlp_update_preview_json(h: *mut FfiHandle, req_json: *c
                 cropping: req.cropping,
                 before: req.before,
                 split: req.split,
-                clip_view: req.clip_view,
+                clip_view,
                 gpu: req.gpu,
             }
         };
@@ -98,7 +103,7 @@ pub unsafe extern "C" fn nlp_update_preview_json(h: *mut FfiHandle, req_json: *c
                     cropping: req.cropping,
                     before: req.before,
                     split: req.split,
-                    clip_view: req.clip_view,
+                    clip_view,
                     gpu: req.gpu,
                 },
                 &handle.session.jobs,

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::engine::decode::SourceImage;
 use crate::engine::settings::Settings;
-use crate::session::preview::PreviewEngine;
+use crate::session::preview::{ClipView, PreviewEngine};
 use crate::session::{RenderedImage, RgbaImage, Session, Wake};
 
 /// Inputs that produced the last preview render; any change marks the preview dirty.
@@ -30,7 +30,7 @@ pub struct PreviewRenderKey {
     pub cropping: bool,
     pub before: bool,
     pub split: bool,
-    pub clip_view: bool,
+    pub clip_view: ClipView,
     pub gpu: bool,
 }
 
