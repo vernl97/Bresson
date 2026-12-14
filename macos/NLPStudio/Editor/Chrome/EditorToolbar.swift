@@ -103,6 +103,7 @@ struct EditorToolbarContent: ToolbarContent {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, Spacing.s)
+        .padding(.vertical, Spacing.s)
         .background {
             Capsule(style: .continuous).fill(EditorColor.controlSurface)
         }
