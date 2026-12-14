@@ -75,8 +75,10 @@ final class EditorStore {
     var previousEditSettings: WireSettings?
     var cpuPreviewImageId: UInt64?
     var lastToastSignature: [WireToast] = []
-    /// The macOS share service chosen while its temp export runs.
-    var pendingShareTitle: String?
+    /// True while a temp export for the share picker is running.
+    var pendingShare = false
+    @ObservationIgnored weak var shareAnchorView: NSView?
+    @ObservationIgnored var sharePicker: NSSharingServicePicker?
     @ObservationIgnored var dirtyPreviewRetryTask: Task<Void, Never>?
     @ObservationIgnored var lastRollSnapshotRevision: UInt64?
     @ObservationIgnored var lastEditorSnapshotStamp: SessionSnapshotStamp?

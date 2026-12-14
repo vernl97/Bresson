@@ -19,7 +19,7 @@ struct ExportMenuButton: View {
     }
 
     private func presentMenu() {
-        let menu = ExportMenuBuilder(store: store).build()
+        let menu = ExportMenuBuilder(store: store, anchorView: anchorView).build()
         guard let anchorView, let window = anchorView.window else {
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
             return
@@ -34,27 +34,17 @@ struct ExportMenuButton: View {
 @MainActor
 struct ExportMenuBuilder {
     let store: EditorStore
+    let anchorView: NSView?
 
     func build() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let services = ExportShareServices.all
-        for service in services {
-            let title = service.title
-            let item = ClosureMenuItem(title: title) { [store] in
-                store.shareExport(serviceTitle: title)
-            }
-            item.image = service.image
-            if #available(macOS 27.0, *) {
-                // macOS 27 hides non-symbol menu item images by default.
-                item.preferredImageVisibility = .visible
-            }
-            menu.addItem(item)
+        let shareItem = ClosureMenuItem(title: "Share…") { [store, anchorView] in
+            store.shareExport(anchor: anchorView)
         }
-        if !services.isEmpty {
-            menu.addItem(.separator())
-        }
+        menu.addItem(shareItem)
+        menu.addItem(.separator())
 
         menu.addItem(.sectionHeader(title: "Quick Export"))
         for preset in quickExportPresets {

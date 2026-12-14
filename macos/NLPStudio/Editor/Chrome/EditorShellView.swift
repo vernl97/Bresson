@@ -81,23 +81,37 @@ struct EditorShellView: View {
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
         guard !providers.isEmpty else { return false }
         let group = DispatchGroup()
-        let lock = NSLock()
-        var urls: [URL] = []
+        let collector = DropURLCollector()
         for provider in providers {
             group.enter()
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 defer { group.leave() }
-                if let url {
-                    lock.lock()
-                    urls.append(url)
-                    lock.unlock()
-                }
+                if let url { collector.append(url) }
             }
         }
         group.notify(queue: .main) {
+            let urls = collector.snapshot()
             if !urls.isEmpty { store.openPaths(urls) }
         }
         return true
+    }
+}
+
+/// Thread-safe collector for the concurrent `loadObject` callbacks of a drop.
+private final class DropURLCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var urls: [URL] = []
+
+    func append(_ url: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        urls.append(url)
+    }
+
+    func snapshot() -> [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return urls
     }
 }
 
