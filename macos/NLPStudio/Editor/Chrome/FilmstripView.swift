@@ -172,5 +172,8 @@ private struct FilmstripThumbnailView: View {
         .padding(3.5)
         .opacity(isDimmed ? 0.45 : 1)
         .accessibilityHidden(true)
+        .task(id: thumbId) {
+            if let id = thumbId { store.requestThumbnail(id) }
+        }
     }
 }

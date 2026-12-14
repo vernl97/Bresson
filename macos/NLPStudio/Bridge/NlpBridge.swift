@@ -149,6 +149,21 @@ final class NlpBridge {
         }
     }
 
+    /// Cheap revisions used to skip full snapshot JSON work when nothing
+    /// the snapshot exposes has changed. Preview fields (histogram, curves,
+    /// preview size, GPU ids) change outside the session revision, so the
+    /// editor snapshot also keys on `previewEpoch`.
+    func sessionRevision() -> UInt64? {
+        guard let handle else { return nil }
+        return nlp_session_revision(handle)
+    }
+
+    func snapshotStamp() -> SessionSnapshotStamp? {
+        guard let handle else { return nil }
+        return SessionSnapshotStamp(revision: nlp_session_revision(handle),
+                                    previewEpoch: nlp_preview_epoch(handle))
+    }
+
     func rollSnapshot() -> WireRollSnapshot? {
         guard let handle else { return nil }
         return decode(WireRollSnapshot.self, from: takeString(nlp_roll_snapshot_json(handle)))
@@ -282,6 +297,11 @@ final class NlpBridge {
 }
 
 // MARK: Private reply/request shapes (src/ffi/preview.rs, tools.rs, dispatch.rs)
+
+struct SessionSnapshotStamp: Equatable, Sendable {
+    var revision: UInt64
+    var previewEpoch: UInt64
+}
 
 struct UpdatePreviewRequest: Encodable {
     var index: Int

@@ -73,6 +73,26 @@ fn list_value<T: Serialize>(all: &[T]) -> Value {
     serde_json::to_value(all).unwrap_or(Value::Null)
 }
 
+/// Cheap revision of the session state, matching snapshot `revision`.
+///
+/// # Safety
+/// `h` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nlp_session_revision(h: *const FfiHandle) -> u64 {
+    // SAFETY: forwarded from this function's contract.
+    unsafe { handle_ref(h) }.map_or(0, |handle| handle.session.revision())
+}
+
+/// Cheap revision of the preview fields exposed in `EditorSnapshot`.
+///
+/// # Safety
+/// `h` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nlp_preview_epoch(h: *const FfiHandle) -> u64 {
+    // SAFETY: forwarded from this function's contract.
+    unsafe { handle_ref(h) }.map_or(0, |handle| handle.preview.epoch)
+}
+
 /// Drain pending session events as a JSON array.
 ///
 /// # Safety

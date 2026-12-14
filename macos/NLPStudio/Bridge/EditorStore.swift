@@ -76,6 +76,12 @@ final class EditorStore {
     var cpuPreviewImageId: UInt64?
     var lastToastSignature: [WireToast] = []
     @ObservationIgnored var dirtyPreviewRetryTask: Task<Void, Never>?
+    @ObservationIgnored var lastRollSnapshotRevision: UInt64?
+    @ObservationIgnored var lastEditorSnapshotStamp: SessionSnapshotStamp?
+    /// Thumbnail ids currently requested by visible views (grid viewport,
+    /// filmstrip, Quick Look, welcome covers). Off-screen thumbnails stay in
+    /// the Rust registry until their view asks for them.
+    @ObservationIgnored var requestedThumbnailIds: Set<UInt64> = []
 
     init(openPath: String? = nil, configDir: String? = nil) {
         bridge = NlpBridge(configDir: configDir, openPath: openPath)
@@ -293,9 +299,14 @@ final class EditorStore {
         }
     }
 
-    func insertThumbnails(_ ids: [UInt64]) {
+    /// Insert thumbnails for ids views actually need. Background render
+    /// events pass `requestedOnly: true` so off-screen frames are not copied
+    /// into AppKit images on the main thread.
+    func insertThumbnails(_ ids: [UInt64], requestedOnly: Bool = true) {
         var additions: [UInt64: NSImage] = [:]
-        for id in ids where thumbImages[id] == nil && additions[id] == nil {
+        for id in ids where (!requestedOnly || requestedThumbnailIds.contains(id))
+            && thumbImages[id] == nil && additions[id] == nil
+        {
             if let image = bridge.getImageRgbCGImage(id: id) {
                 additions[id] = image
             }
@@ -306,8 +317,13 @@ final class EditorStore {
         thumbImages = updated
     }
 
+    func requestThumbnail(_ id: UInt64) {
+        requestedThumbnailIds.insert(id)
+        ensureThumbnail(id)
+    }
+
     func ensureThumbnail(_ id: UInt64) {
-        insertThumbnails([id])
+        insertThumbnails([id], requestedOnly: false)
     }
 
     func flushAndClose() {

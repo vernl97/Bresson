@@ -89,6 +89,9 @@ void nlp_tick(FfiHandle *h, const size_t *visible_ptr, size_t visible_len,
               bool negatives_shown);
 /* JSON array of SessionEvents; drains the queue. */
 char *nlp_take_events_json(FfiHandle *h);
+/* Cheap revision counters to skip snapshot JSON work when unchanged. */
+uint64_t nlp_session_revision(const FfiHandle *h);
+uint64_t nlp_preview_epoch(const FfiHandle *h);
 /* Roll/projects snapshot JSON. */
 char *nlp_roll_snapshot_json(FfiHandle *h);
 /* Editor snapshot JSON, or NULL when no editor frame is open. */

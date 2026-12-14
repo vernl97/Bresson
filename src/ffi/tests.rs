@@ -242,6 +242,13 @@ fn create_dispatch_tick_snapshots_presets_and_null_safety() {
     let roll = take_json(unsafe { nlp_roll_snapshot_json(th.h) });
     assert!(roll["revision"].is_number(), "{roll}");
     assert!(roll["frames"].is_array(), "{roll}");
+    assert_eq!(
+        unsafe { nlp_session_revision(th.h) },
+        roll["revision"].as_u64().expect("revision"),
+        "cheap session revision matches snapshot"
+    );
+    assert_eq!(unsafe { nlp_session_revision(std::ptr::null()) }, 0);
+    assert_eq!(unsafe { nlp_preview_epoch(std::ptr::null()) }, 0);
     assert!(
         take(unsafe { nlp_editor_snapshot_json(th.h) }).is_none(),
         "no editor open"
@@ -331,8 +338,13 @@ fn wake_callback_is_wired_to_session_jobs() {
 fn preview_cpu_gpu_views_readout_and_cpu_reference() {
     let th = setup("preview", solid([0.45, 0.30, 0.20], 64, 48), true, false);
     // CPU mode: pixels land in the registry.
+    let epoch_before = unsafe { nlp_preview_epoch(th.h) };
     let out = update(&th, json!({ "index": 0 }));
     assert_eq!(out["size"], json!([64, 48]), "{out}");
+    assert!(
+        unsafe { nlp_preview_epoch(th.h) } > epoch_before,
+        "preview epoch advances after rendering"
+    );
     let cpu_id = out["cpu_preview_id"].as_u64().expect("cpu preview id");
     assert!(cpu_id > 0);
     assert!(out["gpu_neg_id"].is_null(), "{out}");

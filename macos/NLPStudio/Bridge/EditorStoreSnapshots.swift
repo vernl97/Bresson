@@ -9,14 +9,34 @@ extension EditorStore {
     func refreshSnapshots() {
         let previousIndex = editor?.index
         let previousFrame = editor?.frame
-        if let snap = bridge.rollSnapshot(), snap != roll { roll = snap }
-        let snap = (roll?.view == "editor") ? bridge.editorSnapshot() : nil
-        if snap != editor { editor = snap }
-        if let snap {
-            if snap.index != previousIndex {
-                handleFrameChange(from: previousFrame, to: snap)
+        let rollRevision = bridge.sessionRevision()
+        if roll == nil || rollRevision == nil || rollRevision != lastRollSnapshotRevision {
+            if let snap = bridge.rollSnapshot() {
+                if snap != roll { roll = snap }
+                lastRollSnapshotRevision = rollRevision ?? snap.revision
             }
-            if settings != snap.frame.settings { settings = snap.frame.settings }
+        }
+        let editorStamp = bridge.snapshotStamp()
+        if roll?.view == "editor" {
+            let canReuseEditor = editor != nil && editorStamp != nil
+                && editorStamp == lastEditorSnapshotStamp
+            if !canReuseEditor {
+                let snap = bridge.editorSnapshot()
+                if snap != editor { editor = snap }
+                if let snap {
+                    lastEditorSnapshotStamp = editorStamp
+                        ?? SessionSnapshotStamp(revision: snap.revision, previewEpoch: 0)
+                    if snap.index != previousIndex {
+                        handleFrameChange(from: previousFrame, to: snap)
+                    }
+                    if settings != snap.frame.settings { settings = snap.frame.settings }
+                } else {
+                    lastEditorSnapshotStamp = nil
+                }
+            }
+        } else {
+            if editor != nil { editor = nil }
+            lastEditorSnapshotStamp = nil
         }
         syncToastsFromRoll()
         loadThumbnailImages()
@@ -95,20 +115,16 @@ extension EditorStore {
         for project in roll?.projects ?? [] {
             live.formUnion(project.cover_ids)
         }
-        var additions: [UInt64: NSImage] = [:]
-        for id in live where thumbImages[id] == nil {
-            if let image = bridge.getImageRgbCGImage(id: id) {
-                additions[id] = image
-            }
-        }
         // Covers render into thumbImages too; keep everything the roll
-        // snapshot still references and drop the rest. Only touch the
+        // snapshot still references and drop the rest. Thumbnails are
+        // converted lazily by the views that need them (`requestThumbnail`),
+        // never eagerly for every frame in the roll. Only touch the
         // observable dictionary when the live set actually changed.
         let stale = thumbImages.keys.filter { !live.contains($0) }
-        guard !stale.isEmpty || !additions.isEmpty else { return }
+        requestedThumbnailIds.formIntersection(live)
+        guard !stale.isEmpty else { return }
         var updated = thumbImages
         for id in stale { updated.removeValue(forKey: id) }
-        for (id, image) in additions { updated[id] = image }
         thumbImages = updated
     }
 
@@ -204,9 +220,16 @@ extension EditorStore {
             metalOverlay = nil
         }
 
-        // Pull the updated histogram, curves, and preview size produced by updatePreview.
-        if let updated = bridge.editorSnapshot(), updated != editor {
-            editor = updated
+        // Pull the updated histogram, curves, and preview size produced by
+        // updatePreview, but only when the preview epoch or session revision
+        // actually changed since the last decoded snapshot.
+        let stamp = bridge.snapshotStamp()
+        if editor == nil || stamp == nil || stamp != lastEditorSnapshotStamp {
+            if let updated = bridge.editorSnapshot() {
+                if updated != editor { editor = updated }
+                lastEditorSnapshotStamp = stamp
+                    ?? SessionSnapshotStamp(revision: updated.revision, previewEpoch: 0)
+            }
         }
         if reply.dirty {
             scheduleDirtyPreviewRetry()

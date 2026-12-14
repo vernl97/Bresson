@@ -161,5 +161,8 @@ private struct WelcomeRecentRollCover: View {
             RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
                 .strokeBorder(EditorColor.cardHairline, lineWidth: EditorMetrics.hairlineWidth)
         }
+        .task(id: coverId) {
+            if let id = coverId { store.requestThumbnail(id) }
+        }
     }
 }

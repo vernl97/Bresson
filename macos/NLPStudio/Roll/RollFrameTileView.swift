@@ -181,6 +181,9 @@ private struct RollFrameThumbnailView: View {
         .padding(4)
         .scaleEffect(isHovered ? 1.015 : 1.0)
         .accessibilityHidden(true)
+        .task(id: thumbId) {
+            if let id = thumbId { store.requestThumbnail(id) }
+        }
     }
 
     private func photoSurface(_ image: NSImage) -> some View {
@@ -299,11 +302,14 @@ private struct RollFrameThumbnailView: View {
         isSelected ? (store.roll?.selected ?? [index]) : [index]
     }
 
-    private var thumbImage: NSImage? {
-        let id = store.showNegatives
+    private var thumbId: UInt64? {
+        store.showNegatives
             ? (frame.thumb_neg_id ?? frame.thumb_id)
             : frame.thumb_id
-        guard let id else { return nil }
+    }
+
+    private var thumbImage: NSImage? {
+        guard let id = thumbId else { return nil }
         return store.thumbImages[id]
     }
 

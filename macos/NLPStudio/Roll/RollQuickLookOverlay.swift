@@ -126,32 +126,40 @@ private struct QuickLookPreviewImage: View {
     let frame: WireFrameSummary
 
     var body: some View {
-        if let image = thumbImage {
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-                .shadow(
-                    color: EditorColor.thumbShadow,
-                    radius: EditorMetrics.toastShadowRadius,
-                    y: EditorMetrics.toastShadowYOffset
-                )
-                .accessibilityLabel(frame.name)
-                .accessibilityIdentifier("roll-quick-look-image")
-        } else {
-            Image(systemName: "film")
-                .appText(.toolbarSymbol)
-                .foregroundStyle(EditorColor.foregroundTertiary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel("Loading \(frame.name)")
+        Group {
+            if let image = thumbImage {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                    .shadow(
+                        color: EditorColor.thumbShadow,
+                        radius: EditorMetrics.toastShadowRadius,
+                        y: EditorMetrics.toastShadowYOffset
+                    )
+                    .accessibilityLabel(frame.name)
+                    .accessibilityIdentifier("roll-quick-look-image")
+            } else {
+                Image(systemName: "film")
+                    .appText(.toolbarSymbol)
+                    .foregroundStyle(EditorColor.foregroundTertiary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("Loading \(frame.name)")
+            }
+        }
+        .task(id: thumbId) {
+            if let id = thumbId { store.requestThumbnail(id) }
         }
     }
 
-    private var thumbImage: NSImage? {
-        let id = store.showNegatives
+    private var thumbId: UInt64? {
+        store.showNegatives
             ? (frame.thumb_neg_id ?? frame.thumb_id)
             : frame.thumb_id
-        guard let id else { return nil }
+    }
+
+    private var thumbImage: NSImage? {
+        guard let id = thumbId else { return nil }
         return store.thumbImages[id]
     }
 }

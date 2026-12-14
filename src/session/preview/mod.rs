@@ -154,6 +154,9 @@ pub struct PreviewEngine {
     hist_job: Option<Receiver<HistCopy>>,
     /// Settings changed while a copy was rendering: render again when it lands.
     hist_again: bool,
+    /// Bumped whenever the preview state exposed in `EditorSnapshot`
+    /// (histogram, curves, size, GPU ids, frozen flag) may have changed.
+    pub epoch: u64,
 }
 
 impl Default for PreviewEngine {
@@ -185,6 +188,7 @@ impl Default for PreviewEngine {
             neg_origin: None,
             hist_job: None,
             hist_again: false,
+            epoch: 0,
         }
     }
 }

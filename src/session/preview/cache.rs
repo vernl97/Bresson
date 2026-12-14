@@ -15,6 +15,7 @@ impl PreviewEngine {
     pub fn invalidate(&mut self) {
         self.neg_key = None;
         self.dirty = true;
+        self.epoch = self.epoch.wrapping_add(1);
     }
 
     /// Take the pool's finished work: a rebuilt negative, and the GPU mode's
@@ -28,11 +29,13 @@ impl PreviewEngine {
                     self.neg_ready = Some(b);
                     self.neg_job = None;
                     self.dirty = true;
+                    self.epoch = self.epoch.wrapping_add(1);
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.neg_job = None;
                     self.neg_job_failed = true;
                     self.dirty = true;
+                    self.epoch = self.epoch.wrapping_add(1);
                 }
                 Err(TryRecvError::Empty) => {}
             }
@@ -49,10 +52,12 @@ impl PreviewEngine {
                         self.hist_again = false;
                         self.dirty = true;
                     }
+                    self.epoch = self.epoch.wrapping_add(1);
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.hist_job = None;
                     self.dirty = true;
+                    self.epoch = self.epoch.wrapping_add(1);
                 }
                 Err(TryRecvError::Empty) => {}
             }
@@ -387,6 +392,7 @@ impl PreviewEngine {
             self.px_size = [w, h];
         }
         self.dirty = use_small || low;
+        self.epoch = self.epoch.wrapping_add(1);
         out
     }
 }
