@@ -31,17 +31,19 @@ struct EditorShellView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     }
 
-                    if store.showInspector {
-                        InspectorContainerView(store: store)
-                            .padding(.top, Spacing.s)
-                            .padding(.bottom, Spacing.s)
-                            .padding(.trailing, Spacing.s)
-                            // The move transition must see the panel's own
-                            // width, not the full-canvas frame below, or it
-                            // jumps its whole width offscreen in one frame.
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                    }
+                    // Kept in the hierarchy and slid with an offset rather
+                    // than removed: a glass panel removed through a
+                    // transition vanishes without animating on hide.
+                    InspectorContainerView(store: store)
+                        .padding(.top, Spacing.s)
+                        .padding(.bottom, Spacing.s)
+                        .padding(.trailing, Spacing.s)
+                        .offset(x: store.showInspector
+                            ? 0 : EditorMetrics.inspectorWidth + Spacing.s * 2)
+                        .opacity(store.showInspector ? 1 : 0)
+                        .allowsHitTesting(store.showInspector)
+                        .accessibilityHidden(!store.showInspector)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(EditorColor.canvas)
