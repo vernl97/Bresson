@@ -49,7 +49,7 @@ struct CropToolCardView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
+        VStack(alignment: .leading, spacing: Spacing.m) {
             PixelmatorPicker(
                 selection: $store.cropState.aspect,
                 options: aspectOptions,
@@ -110,7 +110,7 @@ struct CropToolCardView: View {
                 .controlSize(.small)
                 .appText(.controlLabel)
                 .disabled(true)
-                .padding(.top, Spacing.xxs)
+                .padding(.top, Spacing.xs)
                 .help("Crops stay non-destructive: the scan and its sidecar keep every pixel")
         }
         .onChange(of: store.cropState.aspect) { _, _ in store.fitCropAspect() }
@@ -205,7 +205,7 @@ struct CropToolCardView: View {
     // MARK: - Transform
 
     private var transformRow: some View {
-        HStack(spacing: Spacing.xs) {
+        HStack(spacing: Spacing.s) {
             Button {
                 store.rotateCrop(clockwise: false)
             } label: {
@@ -248,6 +248,6 @@ struct CropToolCardView: View {
         Rectangle()
             .fill(EditorColor.cardHairline)
             .frame(height: EditorMetrics.hairlineWidth)
-            .padding(.vertical, Spacing.xxs)
+            .padding(.vertical, Spacing.xs)
     }
 }
