@@ -104,13 +104,7 @@ struct EditorToolbarContent: ToolbarContent {
         }
         .padding(.horizontal, Spacing.s)
         .padding(.vertical, Spacing.s)
-        .background {
-            Capsule(style: .continuous).fill(EditorColor.controlSurface)
-        }
-        .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(EditorColor.controlHairline, lineWidth: EditorMetrics.hairlineWidth)
-        }
+        .glassEffect(.regular, in: .capsule)
         .help("Zoom \(Int(store.zoom * 100))% (100% = Fit)")
     }
 

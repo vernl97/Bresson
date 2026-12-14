@@ -75,13 +75,7 @@ struct RollSizeSliderPill: View {
         }
         .padding(.horizontal, Spacing.s)
         .padding(.vertical, Spacing.s)
-        .background {
-            Capsule(style: .continuous).fill(EditorColor.controlSurface)
-        }
-        .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(EditorColor.controlHairline, lineWidth: EditorMetrics.hairlineWidth)
-        }
+        .glassEffect(.regular, in: .capsule)
         .help("Thumbnail Size (+ / −)")
     }
 }
