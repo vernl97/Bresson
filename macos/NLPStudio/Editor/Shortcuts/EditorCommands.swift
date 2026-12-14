@@ -86,6 +86,12 @@ struct EditorCommands: Commands {
             Button("Image Info") { store.showInfo.toggle() }
                 .keyboardShortcut("i", modifiers: [])
                 .disabled(anyModalOpen)
+            Toggle("Show Negatives", isOn: Binding(
+                get: { store.showNegatives },
+                set: { _ in store.toggleShowNegatives() }
+            ))
+            .keyboardShortcut("n", modifiers: [])
+            .disabled(anyModalOpen || !store.hasOpenRoll || store.hasOpenFrame)
             Divider()
             Button("Zoom In") { store.setZoom(store.zoom * 1.5) }
                 .keyboardShortcut("+", modifiers: .command)
@@ -279,8 +285,8 @@ final class EditorKeyHandler {
             return nil
         }
         switch (event.charactersIgnoringModifiers ?? "").lowercased() {
-        case "p": store.flagSelection(.pick); return nil
-        case "x": store.flagSelection(.reject); return nil
+        case "p": store.toggleSelectionFlag(.pick); return nil
+        case "x": store.toggleSelectionFlag(.reject); return nil
         case "u": store.flagSelection(.none); return nil
         case "n": store.toggleShowNegatives(); return nil
         default: return event

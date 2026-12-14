@@ -125,6 +125,25 @@ extension EditorStore {
         send("flag_selection", ["flag": flag.rawValue])
     }
 
+    /// True when every selected frame already carries `flag`.
+    func selectionHasFlag(_ flag: WireFlag) -> Bool {
+        guard flag != .none else { return false }
+        let indices = roll?.selected ?? []
+        guard !indices.isEmpty else { return false }
+        let frames = roll?.frames ?? []
+        return indices.allSatisfy { frames.indices.contains($0) && frames[$0].flag == flag }
+    }
+
+    /// Apply `flag` to the selection, or clear it when the selection is
+    /// already entirely flagged that way (so pressing again undoes it).
+    func toggleSelectionFlag(_ flag: WireFlag) {
+        guard flag != .none else {
+            flagSelection(.none)
+            return
+        }
+        flagSelection(selectionHasFlag(flag) ? .none : flag)
+    }
+
     func rotateFrames(_ indices: [Int], clockwise: Bool) {
         send("rotate_frames", ["indices": indices, "clockwise": clockwise])
         // Rotation dirties the thumbnails; nothing else wakes the session to

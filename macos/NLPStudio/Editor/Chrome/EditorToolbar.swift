@@ -72,20 +72,20 @@ struct EditorToolbarContent: ToolbarContent {
             }
         }
 
-        ToolbarItem(placement: .primaryAction) {
-            if store.hasOpenFrame {
+        if store.hasOpenFrame {
+            ToolbarItem(placement: .primaryAction) {
                 editorToolRail
             }
-        }
-
-        if store.hasOpenFrame {
             ToolbarSpacer(.fixed, placement: .primaryAction)
-        }
-
-        ToolbarItemGroup(placement: .primaryAction) {
-            if store.hasOpenFrame {
+            ToolbarItemGroup(placement: .primaryAction) {
                 editorTrailingItems
-            } else if inRollView {
+            }
+        } else if inRollView {
+            ToolbarItemGroup(placement: .primaryAction) {
+                rollFlagItems
+            }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItemGroup(placement: .primaryAction) {
                 rollTrailingItems
             }
         }
@@ -224,25 +224,31 @@ struct EditorToolbarContent: ToolbarContent {
     // MARK: - Roll items
 
     @ViewBuilder
+    private var rollFlagItems: some View {
+        let hasSelection = !(store.roll?.selected.isEmpty ?? true)
+
+        Button {
+            store.toggleSelectionFlag(.pick)
+        } label: {
+            Label("Pick", systemImage: store.selectionHasFlag(.pick) ? "flag.fill" : "flag")
+        }
+        .disabled(!hasSelection)
+        .help("Pick Selected Frames (P)")
+
+        Button {
+            store.toggleSelectionFlag(.reject)
+        } label: {
+            Label("Reject", systemImage: store.selectionHasFlag(.reject) ? "xmark.circle.fill" : "xmark.circle")
+        }
+        .disabled(!hasSelection)
+        .help("Reject Selected Frames (X)")
+    }
+
+    @ViewBuilder
     private var rollTrailingItems: some View {
         let hasSelection = !(store.roll?.selected.isEmpty ?? true)
         let exportScope = store.exportTargets()
         let convertScope = hasSelection ? (store.roll?.selected ?? []) : (store.roll?.shown ?? [])
-
-        Button {
-            store.toggleShowNegatives()
-        } label: {
-            Label("Show Negatives", systemImage: store.showNegatives ? "circle.lefthalf.filled.inverse" : "circle.lefthalf.filled")
-        }
-        .help("Toggle Scanned Negatives (N)")
-
-        Button {
-            store.flagSelection(.pick)
-        } label: {
-            Label("Pick", systemImage: "flag")
-        }
-        .disabled(!hasSelection)
-        .help("Pick Selected Frames (P)")
 
         Button {
             let clockwise = NSEvent.modifierFlags.contains(.option)
