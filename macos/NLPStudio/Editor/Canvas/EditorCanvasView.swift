@@ -28,15 +28,11 @@ struct EditorCanvasView: View {
         return .empty
     }
 
-    private var leadingInset: CGFloat {
-        (store.hasOpenFrame && store.showFilmstrip && !(store.roll?.frames.isEmpty ?? true))
-            ? EditorMetrics.filmstripWidth + Spacing.m
-            : 0
-    }
+    /// Floating panels overlay the canvas; the preview deliberately does not
+    /// react to them opening or closing, so it stays put when toggled.
+    private var leadingInset: CGFloat { 0 }
 
-    private var trailingInset: CGFloat {
-        (store.hasOpenFrame && store.showInspector) ? EditorMetrics.inspectorWidth + Spacing.m : 0
-    }
+    private var trailingInset: CGFloat { 0 }
 
     /// The canvas ignores the top safe area (it extends under the unified
     /// window toolbar), so fit must reserve the toolbar's height or a
@@ -68,7 +64,8 @@ struct EditorCanvasView: View {
                         beforeLocal: store.showSplit ? store.metalBeforeLocal : nil,
                         splitPosition: store.showSplit ? Float(store.splitPosition) : nil,
                         overlay: store.metalOverlay,
-                        imageRect: rect
+                        imageRect: rect,
+                        straightenDegrees: store.activeTool == .crop ? store.cropState.angle : 0
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
