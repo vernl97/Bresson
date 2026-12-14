@@ -23,8 +23,8 @@ struct EditorShellView: View {
                             .padding(.top, Spacing.s)
                             .padding(.bottom, Spacing.s)
                             .padding(.leading, Spacing.s)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                             .transition(.move(edge: .leading).combined(with: .opacity))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     }
 
                     if store.showInspector {
@@ -32,8 +32,11 @@ struct EditorShellView: View {
                             .padding(.top, Spacing.s)
                             .padding(.bottom, Spacing.s)
                             .padding(.trailing, Spacing.s)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                            // The move transition must see the panel's own
+                            // width, not the full-canvas frame below, or it
+                            // jumps its whole width offscreen in one frame.
                             .transition(.move(edge: .trailing).combined(with: .opacity))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

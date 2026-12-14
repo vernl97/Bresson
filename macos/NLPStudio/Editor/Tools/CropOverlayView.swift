@@ -87,12 +87,28 @@ struct CropOverlayView: View {
             ctx.stroke(path, with: .color(EditorColor.thumbShadow), style: StrokeStyle(lineWidth: EditorMetrics.sliderTrackHeight, lineCap: .square))
             ctx.stroke(path, with: .color(EditorColor.thumbBackground), style: StrokeStyle(lineWidth: EditorMetrics.hairlineWidth * 2, lineCap: .square))
         }
-        let dot = EditorMetrics.modifiedIndicatorFrame - Spacing.xs
-        for point in handlePoints(rect) {
-            let r = CGRect(x: point.x - dot / 2, y: point.y - dot / 2, width: dot, height: dot)
-            ctx.fill(Path(roundedRect: r, cornerRadius: Radius.s / 2), with: .color(EditorColor.thumbShadow))
-            ctx.fill(Path(roundedRect: r.insetBy(dx: EditorMetrics.hairlineWidth, dy: EditorMetrics.hairlineWidth), cornerRadius: Radius.s / 2), with: .color(EditorColor.thumbBackground))
+        // Edge grips: short white bars centred on each edge, as in Pixelmator.
+        let thickness: CGFloat = Spacing.xs
+        let length = min(18, min(rect.width, rect.height) / 4)
+        for (center, size) in edgeData(rect, length: length, thickness: thickness) {
+            let bar = CGRect(
+                x: center.x - size.width / 2, y: center.y - size.height / 2,
+                width: size.width, height: size.height)
+            ctx.fill(Path(roundedRect: bar, cornerRadius: thickness / 2),
+                     with: .color(EditorColor.thumbShadow))
+            let inner = bar.insetBy(dx: EditorMetrics.hairlineWidth, dy: EditorMetrics.hairlineWidth)
+            ctx.fill(Path(roundedRect: inner, cornerRadius: thickness / 2),
+                     with: .color(EditorColor.thumbBackground))
         }
+    }
+
+    private func edgeData(_ rect: CGRect, length: CGFloat, thickness: CGFloat) -> [(CGPoint, CGSize)] {
+        [
+            (CGPoint(x: rect.midX, y: rect.minY), CGSize(width: length, height: thickness)),
+            (CGPoint(x: rect.midX, y: rect.maxY), CGSize(width: length, height: thickness)),
+            (CGPoint(x: rect.minX, y: rect.midY), CGSize(width: thickness, height: length)),
+            (CGPoint(x: rect.maxX, y: rect.midY), CGSize(width: thickness, height: length)),
+        ]
     }
 
     private func drawLevelLine(in ctx: inout GraphicsContext) {
@@ -110,12 +126,6 @@ struct CropOverlayView: View {
     private func cornerData(_ rect: CGRect) -> [(CGPoint, CGFloat, CGFloat)] {
         [(CGPoint(x: rect.minX, y: rect.minY), 1, 1), (CGPoint(x: rect.maxX, y: rect.minY), -1, 1),
          (CGPoint(x: rect.minX, y: rect.maxY), 1, -1), (CGPoint(x: rect.maxX, y: rect.maxY), -1, -1)]
-    }
-
-    private func handlePoints(_ rect: CGRect) -> [CGPoint] {
-        [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.midX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
-         CGPoint(x: rect.minX, y: rect.midY), CGPoint(x: rect.maxX, y: rect.midY),
-         CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.midX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)]
     }
 
     // MARK: - Hit testing (mirrors Rust `crop_hit`)

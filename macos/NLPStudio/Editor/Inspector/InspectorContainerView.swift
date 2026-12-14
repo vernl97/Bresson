@@ -21,6 +21,7 @@ struct InspectorContainerView: View {
                     }
                 }
                 .padding(.horizontal, Spacing.m)
+                .padding(.top, Spacing.m)
                 .padding(.bottom, Spacing.m)
             }
             .scrollIndicators(.hidden)
@@ -29,6 +30,8 @@ struct InspectorContainerView: View {
 
             if isAdjustTool {
                 inspectorFooter
+            } else if store.activeTool == .crop {
+                cropFooter
             }
         }
         .frame(width: EditorMetrics.inspectorWidth)
@@ -40,6 +43,7 @@ struct InspectorContainerView: View {
     private var adjustCards: some View {
         convertOrProfileRow
         HistogramCardView(store: store)
+        copyFromLastRow
 
         if store.isConverted {
             WhiteBalanceCardView(store: store)
@@ -55,56 +59,145 @@ struct InspectorContainerView: View {
         }
     }
 
-    private var inspectorHeader: some View {
-        HStack(spacing: Spacing.s) {
-            Text(headerTitle)
-                .appText(.panelTitle)
-                .foregroundStyle(EditorColor.foregroundPrimary)
-                .lineLimit(1)
+    /// A panel-width hairline, used as the panel's section rule.
+    private var hairline: some View {
+        Rectangle()
+            .fill(EditorColor.cardHairline)
+            .frame(height: EditorMetrics.hairlineWidth)
+    }
 
-            Spacer()
-
-            if isAdjustTool {
+    /// Copy from Last sits between two rules under the histogram, as in
+    /// the reference inspector.
+    @ViewBuilder
+    private var copyFromLastRow: some View {
+        if store.isConverted && !store.analysisStale {
+            VStack(spacing: Spacing.s) {
+                hairline
                 Button {
-                    withAnimation(EditorAnimation.controlSpring) { store.showPrintCurves.toggle() }
+                    store.copyFromLast()
                 } label: {
-                    Image(systemName: store.showPrintCurves ? "chart.bar" : "point.topleft.down.to.point.bottomright.curvepath")
-                        .appText(.panelSymbol)
-                        .contentTransition(.symbolEffect(.replace))
+                    Text("Copy from Last")
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(PixelmatorIconButtonStyle())
-                .help(store.showPrintCurves ? "Show Histogram" : "Show Print Curves")
-                .accessibilityIdentifier("inspector-histogram-curves-toggle")
-
-                Menu {
-                    Button("Re-convert…") { store.openConvertDialog() }
-                    Button("Save as Default") { store.saveAsDefault() }
-                    Button("Apply Default") { store.applyDefault() }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .appText(.panelSymbol)
-                        .foregroundStyle(EditorColor.foregroundPrimary)
-                        .frame(width: EditorMetrics.iconButtonDiameter, height: EditorMetrics.iconButtonDiameter)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: EditorMetrics.iconButtonDiameter, height: EditorMetrics.iconButtonDiameter)
-                .accessibilityLabel("Inspector options")
+                .buttonStyle(PixelmatorPillButtonStyle())
+                .disabled(!(store.editor?.can_paste_prev ?? false))
+                .help("Apply the settings of the frame you edited before this one")
+                .accessibilityIdentifier("inspector-copy-from-last")
+                hairline
             }
         }
-        .padding(.horizontal, Spacing.m)
-        .padding(.top, Spacing.m)
-        .padding(.bottom, Spacing.s)
+    }
+
+    private var inspectorHeader: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Spacing.s) {
+                Text(headerTitle)
+                    .appText(.panelTitle)
+                    .foregroundStyle(EditorColor.foregroundPrimary)
+                    .lineLimit(1)
+
+                Spacer()
+
+                if isAdjustTool {
+                    Button {
+                        withAnimation(EditorAnimation.controlSpring) { store.showPrintCurves.toggle() }
+                    } label: {
+                        Image(systemName: store.showPrintCurves ? "chart.bar" : "point.topleft.down.to.point.bottomright.curvepath")
+                            .appText(.panelSymbol)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .buttonStyle(PixelmatorIconButtonStyle())
+                    .help(store.showPrintCurves ? "Show Histogram" : "Show Print Curves")
+                    .accessibilityIdentifier("inspector-histogram-curves-toggle")
+
+                    Menu {
+                        Button("Re-convert…") { store.openConvertDialog() }
+                        Button("Save as Default") { store.saveAsDefault() }
+                        Button("Apply Default") { store.applyDefault() }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .appText(.panelSymbol)
+                            .foregroundStyle(EditorColor.foregroundPrimary)
+                            .frame(width: EditorMetrics.iconButtonDiameter, height: EditorMetrics.iconButtonDiameter)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: EditorMetrics.iconButtonDiameter, height: EditorMetrics.iconButtonDiameter)
+                    .accessibilityLabel("Inspector options")
+                }
+            }
+            .padding(.horizontal, Spacing.m)
+            .padding(.top, Spacing.m)
+            .padding(.bottom, Spacing.s)
+
+            hairline
+                .padding(.horizontal, Spacing.m)
+        }
     }
 
     private var headerTitle: String {
         switch store.activeTool {
         case .adjust: "Color Adjustments"
         case .whiteBalance: "White Balance"
-        case .crop: "Crop & Straighten"
+        case .crop: "Crop"
         case .heal: "Spot Edit"
         case .burn: "Dodge & Burn"
         }
+    }
+
+    /// Whether the pending crop differs from the committed frame, so Reset
+    /// is only offered when it would do something.
+    private var cropIsModified: Bool {
+        let base = store.cropStateFromSettings(store.settings)
+        let pending = store.cropState
+        guard pending.insets.count == 4 else { return false }
+        return pending.insets != base.insets
+            || abs(pending.angle - base.angle) > 0.001
+            || pending.aspect != base.aspect
+            || pending.rotation != base.rotation
+            || pending.flipH != base.flipH
+    }
+
+    /// Pinned crop footer from the reference: Reset above Cancel/Apply.
+    private var cropFooter: some View {
+        VStack(spacing: Spacing.s) {
+            Rectangle()
+                .fill(EditorColor.cardHairline)
+                .frame(height: EditorMetrics.hairlineWidth)
+                .padding(.bottom, Spacing.xxs)
+
+            Button {
+                store.resetCrop()
+            } label: {
+                Text("Reset")
+            }
+            .buttonStyle(CropWideButtonStyle())
+            .disabled(!cropIsModified)
+            .help("Back to the whole frame, unstraightened")
+            .accessibilityIdentifier("crop-reset")
+
+            HStack(spacing: Spacing.s) {
+                Button {
+                    store.cancelCrop()
+                } label: {
+                    Text("Cancel")
+                }
+                .buttonStyle(CropWideButtonStyle())
+                .help("Discard the pending crop (Esc)")
+                .accessibilityIdentifier("crop-tool-cancel")
+
+                Button {
+                    store.applyCrop()
+                } label: {
+                    Text("Apply")
+                }
+                .buttonStyle(CropWideButtonStyle(isProminent: true))
+                .help("Apply the crop (Return)")
+                .accessibilityIdentifier("crop-apply")
+            }
+        }
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.m)
     }
 
     @ViewBuilder
@@ -149,17 +242,6 @@ struct InspectorContainerView: View {
                 accessibilityLabel: "Tone Profile",
                 accessibilityIdentifier: "inspector-tone-profile-picker"
             )
-
-            Button {
-                store.copyFromLast()
-            } label: {
-                Text("Copy from Last")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(PixelmatorPillButtonStyle())
-            .disabled(!(store.editor?.can_paste_prev ?? false))
-            .help("Apply the settings of the frame you edited before this one")
-            .accessibilityIdentifier("inspector-copy-from-last")
         }
     }
 

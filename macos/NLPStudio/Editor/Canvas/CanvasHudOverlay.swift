@@ -160,7 +160,7 @@ struct CanvasHudOverlay: View {
 
     @ViewBuilder
     private var bottomCenterToolBar: some View {
-        if store.activeTool == .crop || store.activeTool == .heal || store.activeTool == .burn {
+        if store.activeTool == .heal || store.activeTool == .burn {
             HStack(spacing: Spacing.m) {
                 toolBarControls
                 Button("Done") { doneActiveTool() }
@@ -179,17 +179,6 @@ struct CanvasHudOverlay: View {
     @ViewBuilder
     private var toolBarControls: some View {
         switch store.activeTool {
-        case .crop:
-            Text("Tool Overlay").appText(.caption).foregroundStyle(EditorColor.foregroundSecondary)
-            PixelmatorPicker(
-                selection: $store.cropGridMode,
-                options: CropGridMode.allCases.map { (value: $0, label: $0.rawValue) }
-            )
-            .frame(width: EditorMetrics.zoomSliderWidth + EditorMetrics.valueFieldWidth / 2)
-            .accessibilityIdentifier("crop-grid-picker")
-            Button("Cancel") { store.cancelCrop() }
-                .buttonStyle(PixelmatorPillButtonStyle(isCompact: true))
-                .accessibilityIdentifier("crop-tool-cancel")
         case .heal:
             Text("Tool Overlay").appText(.caption).foregroundStyle(EditorColor.foregroundSecondary)
             PixelmatorPicker(

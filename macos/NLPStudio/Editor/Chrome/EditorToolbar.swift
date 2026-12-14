@@ -118,7 +118,7 @@ struct EditorToolbarContent: ToolbarContent {
                     Image(systemName: Self.symbol(for: tool))
                 }
                 .buttonStyle(PixelmatorToolButtonStyle(
-                    isActive: store.activeTool == tool,
+                    isActive: isActive(tool),
                     diameter: EditorMetrics.compactToolButtonDiameter
                 ))
                 .help("\(Self.title(for: tool)) (\(Self.shortcut(for: tool)))")
@@ -127,17 +127,14 @@ struct EditorToolbarContent: ToolbarContent {
         .padding(.horizontal, Spacing.xs)
     }
 
+    /// Adjust is active only while its inspector panel is open, since the
+    /// button toggles that panel.
+    private func isActive(_ tool: EditorTool) -> Bool {
+        store.activeTool == tool && (tool != .adjust || store.showInspector)
+    }
+
     @ViewBuilder
     private var editorTrailingItems: some View {
-        Button {
-            withAnimation(EditorAnimation.panelSpring) { store.showInspector.toggle() }
-        } label: {
-            Label("Inspector", systemImage: "slider.horizontal.3")
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(store.showInspector ? EditorColor.accent : EditorColor.foregroundSecondary)
-        .help("Toggle Color Adjustments")
-
         Button {
             withAnimation(EditorAnimation.controlSpring) {
                 store.showSplit.toggle()
@@ -323,7 +320,7 @@ struct EditorToolbarContent: ToolbarContent {
 
     private static func title(for tool: EditorTool) -> String {
         switch tool {
-        case .adjust: "Adjust"
+        case .adjust: "Color Adjustments"
         case .whiteBalance: "White Balance"
         case .crop: "Crop & Straighten"
         case .heal: "Spot Healing"

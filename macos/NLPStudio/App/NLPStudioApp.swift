@@ -39,6 +39,10 @@ struct NLPStudioApp: App {
                 .toolbar {
                     EditorToolbarContent(store: store)
                 }
+                // Full screen: collapse the unified toolbar and reveal it only
+                // when the pointer reaches the top edge (like Preview), so the
+                // canvas gets the full display while grading.
+                .windowToolbarFullScreenVisibility(.onHover)
         }
         .windowToolbarStyle(.unified(showsTitle: true))
         .defaultSize(width: 1380, height: 860)

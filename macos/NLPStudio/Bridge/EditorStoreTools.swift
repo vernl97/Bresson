@@ -5,14 +5,29 @@ extension EditorStore {
     // MARK: Tool selection / eyedroppers
 
     func selectTool(_ tool: EditorTool) {
+        // Captured before a pending crop commits itself into `.adjust`, so
+        // pressing Adjust while cropping only switches tools instead of
+        // being read as a second Adjust press (which toggles the panel).
+        let wasAdjust = activeTool == .adjust
         if activeTool == .crop, tool != .crop {
             applyCrop()
         }
         if tool == .crop {
+            withAnimation(EditorAnimation.panelSpring) { showInspector = true }
             enterCrop()
             return
         }
+        // The Adjust button doubles as the Color Adjustments panel toggle:
+        // pressing it while that panel is already open hides the sidebar
+        // with a slide, rather than snapping it away.
+        if tool == .adjust, wasAdjust, showInspector {
+            withAnimation(EditorAnimation.panelSpring) { showInspector = false }
+            return
+        }
         activeTool = tool
+        // Every tool's control card lives in the right inspector, so picking
+        // one brings the sidebar back if it was hidden.
+        withAnimation(EditorAnimation.panelSpring) { showInspector = true }
         if tool != .whiteBalance {
             pickingFilmBase = false
         }
@@ -26,6 +41,7 @@ extension EditorStore {
     func startPickFilmBase() {
         pickingFilmBase = true
         activeTool = .whiteBalance
+        showInspector = true
     }
 
     func handleEyedropperClick(u: Float, v: Float) {
@@ -101,6 +117,12 @@ extension EditorStore {
     func resetCrop() {
         cropState.insets = [0, 0, 0, 0]
         cropState.angle = 0
+        cropState.aspect = "Original"
+        cropState.lockedAspect = "Original"
+        cropState.swapped = false
+        cropState.rotation = 0
+        cropState.flipH = false
+        cropState.levelArmed = false
         cropFitAspect()
         refreshPreviewIfNeeded(force: true)
     }
@@ -112,6 +134,15 @@ extension EditorStore {
         cropState.angle = found.straighten
         cropState.aspect = "Free"
         cropState.swapped = false
+        refreshPreviewIfNeeded(force: true)
+    }
+
+    /// Straighten against the detected horizon only, keeping the pending
+    /// crop rectangle (the reference's Auto Straighten).
+    func autoStraightenCrop() {
+        guard let idx = activeIndex,
+              let found = bridge.detectCrop(index: idx) else { return }
+        cropState.angle = found.straighten
         refreshPreviewIfNeeded(force: true)
     }
 
