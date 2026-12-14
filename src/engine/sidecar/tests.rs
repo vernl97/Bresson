@@ -83,6 +83,13 @@ fn old_sidecars_keep_settings_but_need_a_new_convert() {
 }
 
 #[test]
+fn old_defaults_with_scan_panel_settings_load() {
+    let json = r#"{"last_folder":"/x","scan":{"dpi":1800,"infrared":false}}"#;
+    let d = super::defaults::parse_defaults(json).unwrap();
+    assert_eq!(d.last_folder, Some(PathBuf::from("/x")));
+}
+
+#[test]
 fn defaults_without_projects_load() {
     let d: Defaults = serde_json::from_str(r#"{"last_folder":"/x"}"#).unwrap();
     assert!(d.projects.is_empty());

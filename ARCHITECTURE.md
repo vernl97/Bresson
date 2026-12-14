@@ -23,7 +23,7 @@ functional area:
 ├── AGENTS.md             # Agent working rules and hard constraints
 ├── src/
 │   ├── main.rs           # Headless CLI entry point
-│   ├── cli.rs            # Headless `convert` / `scan-prep` / `synth`
+│   ├── cli.rs            # Headless `convert` / `synth`
 │   ├── engine/           # Pure image processing, no UI (no app/session deps)
 │   │   ├── mod.rs
 │   │   ├── decode/       # RAW/bitmap decode (develop/, geometry/)
@@ -72,11 +72,6 @@ functional area:
 │   ├── NLPStudio/        # App, Bridge/, Editor/, Roll/, Metal/, DesignSystem/
 │   ├── NLPStudioTests/   # Wire-model and Metal-vs-CPU parity tests
 │   └── NLPStudio.xcodeproj
-├── scanners/             # Standalone driver crates, excluded from workspace
-│   ├── opticfilm/        # Plustek OpticFilm driver (GPL-3, byte-parity port)
-│   └── sane/             # SANE bindings (runtime-loaded libsane) + simulated flatbed
-├── attic/                # Parked app-side scanner integration, not built
-│   └── README.md         # Step-by-step resurrection notes and removed hooks
 ├── assets/               # Embedded data: looks.json, fonts, app icons
 ├── crosstalk/            # Embedded film dye crosstalk matrices (NegPy, GPL-3)
 ├── docs/
@@ -92,16 +87,14 @@ functional area:
 Layer rule, enforced by `scripts/check-fast.sh` boundary greps:
 `macos/` → `src/ffi/` → `src/session/` → `src/engine/`; `src/cli.rs` →
 `src/engine/` directly. `src/engine/` must not reference the FFI layer,
-session, CLI, or any GUI crate. `scanners/` must not reference
-`nlp_studio`, and `src/ffi/` must not reference the driver crates while
-scanning is parked.
+session, CLI, or any GUI crate. `src/session/` and `src/ffi/` must not
+reference any GUI shell.
 
 ## 2. High-Level System Diagram
 
 Top-level module boundaries and data flow. Solid arrows are code/data
 dependencies in the running app; the dashed parity arrows require the
-GPU preview shader to match `curve/` + `look/` in the CPU engine; the
-dashed scanner link is parked integration that is not built or linked.
+GPU preview shader to match `curve/` + `look/` in the CPU engine.
 
 ```mermaid
 flowchart LR
@@ -116,8 +109,6 @@ flowchart LR
 
     engine --> sidecars["NLP/*.nlp.json & NLP/roll.json"]
     session --> sidecars
-
-    scanners["scanners/ (opticfilm, sane)"] -. "parked" .-> attic["attic/"]
 ```
 
 Per-frame data flow inside `src/engine/`:
@@ -152,7 +143,7 @@ details.
   dispatch/snapshot entry points, CPU and GPU preview requests, image
   views that borrow handle memory, and the crop/heal/burn tool endpoints.
 - **Boundaries:** Depends on `session` and `engine` only; never on a GUI
-  framework or the parked scanner crates. C strings returned by `*_json`
+  framework. C strings returned by `*_json`
   functions are caller-owned (`nlp_string_free`); borrowed image views stay
   valid until freed, replaced, or the handle is released.
 - **Build:** `cargo build --no-default-features --features ffi` (or
@@ -201,24 +192,10 @@ details.
   - `nlp_studio convert [options] FILES` (`--roll`, `--tone`, `--wb`, `--lut`,
     `--crosstalk`, `--auto-crop`, `--flat`, `--jpg`, `--hdr`, `--long-edge`,
     `--name`, `--out`)
-  - `scan-prep` (gamma-encode linear TIF scans)
   - `synth` (write the modelled ColorChecker negative from `testchart/`)
 - **Boundaries:** Calls `src/engine/` directly (`engine::batch`,
   `engine::export`) without `src/session/` or a display server, and writes
   per-frame sidecars.
-
-### 3.6. Standalone Scanners — `scanners/`
-
-- **Responsibility:** Scanner drivers developed outside the workspace while
-  in-app scanning is parked in `attic/`:
-  - `scanners/opticfilm`: Byte-parity Rust port of `pyopticfilm` for
-    Plustek OpticFilm USB scanners (Genesys GL128 / GL845 / GL843 / GL842
-    ASICs), verified transaction-by-transaction against Python on mock
-    transports.
-  - `scanners/sane`: `libsane` bindings plus a simulated flatbed for tests.
-- **Boundaries:** Excluded from the root Cargo workspace and not linked
-  into `nlp_studio`. Must never reference `nlp_studio`; see
-  [scanners/opticfilm/README.md](scanners/opticfilm/README.md).
 
 ## 4. Data Stores
 
@@ -249,8 +226,8 @@ details.
 - **Type & Location:** JSON in `dirs::config_dir()/nlp-studio/` (override
   with `$NLP_CONFIG_DIR`).
 - **Schema:** `sidecar::Defaults` stores last folder, Projects list, default
-  `Settings` and export settings, user export presets, manual-convert flag,
-  and `ScanDefaults` for the parked Scan panel (still round-trips).
+  `Settings` and export settings, user export presets, and the
+  manual-convert flag.
 
 ### 4.4. Caches
 
@@ -281,13 +258,11 @@ details.
 | **macOS UI shell** | SwiftUI + AppKit (Xcode project in `macos/`) | Native windows, file pickers, menus, and the roll/editor UI; links the Rust staticlib and calls the C ABI in `src/ffi/`. |
 | **RAW decoding** | `rawler = 0.8` | Decodes camera RAWs (Bayer/X-Trans CFA, camera colour matrices, EXIF), LinearRaw scanner DNGs, and X-Trans Markesteijn demosaic. |
 | **GPU preview** | Metal (`macos/NLPStudio/Metal/`) | `Preview.metal` renders the editor preview from session `gpudata` (curve LUTs, dodge & burn, look, output); falls back to CPU rendering if Metal is unavailable. |
-| **OpticFilm USB driver** *(standalone)* | `nusb` | Direct USB Genesys ASIC transport (no `libusb`) in `scanners/opticfilm`. Not linked into `nlp_studio`. |
-| **SANE driver** *(standalone)* | `libloading` (`libsane`) | Runtime-loaded `libsane` in `scanners/sane`. Initialised once per process under a single lock and never unloaded (`sane_exit` must never be called due to a `dll` backend thread-exit crash). |
 
 ## 6. Deployment & Infrastructure
 
 - **Runtime model:** Offline-only native desktop app (SwiftUI + Metal) and
-  a headless CLI (`nlp_studio [convert|scan-prep|synth]`). No cloud
+  a headless CLI (`nlp_studio [convert|synth]`). No cloud
   services, accounts, network dependencies in `Cargo.toml`, or telemetry.
 - **Build & macOS packaging:**
   ```bash
@@ -300,9 +275,8 @@ details.
   `xcodebuild`, applies the icon/version and Developer ID (or ad-hoc)
   signature, and writes the drag-to-Applications DMG.
 - **CI & diagnostics:** No hosted CI pipeline; `scripts/check-fast.sh` is
-  the local quality gate. Production diagnostics are local UI toasts,
-  `chart_quality`/`scan_check` harnesses, and OpticFilm trace JSONs in
-  standalone tests.
+  the local quality gate. Production diagnostics are local UI toasts and
+  the `chart_quality`/`scan_check` harnesses.
 
 ## 7. Architectural Invariants & Security
 
@@ -314,9 +288,8 @@ encryption at rest, safety is enforced via structural invariants and
 1. **Module boundaries & 400-line file ratchet:** `scripts/check-fast.sh`
    enforces import greps (`src/engine` cannot reference `crate::app`,
    `crate::session`, `crate::cli`, `eframe`, or `egui`; `src/session` and
-   `src/ffi` cannot reference `crate::app`, `eframe`, or `egui`; `src/ffi`
-   cannot reference `opticfilm`/`sane`; `scanners/` cannot reference
-   `nlp_studio`) and a **400-line limit** on production files under `src/`
+   `src/ffi` cannot reference `crate::app`, `eframe`, or `egui`) and a
+   **400-line limit** on production files under `src/`
    (tests and the `scan_check`/`perf_bench` harnesses are exempt).
 2. **Analysis & sidecar invalidation:** Any new `Settings` field affecting
    analysis must be included in `AnalysisKey` (with `#[serde(default)]` on
@@ -333,10 +306,9 @@ encryption at rest, safety is enforced via structural invariants and
    change in `curve/` or `look/` must also land in
    `macos/NLPStudio/Metal/Preview.metal` (`MetalParityTests.swift` guards
    parity).
-5. **GPL-3 licence isolation:** `scanners/opticfilm` (port of `pyopticfilm`)
-   and `crosstalk/*.toml` (from `NegPy`) are GPL-3. Keep `opticfilm`
-   excluded from the workspace/app binary and do not redistribute
-   `crosstalk/` matrices under another licence.
+5. **GPL-3 licence isolation:** `crosstalk/*.toml` (from `NegPy`) is
+   GPL-3. Do not redistribute the `crosstalk/` matrices under another
+   licence.
 
 ## 8. Development & Testing Environment
 
@@ -344,7 +316,7 @@ Local setup requires a recent stable Rust toolchain (<https://rustup.rs>):
 
 ```bash
 cargo build --release                    # CLI -> target/release/nlp_studio
-cargo run --release -- help              # CLI help (convert / scan-prep / synth)
+cargo run --release -- help              # CLI help (convert / synth)
 scripts/build-rust-ffi.sh release        # staticlib for the SwiftUI app
 open macos/NLPStudio.xcodeproj           # build/run the macOS app in Xcode
 scripts/check-fast.sh                    # fmt + clippy (-D warnings) + boundaries + 400-line check + golden tests (~4s warm)
@@ -359,30 +331,14 @@ cargo test --release                                               # engine + se
 cargo test --release chart_quality -- --nocapture                  # print chart metrics
 cargo test --quiet -- chart_quality sidecar::tests settings::tests # check-fast golden test set
 cargo test --no-default-features --features ffi --quiet ffi::tests # FFI contract tests
-cargo test --manifest-path scanners/opticfilm/Cargo.toml --quiet   # standalone OpticFilm parity tests
-cargo test --manifest-path scanners/sane/Cargo.toml --quiet        # standalone SANE tests (simulated flatbed)
 xcodebuild test -project macos/NLPStudio.xcodeproj -scheme NLPStudio # wire + Metal parity tests
 ```
 
-Ignored tests requiring fixtures or hardware: real-scan checks in
-`src/engine/scan_check.rs` and real-hardware SANE tests in
-`scanners/sane/tests/`. Always run `scripts/check-fast.sh` before
-committing.
+Ignored tests requiring real scans live in `src/engine/scan_check.rs`.
+Always run `scripts/check-fast.sh` before committing.
 
 ## 9. Future Considerations / Roadmap
 
-- **Re-integrate parked scanning (`attic/`):** App-side scanner files
-  (`attic/scanner.rs`, `attic/scan_panel.rs`, `attic/scan_dng.rs`) are
-  preserved unbuilt while `sidecar::Defaults.scan` (`ScanDefaults`) and
-  scan-source settings (VueScan/SilverFast/TIF) remain active. See
-  [attic/README.md](attic/README.md) for the exact git-history hooks and
-  workspace steps required to restore in-app scanning.
-- **Real-hardware driver validation:** `scanners/opticfilm` passes mock
-  byte-parity tests against `pyopticfilm` and `scanners/sane` passes mock
-  and `libsane` `test`-backend checks, but neither has run against physical
-  hardware yet. Validate OpticFilm in order (`status` → `lamp` → small
-  `scan --area` → full frames, including 7600i v1 queued bulk reads) and
-  test SANE on real hardware before restoring `attic/`.
 - **GPU preview parity & conversion quality:** Keep
   `macos/NLPStudio/Metal/Preview.metal` in step with `curve/` + `look/`,
   verify colour changes against real scans via `scan_check`, and only
@@ -393,7 +349,7 @@ committing.
 - **Project Name:** Bresson (NLP Studio; binary crate `nlp_studio`)
 - **Repository URL:** <https://github.com/vernl97/Bresson.git>
 - **Maintainers:** Bresson maintainers (`vernl97`)
-- **Last Updated:** 2026-12-13
+- **Last Updated:** 2026-12-14
 
 ## 11. Glossary & Acronyms
 
@@ -432,9 +388,3 @@ committing.
   Bayer RAW files (`src/engine/demosaic/`): direction from vertical/
   horizontal activity, ratio-corrected green, colour-difference red/blue.
   Proxies instead bin the CFA; X-Trans uses `rawler`'s Markesteijn pass.
-- **OpticFilm:** Plustek's line of USB film scanners (Genesys GL128, GL845,
-  GL843, GL842 ASICs). The driver in `scanners/opticfilm` is a byte-parity
-  Rust port of pyopticfilm.
-- **SANE:** “Scanner Access Now Easy” — the cross-platform scanner API.
-  `scanners/sane` loads `libsane` at runtime and also provides a simulated
-  flatbed for hardware-free tests.

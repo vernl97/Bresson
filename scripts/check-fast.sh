@@ -4,8 +4,6 @@
 # Failing: first failing step only, filtered to file locations / assertion diffs.
 # clippy --workspace --all-targets already performs full rustc
 # typechecking on all targets, so there is no separate check step.
-# Driver crates are excluded from the workspace (see attic/README.md);
-# test them standalone via --manifest-path scanners/<crate>/Cargo.toml.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -15,8 +13,8 @@ START=$SECONDS
 
 fail() { # $1 = step name
   echo "FAIL $1"
-  grep -E '(^error|^warning|Diff in| --> |FAILED|panicked at|assertion|left:|right:|diff|^src/[^:]+:[0-9]+:|^scanners/[^:]+:[0-9]+:)' "$LOG" | head -60
-  grep -qE '(^error|FAILED|^src/[^:]+:[0-9]+:|^scanners/[^:]+:[0-9]+:)' "$LOG" || tail -20 "$LOG"
+  grep -E '(^error|^warning|Diff in| --> |FAILED|panicked at|assertion|left:|right:|diff|^src/[^:]+:[0-9]+:)' "$LOG" | head -60
+  grep -qE '(^error|FAILED|^src/[^:]+:[0-9]+:)' "$LOG" || tail -20 "$LOG"
   exit 1
 }
 
@@ -32,8 +30,8 @@ step clippy cargo clippy --workspace --all-targets --quiet -- -D warnings
 
 # Architecture boundaries grep cannot enforce via types (single binary crate):
 # engine is pure image processing; session is UI-free application logic;
-# the FFI layer must not reach into a removed in-tree GUI;
-# scanner crates never depend on the app. Each rule prints offending hits.
+# the FFI layer must not reach into a removed in-tree GUI.
+# Each rule prints offending hits.
 forbidden() { # $1 = label, $2 = forbidden pattern, rest = paths to grep
   local label=$1 pattern=$2; shift 2
   local hits status=0
@@ -54,8 +52,7 @@ boundaries() {
   local rc=0
   forbidden 'src/engine'                                'crate::app|crate::session|crate::cli|eframe|egui' src/engine || rc=1
   forbidden 'src/session'                               'crate::app|eframe|egui'                              src/session || rc=1
-  forbidden 'scanners/opticfilm/src scanners/sane/src'  'nlp_studio'                                         scanners/opticfilm/src scanners/sane/src || rc=1
-  forbidden 'src/ffi'                                   'crate::app|eframe|egui|opticfilm|sane'               src/ffi || rc=1
+  forbidden 'src/ffi'                                   'crate::app|eframe|egui'                              src/ffi || rc=1
   # File-size ratchet: production files stay <= 400 lines (tests and the
   # standalone engine harnesses scan_check/perf_bench are exempt).
   local file lines

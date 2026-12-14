@@ -1,5 +1,5 @@
-//! Saved defaults and roll info: the last folder and export presets, the
-//! scanner defaults, and each roll's `NLP/roll.json`.
+//! Saved defaults and roll info: the last folder and export presets, and
+//! each roll's `NLP/roll.json`.
 
 use std::path::{Path, PathBuf};
 
@@ -23,35 +23,6 @@ pub struct Defaults {
     pub projects: Vec<PathBuf>,
     /// Convert frames only when asked, instead of as they load.
     pub manual_convert: bool,
-    /// The Scan panel's last choices.
-    pub scan: ScanDefaults,
-}
-
-/// Scan settings the Scan panel remembers between sessions.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ScanDefaults {
-    pub dpi: i64,
-    pub infrared: bool,
-    pub multi_exposure: bool,
-    pub passes: i64,
-    /// Scanners (by panel key) whose 16-bit data has a tone curve applied.
-    pub gamma_encoded: std::collections::BTreeSet<String>,
-    /// The source picked per flatbed scanner (by panel key).
-    pub source: std::collections::BTreeMap<String, String>,
-}
-
-impl Default for ScanDefaults {
-    fn default() -> Self {
-        Self {
-            dpi: 3600,
-            infrared: true,
-            multi_exposure: false,
-            passes: 1,
-            gamma_encoded: Default::default(),
-            source: Default::default(),
-        }
-    }
 }
 
 /// Move `dir` to the front of the Projects list.

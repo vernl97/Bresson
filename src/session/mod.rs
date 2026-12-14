@@ -315,7 +315,7 @@ impl Session {
         if self.view == View::Editor {
             return Screen::Editor;
         }
-        // An open roll shows its (maybe still empty) grid, so its Scan button is reachable.
+        // An open roll shows its (maybe still empty) grid.
         let open_roll = self.folder.is_some() && !self.single_mode && !self.roll.projects_open;
         if !self.frames.is_empty() || open_roll {
             Screen::Roll

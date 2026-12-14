@@ -64,13 +64,6 @@ lcov.info
 /book
 /docs/book
 
-# Local Python reference checkout (fixture generation only; see AGENTS.md)
-/scanners/pyopticfilm/
-
-# Standalone driver crates (excluded from the workspace): lockfiles are local
-/scanners/opticfilm/Cargo.lock
-/scanners/sane/Cargo.lock
-
 # Lock file for libraries (uncomment for library crates, keep committed for binaries)
 # Cargo.lock
 

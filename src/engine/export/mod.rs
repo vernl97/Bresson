@@ -1,10 +1,8 @@
-//! Positive copies (NLPExportServiceProviderV3.lua / ExifV3.lua) and the
-//! TIF Scan Prep utility (GammaUtilityV3.lua).
+//! Positive copies (NLPExportServiceProviderV3.lua / ExifV3.lua).
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use rayon::prelude::*;
 
 use super::color;
 use super::decode;
@@ -250,56 +248,3 @@ fn description(meta: &FilmMetadata) -> String {
 }
 
 // ---- EXIF ------------------------------------------------------------------------
-
-// ---- TIF Scan Prep -------------------------------------------------------------------
-
-/// Normalise a linear (gamma 1.0) flatbed scan: level each channel to its
-/// maximum and re-encode with gamma 2.2. Writes `<stem>-prepped.tif` and returns it.
-pub fn tif_scan_prep(path: &Path) -> Result<PathBuf> {
-    let img = image::ImageReader::open(path)?
-        .with_guessed_format()?
-        .decode()
-        .with_context(|| format!("decode {}", path.display()))?;
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    let rgb = img.into_rgb32f().into_raw();
-    // The brightest sample per channel (the film base) sets the white point.
-    let max = rgb
-        .par_chunks_exact(3)
-        .fold(
-            || [1e-6f32; 3],
-            |mut m, p| {
-                for (m, &v) in m.iter_mut().zip(p) {
-                    *m = m.max(v);
-                }
-                m
-            },
-        )
-        .reduce(
-            || [1e-6f32; 3],
-            |a, b| [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])],
-        );
-    let px: Vec<[f32; 3]> = rgb
-        .par_chunks_exact(3)
-        .map(|p| [0, 1, 2].map(|c| (p[c] / max[c]).clamp(0.0, 1.0).powf(1.0 / 2.2)))
-        .collect();
-    drop(rgb);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("scan");
-    let out = path.with_file_name(format!("{stem}-prepped.tif"));
-    let icc = color::make_icc(
-        "Gamma 2.2 sRGB primaries (NLP Studio)",
-        &color::SRGB,
-        color::Trc::Gamma(2.2),
-    );
-    write_tiff(
-        &out,
-        w,
-        h,
-        &px,
-        true,
-        true,
-        &icc,
-        &FilmMetadata::default(),
-        &decode::SourceInfo::default(),
-    )?;
-    Ok(out)
-}

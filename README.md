@@ -15,7 +15,7 @@ Film photographers digitise rolls, not single images. Generic photo editors trea
 - **Density-based conversion.** A scan becomes per-channel density above the film base, and that density is printed onto a paper curve, the way a lab print is made. Neutrals stay neutral from shadows to highlights; the film's crossover and dye crosstalk are modelled rather than fought with sliders.
 - **Roll-aware.** Frames are analysed together. *Lab* mode gives each frame its own colour and density, like a lab scanner. *Darkroom* mode prints the whole roll at one setting. Roll info (film stock, ISO, push/pull, lab, developer) is shared across frames and ends up in EXIF and file names.
 - **Automatic frame prep.** Film rebate and holder are detected and trimmed; frames are cropped and straightened for you. Unconverted frames convert automatically when a folder opens.
-- **Scanning, parked for now.** In-app scanning from Plustek OpticFilm scanners and SANE flatbeds is parked in `attic/` while the driver crates in `scanners/` are developed separately. Converting existing scanner output works as usual.
+- **Existing scan files welcome.** Scanner-produced files — VueScan/SilverFast DNGs, linear TIFFs — open, convert and join rolls as usual. In-app scanner control is not part of this app; the Plustek OpticFilm driver lives in its own repository.
 - **Non-destructive and open.** Settings go to `NLP/<file>.nlp.json`, roll metadata to `NLP/roll.json`.
 
 ## Tour
@@ -36,10 +36,6 @@ Tools: **Crop & Straighten** (aspect lock, level line, auto frame detection), **
 
 ![The editor](docs/images/editor.png)
 
-### Scanning (parked)
-
-In-app scanning is parked: the scan panel and its worker thread are preserved in `attic/` (not built), and the OpticFilm and SANE driver crates are excluded from the workspace so they can be developed and tested standalone (see Tests below, and `attic/README.md` for re-integration). Scanner-produced files — VueScan/SilverFast DNGs, linear TIFFs — still open, convert and join rolls exactly as before.
-
 ### Export
 
 Positives as TIFF (8/16-bit) or JPEG in sRGB, AdobeRGB or ProPhoto, with an embedded ICC profile and EXIF, optional HDR gain-map JPEGs, presets, size limits and a file-name template. A contact sheet JPEG of a roll is one click.
@@ -52,7 +48,7 @@ You need a recent stable [Rust toolchain](https://rustup.rs) and Xcode.
 scripts/build-rust-ffi.sh                # build libnlp_studio.a
 open macos/NLPStudio.xcodeproj           # build and run the app in Xcode
 
-cargo run --release -- help              # CLI help (convert / scan-prep / synth)
+cargo run --release -- help              # CLI help (convert / synth)
 ```
 
 ## Command line
@@ -61,7 +57,6 @@ cargo run --release -- help              # CLI help (convert / scan-prep / synth
 cargo run --release -- convert [--roll] [--roll-process NAME] [--tone NAME] [--wb NAME] \
     [--lut NAME] [--auto-crop] [--aspect NAME] [--flat FILE] [--jpg] [--hdr] \
     [--long-edge PX] [--name TEMPLATE] [--out DIR] FILES
-cargo run --release -- scan-prep FILES     # gamma-encode linear TIF scans
 cargo run --release -- synth [out.tif] [ev]  # write the modelled ColorChecker negative
 ```
 
@@ -88,10 +83,7 @@ Conversion quality is measured on a physically modelled ColorChecker negative (`
 | `src/session/` | UI-free application state, roll/sidecar management, background jobs, export orchestration |
 | `src/ffi/` | C ABI over the session for the macOS app (dispatch, preview, tools) |
 | `macos/` | SwiftUI + Metal macOS app (Xcode project, bridges the FFI staticlib) |
-| `src/cli.rs` | The `convert`, `scan-prep` and `synth` commands |
-| `scanners/opticfilm` | Plustek OpticFilm driver: a parity-tested Rust port of pyopticfilm (GPL-3); standalone, excluded from the workspace |
-| `scanners/sane` | SANE bindings (libsane loaded at runtime) and a simulated flatbed; standalone, excluded from the workspace |
-| `attic/` | Parked app-side scanner integration (scan panel and worker), not built |
+| `src/cli.rs` | The `convert` and `synth` commands |
 | `crosstalk/` | Film dye crosstalk matrices (see its README) |
 | `docs/` | Engine documentation ([docs/conversion-engine.md](docs/conversion-engine.md)) |
 | `ARCHITECTURE.md` | Canonical architecture reference (structure, data stores, packaging, roadmap) |
@@ -103,11 +95,9 @@ For the full layout and how the pieces fit together, see [ARCHITECTURE.md](ARCHI
 ```bash
 cargo test --release                        # engine + session + FFI, including conversion quality metrics
 cargo test --release chart_quality -- --nocapture
-cargo test --manifest-path scanners/opticfilm/Cargo.toml --release  # driver parity with pyopticfilm (standalone)
-cargo test --manifest-path scanners/sane/Cargo.toml --release       # SANE layer against its simulated flatbed (standalone)
 xcodebuild test -project macos/NLPStudio.xcodeproj -scheme NLPStudio  # Swift wire models + Metal parity
 ```
 
 ## Status and licence
 
-The driver crates are developed standalone, excluded from the workspace; their in-app scanning integration is parked in `attic/`. Scanning was validated against mock and simulated scanners (and real libsane's `test` backend) but has not yet run on real hardware. The OpticFilm driver crate is GPL-3 (the app does not currently link it). Film crosstalk data comes from NegPy (GPL-3, personal use).
+In-app scanning has been removed; the Plustek OpticFilm driver lives in its own repository. Converting existing scanner output (VueScan/SilverFast DNGs, linear TIFFs) works as before. Film crosstalk data comes from NegPy (GPL-3, personal use).

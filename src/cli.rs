@@ -19,7 +19,6 @@ const HELP: &str = "NLP Studio — negative conversion
 USAGE:
   nlp_studio help                     Show this help
   nlp_studio convert [options] FILES  Convert negatives and write positive copies
-  nlp_studio scan-prep FILES          Level + gamma 2.2 encode linear TIF scans
   nlp_studio synth [OUT] [EV]         Write the modelled ColorChecker negative
 
 CONVERT OPTIONS:
@@ -76,12 +75,6 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let cmd = it.next().unwrap_or_default();
     match cmd.as_str() {
         "convert" => convert(it.collect()),
-        "scan-prep" => {
-            for f in it {
-                println!("{}", export::tif_scan_prep(Path::new(&f))?.display());
-            }
-            Ok(())
-        }
         "synth" => {
             let out = it.next().unwrap_or_else(|| "synthetic-negative.tif".into());
             synth_negative(

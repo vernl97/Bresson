@@ -2,9 +2,6 @@
 # Keep .ignore, .rgignore, .claudeignore, .cursorignore in sync.
 target/
 Cargo.lock
-scanners/opticfilm/src/device/generated.rs
-scanners/opticfilm/src/device/data/
-scanners/opticfilm/tests/fixtures/
 docs/images/
 *.png
 *.jpg
@@ -23,8 +20,6 @@ tarpaulin-report.html
 lcov.info
 cobertura.xml
 *.log
-attic/
-scanners/pyopticfilm/
 .git/
 /dist/
 *.dmg

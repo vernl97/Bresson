@@ -156,8 +156,8 @@ fn density_matrix(s: &Settings) -> [[f32; 3]; 3] {
 
 /// The scan source implied by a file: demosaiced (LinearRaw) DNGs and
 /// files written by scanner software are VueScan / SilverFast DNGs, other
-/// raw files digital camera captures, bitmaps TIF scans except the app's own
-/// scans (`opticfilm` Software tag), which are linear.
+/// raw files digital camera captures, bitmaps TIF scans except those written
+/// by the OpticFilm driver (`opticfilm` Software tag), which are linear.
 pub fn detect_source(src: &SourceImage) -> crate::engine::settings::Source {
     use crate::engine::settings::Source;
     let sw = src.info.software.to_ascii_lowercase();
