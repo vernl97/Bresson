@@ -28,13 +28,6 @@ struct EditorToolbarContent: ToolbarContent {
                 .help("Toggle Filmstrip Sidebar (F)")
             }
 
-            Button {
-                store.openPanel()
-            } label: {
-                Label("Open", systemImage: "folder")
-            }
-            .help("Open Photos or Folder (⌘O)")
-
             if inRollView {
                 Button {
                     store.showFilmSheet = true
