@@ -1,15 +1,13 @@
 import SwiftUI
 
-/// Floating Liquid Glass action bar over the roll grid. Hidden until
-/// frames are selected or background conversion/export work is running.
+/// Floating Liquid Glass progress bar over the roll grid. Hidden until
+/// background conversion/export work is running.
 /// Every control is a plain button with a subtle hover surface so no
 /// glass is stacked on the capsule itself.
 struct RollBottomBarView: View {
     @Bindable var store: EditorStore
 
     private let progressWidth: CGFloat = 84
-
-    private var selected: [Int] { store.roll?.selected ?? [] }
 
     private var showAutoProgress: Bool {
         (store.roll?.auto_busy ?? false) || (store.roll?.auto_progress.running ?? false)
@@ -20,14 +18,8 @@ struct RollBottomBarView: View {
     }
 
     var body: some View {
-        if !selected.isEmpty || showAutoProgress || showExportProgress {
+        if showAutoProgress || showExportProgress {
             HStack(spacing: Spacing.xs) {
-                if !selected.isEmpty {
-                    selectionSection
-                }
-                if !selected.isEmpty && (showAutoProgress || showExportProgress) {
-                    divider
-                }
                 if showAutoProgress {
                     autoSection
                 }
@@ -47,41 +39,7 @@ struct RollBottomBarView: View {
                 y: EditorMetrics.toastShadowYOffset
             )
             .transition(.move(edge: .bottom).combined(with: .opacity))
-            .animation(EditorAnimation.panelSpring, value: selected)
             .accessibilityIdentifier("roll-bottom-bar")
-        }
-    }
-
-    // MARK: - Selection
-
-    private var selectionSection: some View {
-        HStack(spacing: Spacing.xxs) {
-            Text("\(selected.count) selected")
-                .appText(.controlLabel)
-                .foregroundStyle(EditorColor.foregroundPrimary)
-                .lineLimit(1)
-                .padding(.horizontal, Spacing.s)
-
-            divider
-
-            RollBarIconButton(symbol: "flag", help: "Pick") {
-                store.flagSelection(.pick)
-            }
-            RollBarIconButton(symbol: "rotate.left", help: "Rotate Left") {
-                store.rotateSelection(clockwise: false)
-            }
-            RollBarIconButton(symbol: "rotate.right", help: "Rotate Right") {
-                store.rotateSelection(clockwise: true)
-            }
-            RollBarIconButton(symbol: "wand.and.stars", help: "Convert") {
-                store.openConvertFor(selected)
-            }
-            RollBarIconButton(symbol: "square.and.arrow.up", help: "Export") {
-                store.openExportFor(selected)
-            }
-            RollBarIconButton(symbol: "xmark", help: "Deselect") {
-                store.clearSelection()
-            }
         }
     }
 
