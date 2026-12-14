@@ -1,5 +1,6 @@
 import Metal
 import MetalKit
+import QuartzCore
 import SwiftUI
 
 /// SwiftUI host for the Metal editor preview (`MTKView`, paused/on-demand).
@@ -17,6 +18,7 @@ public struct MetalPreviewView: NSViewRepresentable {
     public var splitPosition: Float?
     public var overlay: MetalRgbaOverlayInput?
     public var imageRect: CGRect = .zero
+    public var straightenDegrees: Float = 0
     /// Inject a shared renderer (e.g. for `renderOffscreen` parity tests).
     public var renderer: MetalPreviewRenderer?
 
@@ -24,11 +26,12 @@ public struct MetalPreviewView: NSViewRepresentable {
                 local: MetalLocalInput? = nil, beforeView: MetalViewInput? = nil,
                 beforeLocal: MetalLocalInput? = nil, splitPosition: Float? = nil,
                 overlay: MetalRgbaOverlayInput? = nil, imageRect: CGRect = .zero,
-                renderer: MetalPreviewRenderer? = nil) {
+                straightenDegrees: Float = 0, renderer: MetalPreviewRenderer? = nil) {
         self.neg = neg; self.view = view; self.local = local
         self.beforeView = beforeView; self.beforeLocal = beforeLocal
         self.splitPosition = splitPosition; self.overlay = overlay
-        self.imageRect = imageRect; self.renderer = renderer
+        self.imageRect = imageRect; self.straightenDegrees = straightenDegrees
+        self.renderer = renderer
     }
 
     public final class Coordinator: NSObject {
@@ -84,14 +87,17 @@ public struct MetalPreviewView: NSViewRepresentable {
         mtk.autoresizingMask = [.width, .height]
         mtk.wantsLayer = true
         mtk.layer?.backgroundColor = Self.canvasLayerColor
+        (mtk.layer as? CAMetalLayer)?.presentsWithTransaction = true
         return mtk
     }
 
     public func updateNSView(_ nsView: MTKView, context: Context) {
+        (nsView.layer as? CAMetalLayer)?.presentsWithTransaction = true
         let renderer = context.coordinator.renderer
         renderer.mainNeg = neg; renderer.mainView = view; renderer.mainLocal = local
         renderer.beforeView = beforeView; renderer.beforeLocal = beforeLocal
         renderer.splitPosition = splitPosition; renderer.overlay = overlay
+        renderer.straightenDegrees = straightenDegrees
         // Convert bounds points (top-left, y down) to drawable pixels.
         let bounds = nsView.bounds
         let drawable = nsView.drawableSize
@@ -101,6 +107,7 @@ public struct MetalPreviewView: NSViewRepresentable {
             : (nsView.window?.backingScaleFactor ?? 2)
         renderer.imageRect = CGRect(x: imageRect.minX * scaleX, y: imageRect.minY * scaleY,
                                     width: imageRect.width * scaleX, height: imageRect.height * scaleY)
+        renderer.imageRectPoints = imageRect
         if drawable.width > 0, drawable.height > 0 {
             renderer.clipRect = CGRect(origin: .zero, size: drawable)
         }

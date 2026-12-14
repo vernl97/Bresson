@@ -1,5 +1,6 @@
 import Metal
 import MetalKit
+import QuartzCore
 
 /// RGBA32F negative densities, row-major top-to-bottom (Rust `NegData`).
 public struct MetalNegInput: Sendable {
@@ -58,6 +59,9 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
     /// Nil = no split; otherwise 0...1 (`split_pos`, clamped 0.02...0.98 upstream).
     public var splitPosition: Float?; public var overlay: MetalRgbaOverlayInput?
     public var imageRect: CGRect = .zero; public var clipRect: CGRect = .zero
+    /// Image rect in view points (top-left origin); converted to pixels at draw time.
+    public var imageRectPoints: CGRect?
+    public var straightenDegrees: Float = 0
 
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         self.device = device; self.queue = device?.makeCommandQueue(); self.library = device.flatMap(Self.loadLibrary)
@@ -136,7 +140,7 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
         if s.paramsBuffer == nil { s.paramsBuffer = device.makeBuffer(length: MemoryLayout<Params>.size, options: .storageModeShared); s.paramsBuffer?.label = "preview params" }
         func row(_ i: Int, _ fb: SIMD4<Float>) -> SIMD4<Float> { view.out.indices.contains(i) ? view.out[i] : fb }
         var params = Params(uv: uv, out0: row(0, SIMD4(1, 0, 0, 0)), out1: row(1, SIMD4(0, 1, 0, 0)), out2: row(2, SIMD4(0, 0, 1, 0)), look: view.look,
-                            lut: SIMD4(view.lutMin, view.lutMax, view.lutSize, linearTarget ? 1 : 0), size: SIMD4(Float(neg.width), Float(neg.height), view.localK, 0))
+                            lut: SIMD4(view.lutMin, view.lutMax, view.lutSize, linearTarget ? 1 : 0), size: SIMD4(Float(neg.width), Float(neg.height), view.localK, straightenDegrees))
         withUnsafeBytes(of: &params) { raw in if let b = raw.baseAddress { s.paramsBuffer?.contents().copyMemory(from: b, byteCount: raw.count) } }
         pruneUnusedCaches()
     }
@@ -211,7 +215,15 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
               let cmd = queue.makeCommandBuffer(), let pass = cmd.makeRenderCommandEncoder(descriptor: desc) else { return }
         cmd.label = "preview"
         let format = desc.colorAttachments[0].texture?.pixelFormat ?? view.colorPixelFormat
-        let clip = (clipRect.width > 0 && clipRect.height > 0) ? clipRect : CGRect(origin: .zero, size: view.drawableSize)
+        var clip = (clipRect.width > 0 && clipRect.height > 0) ? clipRect : CGRect(origin: .zero, size: view.drawableSize)
+        var imageRect = self.imageRect
+        // Resize can reach draw before updateNSView refreshes the cached pixel
+        // rects; re-derive them from the live bounds so the photo fills the new size.
+        if let pts = imageRectPoints, view.bounds.width > 0, view.bounds.height > 0 {
+            let sx = view.drawableSize.width / view.bounds.width, sy = view.drawableSize.height / view.bounds.height
+            imageRect = CGRect(x: pts.minX * sx, y: pts.minY * sy, width: pts.width * sx, height: pts.height * sy)
+            clip = CGRect(origin: .zero, size: view.drawableSize)
+        }
         if let neg = mainNeg, let mainView {
             encodePreview(slot: 0, neg: neg, view: mainView, local: mainLocal, part: SIMD4(0, 0, 1, 1),
                           rect: imageRect, clip: clip, drawableSize: view.drawableSize, in: pass, format: format)
@@ -223,7 +235,15 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
             }
             if let overlay { encodeOverlay(overlay, rect: imageRect, clip: clip, drawableSize: view.drawableSize, in: pass, format: format) }
         }
-        pass.endEncoding(); cmd.present(drawable); cmd.commit()
+        pass.endEncoding()
+        if (view.layer as? CAMetalLayer)?.presentsWithTransaction == true {
+            cmd.commit()
+            cmd.waitUntilScheduled()
+            drawable.present()
+        } else {
+            cmd.present(drawable)
+            cmd.commit()
+        }
     }
 
     // MARK: Offscreen parity renders
