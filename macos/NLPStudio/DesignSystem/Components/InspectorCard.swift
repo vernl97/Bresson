@@ -53,8 +53,8 @@ struct InspectorCard<Content: View>: View {
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, Spacing.m)
-        .padding(.vertical, Spacing.m)
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.l)
         .background {
             RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                 .fill(EditorColor.cardBackground)

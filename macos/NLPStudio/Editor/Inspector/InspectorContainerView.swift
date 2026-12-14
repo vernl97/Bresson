@@ -29,9 +29,9 @@ struct InspectorContainerView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .top)
                 }
-                .padding(.horizontal, Spacing.m)
-                .padding(.top, Spacing.m)
-                .padding(.bottom, Spacing.m)
+                .padding(.horizontal, Spacing.l)
+                .padding(.top, Spacing.l)
+                .padding(.bottom, Spacing.l)
                 .frame(width: EditorMetrics.inspectorWidth, alignment: .top)
             }
             .scrollIndicators(.hidden)
@@ -79,7 +79,7 @@ struct InspectorContainerView: View {
                 .appText(.caption)
                 .foregroundStyle(EditorColor.foregroundTertiary)
                 .multilineTextAlignment(.center)
-                .padding(Spacing.m)
+                .padding(Spacing.l)
         }
     }
 
@@ -153,12 +153,12 @@ struct InspectorContainerView: View {
                 }
             }
             .frame(minHeight: EditorMetrics.iconButtonDiameter)
-            .padding(.horizontal, Spacing.m)
-            .padding(.top, Spacing.m)
+            .padding(.horizontal, Spacing.l)
+            .padding(.top, Spacing.l)
             .padding(.bottom, Spacing.s)
 
             hairline
-                .padding(.horizontal, Spacing.m)
+                .padding(.horizontal, Spacing.l)
         }
     }
 
@@ -223,8 +223,8 @@ struct InspectorContainerView: View {
                 .accessibilityIdentifier("crop-apply")
             }
         }
-        .padding(.horizontal, Spacing.m)
-        .padding(.vertical, Spacing.m)
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.l)
     }
 
     @ViewBuilder
@@ -304,7 +304,7 @@ struct InspectorContainerView: View {
             .help("Reset all edits to the defaults (Undo brings them back)")
             .accessibilityIdentifier("inspector-reset-all")
         }
-        .padding(.horizontal, Spacing.m)
-        .padding(.vertical, Spacing.m)
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.l)
     }
 }
