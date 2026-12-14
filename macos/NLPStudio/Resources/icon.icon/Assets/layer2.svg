@@ -1,0 +1,16 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="filmGrad" x1="330" y1="248" x2="330" y2="776" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F29F58"/>
+      <stop offset="50%" stop-color="#C96A2B"/>
+      <stop offset="100%" stop-color="#9E4A18"/>
+    </linearGradient>
+  </defs>
+  <!-- Left vertical filmstrip with 3 rounded sprocket cutouts -->
+  <path fill-rule="evenodd" clip-rule="evenodd" d="
+    M270 298 C270 270 292 248 320 248 H344 C372 248 394 270 394 298 V752 C394 765 383 776 370 776 H294 C281 776 270 765 270 752 V298 Z
+    M306 334 C306 326 312 320 320 320 H344 C352 320 358 326 358 334 V366 C358 374 352 380 344 380 H320 C312 380 306 374 306 366 V334 Z
+    M306 496 C306 488 312 482 320 482 H344 C352 482 358 488 358 496 V528 C358 536 352 542 344 542 H320 C312 542 306 536 306 528 V496 Z
+    M306 658 C306 650 312 644 320 644 H344 C352 644 358 650 358 658 V690 C358 698 352 704 344 704 H320 C312 704 306 698 306 690 V658 Z
+  " fill="url(#filmGrad)"/>
+</svg>

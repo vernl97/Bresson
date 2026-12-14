@@ -1,0 +1,12 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="diagGrad" x1="280" y1="260" x2="740" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D97736"/>
+      <stop offset="45%" stop-color="#68B8C8"/>
+      <stop offset="80%" stop-color="#D96BB8"/>
+      <stop offset="100%" stop-color="#E5B567"/>
+    </linearGradient>
+  </defs>
+  <!-- Diagonal folded segment -->
+  <path d="M270 296 C270 264 294 248 332 248 C362 248 384 264 404 292 L742 718 C754 734 744 776 700 776 C666 776 644 760 624 734 L286 308 C275 294 270 308 270 296 Z" fill="url(#diagGrad)"/>
+</svg>
