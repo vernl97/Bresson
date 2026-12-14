@@ -43,7 +43,7 @@ struct CropOverlayView: View {
 
     var body: some View {
         ZStack {
-            Canvas { ctx, _ in draw(in: &ctx) }
+            Canvas { ctx, size in draw(in: &ctx, canvasSize: size) }
             Color.clear.contentShape(Rectangle())
                 .gesture(dragGesture)
                 .onContinuousHover { updateCursor($0) }
@@ -53,12 +53,13 @@ struct CropOverlayView: View {
 
     // MARK: - Drawing
 
-    private func draw(in ctx: inout GraphicsContext) {
+    private func draw(in ctx: inout GraphicsContext, canvasSize: CGSize) {
         let rect = cropRect
-        // Dim only the photo outside the crop box; the studio workspace
-        // around the image must not change (Pixelmator keeps it as it is).
+        // Dim the full canvas outside the crop box; over the EditorColor.canvas
+        // studio workspace this is a visual no-op while guaranteeing 100% coverage
+        // of the cropped-out photo with no sub-pixel edge seams.
         var mask = Path()
-        mask.addRect(imageRect)
+        mask.addRect(CGRect(origin: .zero, size: canvasSize))
         mask.addRect(rect)
         ctx.fill(mask, with: .color(EditorColor.canvas.opacity(0.8)), style: FillStyle(eoFill: true))
         let frame = Path(rect)

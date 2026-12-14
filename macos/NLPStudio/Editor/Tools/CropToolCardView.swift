@@ -13,7 +13,6 @@ struct CropToolCardView: View {
             get: { Double(store.cropState.angle) },
             set: {
                 store.cropState.angle = Float($0)
-                store.refreshPreviewIfNeeded(force: false)
             }
         )
     }
@@ -64,11 +63,6 @@ struct CropToolCardView: View {
                 defaultValue: 0,
                 step: 0.1,
                 unit: "°",
-                onDragBegan: { store.isDraggingEdit = true },
-                onDragEnded: {
-                    store.isDraggingEdit = false
-                    store.refreshPreviewIfNeeded(force: false)
-                },
                 accessibilityIdentifier: "crop-angle-slider"
             )
             .help("Straighten; or use the level tool on the canvas")

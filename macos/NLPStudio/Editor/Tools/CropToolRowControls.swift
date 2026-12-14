@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// `W:`/`H:` pixel field: label at the left, the value and `px` right-
-/// aligned, and bare up/down chevrons at the right edge, as in the reference.
+/// `W:`/`H:` pixel field: label outside the control surface, the value and
+/// `px` right-aligned inside it, and bare up/down chevrons at the right edge.
 struct CropPixelField: View {
     let title: String
     @Binding var value: Int
@@ -13,29 +13,32 @@ struct CropPixelField: View {
                 .appText(.caption)
                 .foregroundStyle(EditorColor.foregroundSecondary)
 
-            Spacer(minLength: Spacing.xs)
+            HStack(spacing: Spacing.xs) {
+                Spacer(minLength: Spacing.xs)
 
-            TextField("", value: $value, format: .number.grouping(.never))
-                .textFieldStyle(.plain)
-                .appText(.tabularValue)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 50)
-                .accessibilityIdentifier("crop-\(title.lowercased())-field")
+                TextField("", value: $value, format: .number.grouping(.never))
+                    .textFieldStyle(.plain)
+                    .appText(.tabularValue)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 50)
+                    .accessibilityIdentifier("crop-\(title.lowercased())-field")
 
-            Text("px")
-                .appText(.caption)
-                .foregroundStyle(EditorColor.foregroundTertiary)
+                Text("px")
+                    .appText(.caption)
+                    .foregroundStyle(EditorColor.foregroundTertiary)
 
-            CropStepper(value: $value, range: range)
+                CropStepper(value: $value, range: range)
+            }
+            .padding(.leading, Spacing.s)
+            .padding(.trailing, Spacing.xs)
+            .frame(maxWidth: .infinity)
+            .frame(height: EditorMetrics.pillButtonHeight)
+            .background {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(EditorColor.controlSurface)
+            }
         }
-        .padding(.leading, Spacing.s)
-        .padding(.trailing, Spacing.xs)
         .frame(maxWidth: .infinity)
-        .frame(height: EditorMetrics.pillButtonHeight)
-        .background {
-            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                .fill(EditorColor.controlSurface)
-        }
     }
 }
 

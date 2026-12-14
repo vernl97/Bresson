@@ -7,7 +7,7 @@ using namespace metal;
 // Part of the negative to draw: u0, v0, u1, v1; then linear MelissaRGB ->
 // linear sRGB rows (w: luminance weights); look: strength, saturation,
 // has tables, identity; lut: density at entry 0, at the last entry,
-// entries, linear output; size: negative w/h, print tone per stop.
+// entries, linear output; size: negative w/h, print tone per stop, straighten degrees.
 struct PreviewParams {
     float4 uv;
     float4 out0;
@@ -257,12 +257,28 @@ static inline float3 compress_gamut(float3 o, constant PreviewParams &p) {
     float k = (GAMUT_KNEE + (1.0 - GAMUT_KNEE) * x / (1.0 + x)) / d;
     return float3(g, g, g) + (o - float3(g, g, g)) * k;
 }
+// Live straighten rotation (mirrors Rust decode::straighten_cow).
+static inline float2 straighten_uv(float2 uv, constant PreviewParams &p) {
+    float deg = p.size.w;
+    if (abs(deg) < 0.01) {
+        return uv;
+    }
+    float th = deg * (3.14159265358979323846 / 180.0);
+    float c = cos(th);
+    float s = sin(th);
+    float2 dims = p.size.xy;
+    float sc = min(dims.y / (dims.y * abs(c) + dims.x * abs(s)),
+                   dims.x / (dims.x * abs(c) + dims.y * abs(s)));
+    float2 d = (uv - 0.5) * dims * sc;
+    float2 rot = float2(d.x * c + d.y * s, -d.x * s + d.y * c);
+    return 0.5 + rot / dims;
+}
 fragment float4 preview_fs(PreviewVOut in [[stage_in]],
                            texture2d<float> neg [[texture(0)]],
                            texture2d<float> burn [[texture(1)]],
                            device const float4 *tables [[buffer(1)]],
                            constant PreviewParams &p [[buffer(0)]]) {
-    float2 uv = mix(p.uv.xy, p.uv.zw, in.uv);
+    float2 uv = straighten_uv(mix(p.uv.xy, p.uv.zw, in.uv), p);
     float3 d = density(uv, neg, p).xyz;
     // Dodge & burn moves print time before the tone profile.
     float shift = local(uv, burn, p) * p.size.z;
