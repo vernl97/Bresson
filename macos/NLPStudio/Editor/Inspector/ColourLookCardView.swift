@@ -8,6 +8,9 @@ struct ColourLookCardView: View {
 
     @State private var colourTab: ColorToneTab = .midtones
 
+    private static let toneSegments: [(value: ColorToneTab, label: String)] =
+        ColorToneTab.allCases.map { (value: $0, label: $0.rawValue) }
+
     var body: some View {
         InspectorCard(
             title: "Color Balance & Look",
@@ -17,7 +20,7 @@ struct ColourLookCardView: View {
             VStack(spacing: Spacing.s) {
                 PixelmatorSegmentedControl(
                     selection: $colourTab,
-                    segments: ColorToneTab.allCases.map { (value: $0, label: $0.rawValue) },
+                    segments: Self.toneSegments,
                     accessibilityLabel: "Color Balance Tones",
                     accessibilityIdentifier: "colour-tone-tabs"
                 )

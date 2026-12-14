@@ -26,6 +26,13 @@ struct HistogramCardView: View {
                         .simultaneousGesture(doubleTapGesture(width: geo.size.width))
 
                     if !store.showPrintCurves {
+                        if let zone = dragZone ?? hoveredZone {
+                            Rectangle()
+                                .fill(EditorColor.foregroundPrimary.opacity(0.06))
+                                .frame(width: geo.size.width / 5, height: geo.size.height)
+                                .offset(x: CGFloat(zone) * geo.size.width / 5)
+                                .allowsHitTesting(false)
+                        }
                         clippingCorners
                             .frame(maxHeight: .infinity, alignment: .top)
                     }
@@ -38,14 +45,15 @@ struct HistogramCardView: View {
                 .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
                 .onContinuousHover { phase in
                     guard editable, !store.showPrintCurves else {
-                        hoveredZone = nil
+                        if hoveredZone != nil { hoveredZone = nil }
                         return
                     }
                     switch phase {
                     case .active(let point):
-                        hoveredZone = zone(at: point.x, width: geo.size.width)
+                        let next = zone(at: point.x, width: geo.size.width)
+                        if hoveredZone != next { hoveredZone = next }
                     case .ended:
-                        hoveredZone = nil
+                        if hoveredZone != nil { hoveredZone = nil }
                     }
                 }
                 .accessibilityIdentifier(store.showPrintCurves ? "print-curves-plot" : "histogram-plot")
@@ -57,144 +65,34 @@ struct HistogramCardView: View {
     @ViewBuilder
     private var plot: some View {
         if store.showPrintCurves {
-            curvesCanvas
+            CurvesPlot(samples: store.editor?.curves ?? [])
+                .equatable()
         } else {
-            histogramCanvas
+            HistogramPlot(hist: store.editor?.hist ?? [], frozen: isFrozen)
+                .equatable()
         }
     }
 
-    private var histogramCanvas: some View {
-        Canvas { ctx, size in
-            let hist = store.editor?.hist ?? []
-            let plotHeight = max(size.height - Spacing.xs, 1)
-            let bottomY = size.height
-
-            // Subtle tonal zone divider lines
-            for step in 1..<5 {
-                let x = size.width * CGFloat(step) / 5
-                var line = Path()
-                line.move(to: CGPoint(x: x, y: 0))
-                line.addLine(to: CGPoint(x: x, y: bottomY))
-                ctx.stroke(line, with: .color(EditorColor.cardHairline), lineWidth: EditorMetrics.hairlineWidth)
-            }
-
-            if let zone = hoveredZone ?? dragZone {
-                let zoneWidth = size.width / 5
-                ctx.fill(
-                    Path(CGRect(x: CGFloat(zone) * zoneWidth, y: 0, width: zoneWidth, height: size.height)),
-                    with: .color(EditorColor.foregroundPrimary.opacity(0.06))
-                )
-            }
-
-            guard hist.count >= 3 else { return }
-
-            // Smooth interior bins lightly (3-tap [1,2,1]/4) and normalise on linear
-            // interior peak (bins 2..<254) so peaks match Pixelmator / Lightroom accurately.
-            let smoothed: [[Double]] = (0..<3).map { ch in
-                let row = hist[ch]
-                let n = row.count
-                guard n > 2 else { return row.map(Double.init) }
-                return (0..<n).map { i in
-                    if i == 0 || i == n - 1 { return Double(row[i]) }
-                    return (Double(row[i - 1]) + 2 * Double(row[i]) + Double(row[i + 1])) * 0.25
-                }
-            }
-            let interiorMax = smoothed.flatMap { $0.dropFirst(2).dropLast(2) }.max() ?? 0
-            let maxCount = max(interiorMax, 1.0)
-
-            let fillColors: [Color] = isFrozen
-                ? Array(repeating: EditorColor.foregroundTertiary.opacity(0.28), count: 3)
-                : [EditorColor.histogramRedFill, EditorColor.histogramGreenFill, EditorColor.histogramBlueFill]
-            let strokeColors: [Color] = isFrozen
-                ? Array(repeating: EditorColor.foregroundTertiary, count: 3)
-                : [EditorColor.histogramRedStroke, EditorColor.histogramGreenStroke, EditorColor.histogramBlueStroke]
-
-            // Draw with additive (.plusLighter) blending so overlapping R+G+B
-            // combine cleanly into yellow, cyan, magenta and neutral white/grey.
-            ctx.drawLayer { layer in
-                layer.blendMode = .plusLighter
-                for channel in 0..<3 {
-                    let row = smoothed[channel]
-                    guard row.count > 1 else { continue }
-                    var fillPath = Path()
-                    var strokePath = Path()
-                    fillPath.move(to: CGPoint(x: 0, y: bottomY))
-                    for (index, val) in row.enumerated() {
-                        let norm = min(max(val / maxCount, 0), 1)
-                        let x = size.width * CGFloat(index) / CGFloat(row.count - 1)
-                        let y = bottomY - plotHeight * CGFloat(norm)
-                        let pt = CGPoint(x: x, y: y)
-                        fillPath.addLine(to: pt)
-                        if index == 0 { strokePath.move(to: pt) } else { strokePath.addLine(to: pt) }
-                    }
-                    fillPath.addLine(to: CGPoint(x: size.width, y: bottomY))
-                    fillPath.closeSubpath()
-
-                    layer.fill(fillPath, with: .color(fillColors[channel]))
-                    layer.stroke(strokePath, with: .color(strokeColors[channel]), lineWidth: 1)
-                }
-            }
-        }
-    }
-
-    private var curvesCanvas: some View {
-        Canvas { ctx, size in
-            let inset = Spacing.xs
-            let plotWidth = max(size.width - inset * 2, 0)
-            let plotHeight = max(size.height - inset * 2, 0)
-            let samples = store.editor?.curves ?? []
-
-            for step in 1..<4 {
-                let t = CGFloat(step) / 4
-                var vertical = Path()
-                vertical.move(to: CGPoint(x: inset + plotWidth * t, y: inset))
-                vertical.addLine(to: CGPoint(x: inset + plotWidth * t, y: size.height - inset))
-                ctx.stroke(vertical, with: .color(EditorColor.cardHairline), lineWidth: EditorMetrics.hairlineWidth)
-
-                var horizontal = Path()
-                horizontal.move(to: CGPoint(x: inset, y: inset + plotHeight * t))
-                horizontal.addLine(to: CGPoint(x: size.width - inset, y: inset + plotHeight * t))
-                ctx.stroke(horizontal, with: .color(EditorColor.cardHairline), lineWidth: EditorMetrics.hairlineWidth)
-            }
-
-            if samples.isEmpty {
-                var diagonal = Path()
-                diagonal.move(to: CGPoint(x: inset, y: size.height - inset))
-                diagonal.addLine(to: CGPoint(x: size.width - inset, y: inset))
-                ctx.stroke(diagonal, with: .color(EditorColor.foregroundSecondary), lineWidth: EditorMetrics.hairlineWidth * 2)
-                return
-            }
-
-            let strokes = [EditorColor.histogramRedStroke, EditorColor.histogramGreenStroke, EditorColor.histogramBlueStroke]
-            for channel in 0..<3 {
-                var path = Path()
-                for (index, sample) in samples.enumerated() where sample.count > channel + 1 {
-                    let x = inset + plotWidth * CGFloat(min(max(Double(sample[0]), 0), 1))
-                    let y = size.height - inset - plotHeight * CGFloat(min(max(Double(sample[channel + 1]), 0), 1))
-                    let point = CGPoint(x: x, y: y)
-                    if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                }
-                ctx.stroke(path, with: .color(strokes[channel]), lineWidth: 1.5)
-            }
-        }
-    }
-
-    private func clippingColor(endBin: Int) -> Color? {
-        guard let hist = store.editor?.hist, hist.count >= 3 else { return nil }
+    private func clippingColors() -> (left: Color?, right: Color?) {
+        guard let hist = store.editor?.hist, hist.count >= 3 else { return (nil, nil) }
         let total = Double(max(hist[0].reduce(0, +), 1))
-        let r = hist[0].indices.contains(endBin) && Double(hist[0][endBin]) / total > 0.001
-        let g = hist[1].indices.contains(endBin) && Double(hist[1][endBin]) / total > 0.001
-        let b = hist[2].indices.contains(endBin) && Double(hist[2][endBin]) / total > 0.001
-        guard r || g || b else { return nil }
-        if r && g && b { return EditorColor.foregroundPrimary }
-        return Color(red: r ? 1 : 0.24, green: g ? 1 : 0.24, blue: b ? 1 : 0.24)
+        func color(endBin: Int) -> Color? {
+            let r = hist[0].indices.contains(endBin) && Double(hist[0][endBin]) / total > 0.001
+            let g = hist[1].indices.contains(endBin) && Double(hist[1][endBin]) / total > 0.001
+            let b = hist[2].indices.contains(endBin) && Double(hist[2][endBin]) / total > 0.001
+            guard r || g || b else { return nil }
+            if r && g && b { return EditorColor.foregroundPrimary }
+            return Color(red: r ? 1 : 0.24, green: g ? 1 : 0.24, blue: b ? 1 : 0.24)
+        }
+        return (color(endBin: 0), color(endBin: 255))
     }
 
     private var clippingCorners: some View {
-        HStack {
-            cornerTriangle(isRight: false, clipFill: clippingColor(endBin: 0))
+        let clips = clippingColors()
+        return HStack {
+            cornerTriangle(isRight: false, clipFill: clips.left)
             Spacer()
-            cornerTriangle(isRight: true, clipFill: clippingColor(endBin: 255))
+            cornerTriangle(isRight: true, clipFill: clips.right)
         }
         .padding(Spacing.xxs)
     }
@@ -307,6 +205,115 @@ struct HistogramCardView: View {
 
     private func clamped(_ value: Double, limit: Double) -> Double {
         min(max(value, -limit), limit)
+    }
+}
+
+/// Static plot canvas isolated behind `.equatable()` so hover/zone-badge
+/// state changes in `HistogramCardView` do not rebuild or redraw it.
+private struct HistogramPlot: View, Equatable {
+    let hist: [[UInt32]]
+    let frozen: Bool
+
+    var body: some View {
+        Canvas { ctx, size in
+            let plotHeight = max(size.height - Spacing.xs, 1)
+            let bottomY = size.height
+
+            for step in 1..<5 {
+                let x = size.width * CGFloat(step) / 5
+                var line = Path()
+                line.move(to: CGPoint(x: x, y: 0))
+                line.addLine(to: CGPoint(x: x, y: bottomY))
+                ctx.stroke(line, with: .color(EditorColor.cardHairline), lineWidth: EditorMetrics.hairlineWidth)
+            }
+
+            guard hist.count >= 3 else { return }
+            let smoothed: [[Double]] = (0..<3).map { ch in
+                let row = hist[ch]
+                let n = row.count
+                guard n > 2 else { return row.map(Double.init) }
+                return (0..<n).map { i in
+                    if i == 0 || i == n - 1 { return Double(row[i]) }
+                    return (Double(row[i - 1]) + 2 * Double(row[i]) + Double(row[i + 1])) * 0.25
+                }
+            }
+            let interiorMax = smoothed.flatMap { $0.dropFirst(2).dropLast(2) }.max() ?? 0
+            let maxCount = max(interiorMax, 1.0)
+            let fillColors: [Color] = frozen
+                ? Array(repeating: EditorColor.foregroundTertiary.opacity(0.28), count: 3)
+                : [EditorColor.histogramRedFill, EditorColor.histogramGreenFill, EditorColor.histogramBlueFill]
+            let strokeColors: [Color] = frozen
+                ? Array(repeating: EditorColor.foregroundTertiary, count: 3)
+                : [EditorColor.histogramRedStroke, EditorColor.histogramGreenStroke, EditorColor.histogramBlueStroke]
+
+            ctx.drawLayer { layer in
+                layer.blendMode = .plusLighter
+                for channel in 0..<3 {
+                    let row = smoothed[channel]
+                    guard row.count > 1 else { continue }
+                    var fillPath = Path()
+                    var strokePath = Path()
+                    fillPath.move(to: CGPoint(x: 0, y: bottomY))
+                    for (index, val) in row.enumerated() {
+                        let norm = min(max(val / maxCount, 0), 1)
+                        let x = size.width * CGFloat(index) / CGFloat(row.count - 1)
+                        let y = bottomY - plotHeight * CGFloat(norm)
+                        let pt = CGPoint(x: x, y: y)
+                        fillPath.addLine(to: pt)
+                        if index == 0 { strokePath.move(to: pt) } else { strokePath.addLine(to: pt) }
+                    }
+                    fillPath.addLine(to: CGPoint(x: size.width, y: bottomY))
+                    fillPath.closeSubpath()
+                    layer.fill(fillPath, with: .color(fillColors[channel]))
+                    layer.stroke(strokePath, with: .color(strokeColors[channel]), lineWidth: 1)
+                }
+            }
+        }
+    }
+}
+
+private struct CurvesPlot: View, Equatable {
+    let samples: [[Float]]
+
+    var body: some View {
+        Canvas { ctx, size in
+            let inset = Spacing.xs
+            let plotWidth = max(size.width - inset * 2, 0)
+            let plotHeight = max(size.height - inset * 2, 0)
+
+            for step in 1..<4 {
+                let t = CGFloat(step) / 4
+                var vertical = Path()
+                vertical.move(to: CGPoint(x: inset + plotWidth * t, y: inset))
+                vertical.addLine(to: CGPoint(x: inset + plotWidth * t, y: size.height - inset))
+                ctx.stroke(vertical, with: .color(EditorColor.cardHairline), lineWidth: EditorMetrics.hairlineWidth)
+
+                var horizontal = Path()
+                horizontal.move(to: CGPoint(x: inset, y: inset + plotHeight * t))
+                horizontal.addLine(to: CGPoint(x: size.width - inset, y: inset + plotHeight * t))
+                ctx.stroke(horizontal, with: .color(EditorColor.cardHairline), lineWidth: EditorMetrics.hairlineWidth)
+            }
+
+            if samples.isEmpty {
+                var diagonal = Path()
+                diagonal.move(to: CGPoint(x: inset, y: size.height - inset))
+                diagonal.addLine(to: CGPoint(x: size.width - inset, y: inset))
+                ctx.stroke(diagonal, with: .color(EditorColor.foregroundSecondary), lineWidth: EditorMetrics.hairlineWidth * 2)
+                return
+            }
+
+            let strokes = [EditorColor.histogramRedStroke, EditorColor.histogramGreenStroke, EditorColor.histogramBlueStroke]
+            for channel in 0..<3 {
+                var path = Path()
+                for (index, sample) in samples.enumerated() where sample.count > channel + 1 {
+                    let x = inset + plotWidth * CGFloat(min(max(Double(sample[0]), 0), 1))
+                    let y = size.height - inset - plotHeight * CGFloat(min(max(Double(sample[channel + 1]), 0), 1))
+                    let point = CGPoint(x: x, y: y)
+                    if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
+                ctx.stroke(path, with: .color(strokes[channel]), lineWidth: 1.5)
+            }
+        }
     }
 }
 

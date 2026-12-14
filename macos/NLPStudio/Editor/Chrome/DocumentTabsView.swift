@@ -9,7 +9,7 @@ struct DocumentTabsView: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: Spacing.xxs) {
+            LazyHStack(spacing: Spacing.xxs) {
                 ForEach(store.documentTabs) { tab in
                     DocumentTabChip(
                         tab: tab,

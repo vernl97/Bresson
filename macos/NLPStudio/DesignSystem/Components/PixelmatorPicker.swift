@@ -62,13 +62,13 @@ private struct FullWidthPopUpButton: NSViewRepresentable {
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.target = context.coordinator
         button.action = #selector(Coordinator.selectionChanged(_:))
-        sync(button)
+        sync(button, coordinator: context.coordinator)
         return button
     }
 
     func updateNSView(_ nsView: NSPopUpButton, context: Context) {
         context.coordinator.parent = self
-        sync(nsView)
+        sync(nsView, coordinator: context.coordinator)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
@@ -78,21 +78,30 @@ private struct FullWidthPopUpButton: NSViewRepresentable {
         )
     }
 
-    private func sync(_ button: NSPopUpButton) {
-        let existing = button.itemTitles
-        if existing != titles {
+    private func sync(_ button: NSPopUpButton, coordinator: Coordinator) {
+        if coordinator.appliedTitles != titles {
             button.removeAllItems()
             button.addItems(withTitles: titles)
+            coordinator.appliedTitles = titles
         }
-        if selectedIndex >= 0, selectedIndex < button.numberOfItems, button.indexOfSelectedItem != selectedIndex {
-            button.selectItem(at: selectedIndex)
+        if coordinator.appliedSelection != selectedIndex {
+            if selectedIndex >= 0, selectedIndex < button.numberOfItems {
+                button.selectItem(at: selectedIndex)
+            }
+            coordinator.appliedSelection = selectedIndex
         }
-        button.isEnabled = isEnabled
+        if coordinator.appliedEnabled != isEnabled {
+            button.isEnabled = isEnabled
+            coordinator.appliedEnabled = isEnabled
+        }
     }
 
     @MainActor
     final class Coordinator: NSObject {
         var parent: FullWidthPopUpButton
+        var appliedTitles: [String]?
+        var appliedSelection: Int = .min
+        var appliedEnabled: Bool?
         init(_ parent: FullWidthPopUpButton) { self.parent = parent }
 
         @objc func selectionChanged(_ sender: NSPopUpButton) {
@@ -181,13 +190,13 @@ private struct FullWidthSegmentedControl: NSViewRepresentable {
         control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         control.target = context.coordinator
         control.action = #selector(Coordinator.selectionChanged(_:))
-        sync(control)
+        sync(control, coordinator: context.coordinator)
         return control
     }
 
     func updateNSView(_ nsView: NSSegmentedControl, context: Context) {
         context.coordinator.parent = self
-        sync(nsView)
+        sync(nsView, coordinator: context.coordinator)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
@@ -197,24 +206,32 @@ private struct FullWidthSegmentedControl: NSViewRepresentable {
         )
     }
 
-    private func sync(_ control: NSSegmentedControl) {
-        let currentLabels = (0..<control.segmentCount).map { control.label(forSegment: $0) ?? "" }
-        if currentLabels != labels {
+    private func sync(_ control: NSSegmentedControl, coordinator: Coordinator) {
+        if coordinator.appliedLabels != labels {
             control.segmentCount = labels.count
             for (index, label) in labels.enumerated() {
                 control.setLabel(label, forSegment: index)
             }
+            coordinator.appliedLabels = labels
         }
         if !labels.isEmpty, selectedIndex >= 0, selectedIndex < control.segmentCount,
-           control.selectedSegment != selectedIndex {
+           coordinator.appliedSelection != selectedIndex || control.selectedSegment != selectedIndex
+        {
             control.selectedSegment = selectedIndex
+            coordinator.appliedSelection = selectedIndex
         }
-        control.isEnabled = isEnabled
+        if coordinator.appliedEnabled != isEnabled {
+            control.isEnabled = isEnabled
+            coordinator.appliedEnabled = isEnabled
+        }
     }
 
     @MainActor
     final class Coordinator: NSObject {
         var parent: FullWidthSegmentedControl
+        var appliedLabels: [String]?
+        var appliedSelection: Int = .min
+        var appliedEnabled: Bool?
         init(_ parent: FullWidthSegmentedControl) { self.parent = parent }
 
         @objc func selectionChanged(_ sender: NSSegmentedControl) {

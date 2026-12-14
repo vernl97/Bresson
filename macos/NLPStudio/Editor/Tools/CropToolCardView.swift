@@ -25,13 +25,11 @@ struct CropToolCardView: View {
         }
     }
 
-    private var gridOptions: [(value: CropGridMode, label: String)] {
-        [
-            (value: .always, label: "Rule of Thirds"),
-            (value: .auto, label: "Rule of Thirds while dragging"),
-            (value: .never, label: "None"),
-        ]
-    }
+    private static let gridOptions: [(value: CropGridMode, label: String)] = [
+        (value: .always, label: "Rule of Thirds"),
+        (value: .auto, label: "Rule of Thirds while dragging"),
+        (value: .never, label: "None"),
+    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
@@ -90,7 +88,7 @@ struct CropToolCardView: View {
 
             PixelmatorPicker(
                 selection: $store.cropGridMode,
-                options: gridOptions,
+                options: Self.gridOptions,
                 accessibilityLabel: "Crop overlay",
                 accessibilityIdentifier: "crop-grid-picker"
             )
