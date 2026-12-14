@@ -21,6 +21,11 @@ struct CanvasGestureOverlay: NSViewRepresentable {
     var doubleClickEnabled: Bool = false
     /// The photo is zoomed past fit, so panning is armed.
     var panAllowed: Bool = true
+    /// Hit strip of the split-view divider in SwiftUI canvas coordinates
+    /// (origin top-left). Dragging here moves the divider instead of panning.
+    var splitDividerRect: CGRect? = nil
+    /// New divider x in SwiftUI canvas coordinates while dragging it.
+    var onSplitDrag: (CGFloat) -> Void = { _ in }
 
     var onMagnify: (Double, CGPoint) -> Void = { _, _ in }
     var onScrollWheel: (CGFloat, CGFloat, Bool, CGPoint) -> Void = { _, _, _, _ in }
@@ -45,6 +50,8 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         view.pickClickEnabled = pickClickEnabled
         view.doubleClickEnabled = doubleClickEnabled
         view.panAllowed = panAllowed
+        view.splitDividerRect = splitDividerRect
+        view.onSplitDrag = onSplitDrag
         view.onMagnify = onMagnify
         view.onScrollWheel = onScrollWheel
         view.onPanDelta = onPanDelta
@@ -59,6 +66,8 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         var pickClickEnabled = false
         var doubleClickEnabled = false
         var panAllowed = true
+        var splitDividerRect: CGRect?
+        var onSplitDrag: ((CGFloat) -> Void)?
         var onMagnify: ((Double, CGPoint) -> Void)?
         var onScrollWheel: ((CGFloat, CGFloat, Bool, CGPoint) -> Void)?
         var onPanDelta: ((CGFloat, CGFloat) -> Void)?
@@ -67,6 +76,7 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         var onCursorMoved: ((CGPoint?) -> Void)?
 
         private var lastDragPoint: NSPoint?
+        private var draggingSplit = false
         private var trackingAreaRef: NSTrackingArea?
 
         override var acceptsFirstResponder: Bool { true }
@@ -135,6 +145,12 @@ struct CanvasGestureOverlay: NSViewRepresentable {
             guard let window, !window.styleMask.contains(.fullScreen) else { return false }
             let content = convert(window.contentLayoutRect, from: nil)
             return localPoint.y > content.maxY
+        }
+
+        /// Local AppKit point lies on the split divider's SwiftUI hit strip.
+        private func isOnSplitDivider(localPoint: NSPoint) -> Bool {
+            guard let rect = splitDividerRect else { return false }
+            return rect.contains(flipped(localPoint))
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
@@ -220,6 +236,12 @@ struct CanvasGestureOverlay: NSViewRepresentable {
                 }
                 return
             }
+            if isOnSplitDivider(localPoint: local) {
+                draggingSplit = true
+                lastDragPoint = nil
+                onSplitDrag?(flippedLocation(of: event).x)
+                return
+            }
             if event.clickCount == 2 {
                 if doubleClickEnabled {
                     onDoubleClick?(flippedLocation(of: event))
@@ -239,6 +261,10 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         }
 
         override func mouseDragged(with event: NSEvent) {
+            if draggingSplit {
+                onSplitDrag?(flippedLocation(of: event).x)
+                return
+            }
             guard let prev = lastDragPoint else {
                 super.mouseDragged(with: event)
                 return
@@ -250,6 +276,10 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         }
 
         override func mouseUp(with event: NSEvent) {
+            if draggingSplit {
+                draggingSplit = false
+                return
+            }
             if lastDragPoint != nil {
                 lastDragPoint = nil
                 NSCursor.pop()
@@ -265,7 +295,9 @@ struct CanvasGestureOverlay: NSViewRepresentable {
                 return
             }
             onCursorMoved?(flippedLocation(of: event))
-            if canPanDrag && panAllowed {
+            if isOnSplitDivider(localPoint: local) {
+                NSCursor.resizeLeftRight.set()
+            } else if canPanDrag && panAllowed {
                 NSCursor.openHand.set()
             } else if canPanDrag {
                 NSCursor.arrow.set()

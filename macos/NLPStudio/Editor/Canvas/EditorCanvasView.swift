@@ -76,6 +76,12 @@ struct EditorCanvasView: View {
                         pickClickEnabled: store.activeTool == .whiteBalance,
                         doubleClickEnabled: store.activeTool == .adjust,
                         panAllowed: canPanPhoto,
+                        splitDividerRect: splitDividerHitRect(in: rect),
+                        onSplitDrag: { x in
+                            guard rect.width > 0 else { return }
+                            let p = (x - rect.minX) / rect.width
+                            store.splitPosition = Double(min(max(p, 0.02), 0.98))
+                        },
                         onMagnify: { factor, point in applyZoom(factor: factor, around: point, canvasSize: size) },
                         onScrollWheel: { dx, dy, isCommand, point in handleScroll(dx: dx, dy: dy, isCommand: isCommand, at: point, canvasSize: size) },
                         onPanDelta: { dx, dy in
@@ -249,20 +255,30 @@ struct EditorCanvasView: View {
 
     // Split divider (Adjust only, clamped 0.02...0.98)
 
+    private static let splitHitWidth: CGFloat = max(Spacing.xl, EditorMetrics.iconButtonDiameter)
+
+    private func splitDividerX(in rect: CGRect) -> CGFloat {
+        rect.minX + rect.width * CGFloat(min(max(store.splitPosition, 0.02), 0.98))
+    }
+
+    /// SwiftUI input strip for the split divider, handed to the AppKit
+    /// gesture overlay so drags on the handle move the divider instead of
+    /// panning the canvas in Adjust.
+    private func splitDividerHitRect(in rect: CGRect) -> CGRect? {
+        guard store.showSplit, store.activeTool == .adjust, rect.width > 0, rect.height > 0
+        else { return nil }
+        let x = splitDividerX(in: rect)
+        return CGRect(
+            x: x - Self.splitHitWidth / 2, y: rect.minY,
+            width: Self.splitHitWidth, height: rect.height)
+    }
+
     private func splitDivider(rect: CGRect) -> some View {
-        let x = rect.minX + rect.width * CGFloat(min(max(store.splitPosition, 0.02), 0.98))
+        let x = splitDividerX(in: rect)
         return ZStack {
             Rectangle().fill(EditorColor.thumbBackground)
                 .frame(width: EditorMetrics.hairlineWidth * 2, height: rect.height)
                 .position(x: x, y: rect.midY)
-            Rectangle().fill(Color.clear)
-                .frame(width: Spacing.xl, height: rect.height)
-                .position(x: x, y: rect.midY)
-                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                    guard rect.width > 0 else { return }
-                    let p = (value.location.x - rect.minX) / rect.width
-                    store.splitPosition = Double(min(max(p, 0.02), 0.98))
-                })
             Circle().fill(EditorColor.panelBackground)
                 .overlay {
                     Image(systemName: "arrow.left.and.right")
@@ -275,6 +291,7 @@ struct EditorCanvasView: View {
                 .accessibilityIdentifier("split-divider-handle")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
         .accessibilityIdentifier("split-divider")
     }
 
