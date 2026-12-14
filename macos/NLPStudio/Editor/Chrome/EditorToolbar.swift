@@ -34,7 +34,6 @@ struct EditorToolbarContent: ToolbarContent {
                     Rectangle()
                         .fill(Color.white.opacity(0.25))
                         .frame(width: EditorMetrics.hairlineWidth, height: Spacing.l + Spacing.xs)
-                        .offset(x: -(Spacing.xs + Spacing.xxs))
                         .accessibilityHidden(true)
                 }
             }
