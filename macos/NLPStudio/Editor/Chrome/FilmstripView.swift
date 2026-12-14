@@ -9,8 +9,6 @@ struct FilmstripView: View {
     var body: some View {
         let frames = self.frames
         VStack(spacing: 0) {
-            header(count: frames.count)
-
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     LazyVStack(spacing: Spacing.m) {
@@ -35,25 +33,6 @@ struct FilmstripView: View {
         .accessibilityIdentifier("editor-filmstrip-sidebar")
     }
 
-    // MARK: - Header
-
-    private func header(count: Int) -> some View {
-        HStack(spacing: Spacing.xs) {
-            Text("Roll")
-                .appText(.panelTitle)
-                .foregroundStyle(EditorColor.foregroundPrimary)
-
-            Spacer(minLength: Spacing.xs)
-
-            Text("\(count)")
-                .appText(.hudBadge)
-                .foregroundStyle(EditorColor.foregroundTertiary)
-        }
-        .padding(.horizontal, Spacing.m)
-        .padding(.top, Spacing.m)
-        .padding(.bottom, Spacing.s)
-    }
-
     private var frames: [WireFrameSummary] {
         store.roll?.frames ?? []
     }
@@ -63,52 +42,23 @@ struct FilmstripView: View {
     @ViewBuilder
     private func cell(index: Int, frame: WireFrameSummary) -> some View {
         let isSelected = index == store.activeIndex
-        Button {
-            withAnimation(EditorAnimation.controlSpring) { store.selectFrame(index) }
-        } label: {
-            VStack(spacing: Spacing.xs) {
-                FilmstripThumbnailView(
-                    store: store,
-                    thumbId: frame.thumb_id,
-                    isSelected: isSelected,
-                    isDimmed: frame.flag == .reject
-                )
-
-                HStack(spacing: Spacing.xs) {
-                    Text(String(format: "%02d", index + 1))
-                        .appText(.hudBadge)
-                        .foregroundStyle(
-                            isSelected
-                                ? EditorColor.foregroundPrimary
-                                : EditorColor.foregroundTertiary
-                        )
-
-                    flagIcon(frame)
-                }
+        FilmstripThumbnailView(
+            store: store,
+            thumbId: frame.thumb_id,
+            flag: frame.flag,
+            isSelected: isSelected,
+            isDimmed: frame.flag == .reject,
+            onToggleFlag: { flag in
+                store.flagFrames([index], flag: frame.flag == flag ? .none : flag)
             }
-            .contentShape(Rectangle())
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(EditorAnimation.controlSpring) { store.selectFrame(index) }
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(frame.name)
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("filmstrip-frame-\(index)")
-    }
-
-    @ViewBuilder
-    private func flagIcon(_ frame: WireFrameSummary) -> some View {
-        switch frame.flag {
-        case .pick:
-            Image(systemName: "flag.fill")
-                .appText(.micro)
-                .foregroundStyle(EditorColor.statusPick)
-                .accessibilityHidden(true)
-        case .reject:
-            Image(systemName: "xmark.circle.fill")
-                .appText(.micro)
-                .foregroundStyle(EditorColor.statusReject)
-                .accessibilityHidden(true)
-        case .none:
-            EmptyView()
-        }
     }
 
     private func scrollToActive(proxy: ScrollViewProxy, animated: Bool, frames: [WireFrameSummary]) {
@@ -127,8 +77,14 @@ struct FilmstripView: View {
 private struct FilmstripThumbnailView: View {
     let store: EditorStore
     let thumbId: UInt64?
+    let flag: WireFlag
     let isSelected: Bool
     let isDimmed: Bool
+    let onToggleFlag: (WireFlag) -> Void
+
+    @State private var isHovered = false
+
+    private let flagSlot: CGFloat = 20
 
     var body: some View {
         ZStack {
@@ -136,21 +92,27 @@ private struct FilmstripThumbnailView: View {
                 Image(nsImage: nsImage)
                     .resizable()
                     .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
+                        RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.27), lineWidth: 0.75)
                     }
-                    .shadow(color: Color.black.opacity(0.40), radius: 6, y: 2)
+                    .overlay(alignment: .topTrailing) {
+                        if isHovered || flag != .none {
+                            flagBadge
+                                .padding(Spacing.xs + 2)
+                                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        }
+                    }
                     .overlay {
                         if isSelected {
-                            RoundedRectangle(cornerRadius: Radius.m + 2.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.s + 2.5, style: .continuous)
                                 .strokeBorder(EditorColor.accent, lineWidth: 2.5)
                                 .padding(-3.5)
                         }
                     }
             } else {
-                RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
                     .fill(EditorColor.cardBackground)
                     .aspectRatio(3 / 2, contentMode: .fit)
                     .overlay {
@@ -158,9 +120,16 @@ private struct FilmstripThumbnailView: View {
                             .appText(.panelSymbol)
                             .foregroundStyle(EditorColor.foregroundTertiary)
                     }
+                    .overlay(alignment: .topTrailing) {
+                        if isHovered || flag != .none {
+                            flagBadge
+                                .padding(Spacing.xs + 2)
+                                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        }
+                    }
                     .overlay {
                         if isSelected {
-                            RoundedRectangle(cornerRadius: Radius.m + 2.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.s + 2.5, style: .continuous)
                                 .strokeBorder(EditorColor.accent, lineWidth: 2.5)
                                 .padding(-3.5)
                         }
@@ -171,9 +140,58 @@ private struct FilmstripThumbnailView: View {
         .frame(maxHeight: 112)
         .padding(3.5)
         .opacity(isDimmed ? 0.45 : 1)
+        .onHover { isHovered = $0 }
+        .animation(EditorAnimation.controlSpring, value: isHovered)
+        .animation(EditorAnimation.controlSpring, value: flag)
         .accessibilityHidden(true)
         .task(id: thumbId) {
             if let id = thumbId { store.requestThumbnail(id) }
         }
+    }
+
+    // MARK: - Floating Flag Badge
+
+    private var flagBadge: some View {
+        HStack(spacing: Spacing.xxs) {
+            if isHovered || flag == .pick {
+                flagButton(.pick)
+            }
+            if isHovered || flag == .reject {
+                flagButton(.reject)
+            }
+        }
+        .padding(.horizontal, Spacing.xs)
+        .padding(.vertical, Spacing.xxs)
+        .background(
+            Capsule()
+                .fill(Color.black.opacity(0.62))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+        )
+    }
+
+    @ViewBuilder
+    private func flagButton(_ flag: WireFlag) -> some View {
+        let isOn = self.flag == flag
+        let symbol: String = switch flag {
+        case .pick: isOn ? "flag.fill" : "flag"
+        case .reject: isOn ? "xmark.circle.fill" : "xmark.circle"
+        case .none: "flag"
+        }
+        let tint: Color = switch flag {
+        case .pick: isOn ? EditorColor.statusPick : EditorColor.foregroundPrimary.opacity(0.85)
+        case .reject: isOn ? EditorColor.statusReject : EditorColor.foregroundPrimary.opacity(0.85)
+        case .none: EditorColor.foregroundSecondary
+        }
+
+        Button { onToggleFlag(flag) } label: {
+            Image(systemName: symbol)
+                .appText(.micro)
+                .foregroundStyle(tint)
+                .frame(width: flagSlot, height: flagSlot)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(flag == .pick ? "Pick (P)" : "Reject (X)")
+        .accessibilityLabel(flag == .pick ? "Pick" : "Reject")
     }
 }
