@@ -3,8 +3,9 @@ import SwiftUI
 /// Full-bleed dark studio canvas. The photo's `imageRect` is fitted into
 /// the unobstructed area left of the floating inspector, then scaled by
 /// `store.zoom` (1 = fit) and shifted by `store.panOffset`. Panning is
-/// free — like Pixelmator, the photo can be dragged anywhere at any zoom,
-/// even clear of the canvas edges, and Zoom to Fit recentres it.
+/// bounded so the photo always covers the canvas: while the whole photo is
+/// visible it stays pinned to the centre, and once zoomed past the canvas
+/// it can be dragged only as far as its edges allow (no empty gaps).
 /// Hosts the Metal preview, the AppKit gesture overlay, the active
 /// tool's canvas overlay, the split divider and the Liquid Glass HUD.
 struct EditorCanvasView: View {
@@ -58,11 +59,13 @@ struct EditorCanvasView: View {
                         spacePanEnabled: store.activeTool == .heal || store.activeTool == .burn,
                         pickClickEnabled: store.activeTool == .whiteBalance,
                         doubleClickEnabled: store.activeTool == .adjust,
+                        panAllowed: canPanPhoto(in: size),
                         onMagnify: { factor, point in applyZoom(factor: factor, around: point, canvasSize: size) },
                         onScrollWheel: { dx, dy, isCommand, point in handleScroll(dx: dx, dy: dy, isCommand: isCommand, at: point, canvasSize: size) },
                         onPanDelta: { dx, dy in
-                            store.panOffset.width += dx
-                            store.panOffset.height += dy
+                            let next = CGSize(width: store.panOffset.width + dx,
+                                              height: store.panOffset.height + dy)
+                            store.panOffset = clampPan(next, zoom: store.zoom, in: size)
                         },
                         onDoubleClick: { point in toggleDoubleClickZoom(at: point, canvasSize: size) },
                         onClick: { point in handlePickClick(at: point, rect: rect) },
@@ -82,7 +85,12 @@ struct EditorCanvasView: View {
                 }
             }
             .clipped()
-            .onChange(of: rect) { _, newRect in store.lastImageRect = newRect }
+            .onChange(of: rect) { _, newRect in
+                store.lastImageRect = newRect
+                // Canvas resizes / zoom changes can leave a now-out-of-range
+                // pan behind; fold it back into the allowed range.
+                store.panOffset = clampPan(store.panOffset, zoom: store.zoom, in: size)
+            }
             .dropDestination(for: URL.self) { urls, _ in
                 guard !urls.isEmpty else { return false }
                 store.openPaths(urls)
@@ -116,9 +124,32 @@ struct EditorCanvasView: View {
 
     private func imageRect(in size: CGSize) -> CGRect {
         let fit = fitRect(in: size)
+        let pan = clampPan(store.panOffset, zoom: store.zoom, in: size)
         let scaled = CGSize(width: fit.width * CGFloat(store.zoom), height: fit.height * CGFloat(store.zoom))
-        let center = CGPoint(x: fit.midX + CGFloat(store.panOffset.width), y: fit.midY + CGFloat(store.panOffset.height))
+        let center = CGPoint(x: fit.midX + pan.width, y: fit.midY + pan.height)
         return CGRect(x: center.x - scaled.width / 2, y: center.y - scaled.height / 2, width: scaled.width, height: scaled.height)
+    }
+
+    /// Pan is bounded so the photo always covers the visible canvas: an axis
+    /// that fits entirely is pinned to the centre, and an axis larger than
+    /// the canvas can move only as far as its overflow. This makes panning
+    /// a no-op while the whole photo is visible and keeps the photo centred.
+    private func clampPan(_ offset: CGSize, zoom: Double, in size: CGSize) -> CGSize {
+        let fit = fitRect(in: size)
+        let visible = visibleSize(in: size)
+        let slackX = max((fit.width * CGFloat(zoom) - visible.width) / 2, 0)
+        let slackY = max((fit.height * CGFloat(zoom) - visible.height) / 2, 0)
+        return CGSize(width: min(max(offset.width, -slackX), slackX),
+                      height: min(max(offset.height, -slackY), slackY))
+    }
+
+    /// True only when the zoomed photo is larger than the canvas on at least
+    /// one axis, i.e. when there is something to pan to.
+    private func canPanPhoto(in size: CGSize) -> Bool {
+        let fit = fitRect(in: size)
+        let visible = visibleSize(in: size)
+        return fit.width * CGFloat(store.zoom) > visible.width + 0.5
+            || fit.height * CGFloat(store.zoom) > visible.height + 0.5
     }
 
     @ViewBuilder
@@ -188,15 +219,16 @@ struct EditorCanvasView: View {
         let k = CGFloat(newZoom / oldZoom)
         let newCenter = CGPoint(x: point.x - (point.x - oldCenter.x) * k, y: point.y - (point.y - oldCenter.y) * k)
         store.zoom = newZoom
-        store.panOffset = CGSize(width: newCenter.x - fit.midX, height: newCenter.y - fit.midY)
+        store.panOffset = clampPan(CGSize(width: newCenter.x - fit.midX, height: newCenter.y - fit.midY),
+                                   zoom: newZoom, in: canvasSize)
     }
 
     private func handleScroll(dx: CGFloat, dy: CGFloat, isCommand: Bool, at point: CGPoint, canvasSize: CGSize) {
         if isCommand {
             applyZoom(factor: exp(Double(dy) * 0.008), around: point, canvasSize: canvasSize)
         } else {
-            store.panOffset.width += dx
-            store.panOffset.height += dy
+            let next = CGSize(width: store.panOffset.width + dx, height: store.panOffset.height + dy)
+            store.panOffset = clampPan(next, zoom: store.zoom, in: canvasSize)
         }
     }
 

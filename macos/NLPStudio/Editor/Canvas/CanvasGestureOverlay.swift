@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 
 /// Transparent AppKit catcher over the Metal preview: trackpad pinch zoom
-/// (about the cursor), ⌘-scroll zoom / 2-finger pan, free drag-pan in
-/// Adjust (or with Space held in Heal/Burn) at any zoom, double-click
-/// zoom in Adjust, single-click eyedropper picking, and cursor tracking
-/// for the live pixel readout and brush-ring previews. Points are reported
-/// in SwiftUI canvas coordinates (origin top-left). The view only captures
-/// the mouse while an interaction is armed, so tool overlays above it
-/// keep their own gestures everywhere else.
+/// (about the cursor), ⌘-scroll zoom / 2-finger pan, drag-pan in Adjust
+/// (or with Space held in Heal/Burn) when the photo overflows the canvas,
+/// double-click zoom in Adjust, single-click eyedropper picking, and cursor
+/// tracking for the live pixel readout and brush-ring previews. Points are
+/// reported in SwiftUI canvas coordinates (origin top-left). The view only
+/// captures the mouse while an interaction is armed, so tool overlays above
+/// it keep their own gestures everywhere else.
 struct CanvasGestureOverlay: NSViewRepresentable {
     /// Drag-pan is armed (Adjust tool).
     var canPanDrag: Bool = false
@@ -19,6 +19,8 @@ struct CanvasGestureOverlay: NSViewRepresentable {
     var pickClickEnabled: Bool = false
     /// Double-click zoom toggle (Adjust tool only).
     var doubleClickEnabled: Bool = false
+    /// The photo overflows the canvas, so panning can actually move it.
+    var panAllowed: Bool = true
 
     var onMagnify: (Double, CGPoint) -> Void = { _, _ in }
     var onScrollWheel: (CGFloat, CGFloat, Bool, CGPoint) -> Void = { _, _, _, _ in }
@@ -42,6 +44,7 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         view.spacePanEnabled = spacePanEnabled
         view.pickClickEnabled = pickClickEnabled
         view.doubleClickEnabled = doubleClickEnabled
+        view.panAllowed = panAllowed
         view.onMagnify = onMagnify
         view.onScrollWheel = onScrollWheel
         view.onPanDelta = onPanDelta
@@ -55,6 +58,7 @@ struct CanvasGestureOverlay: NSViewRepresentable {
         var spacePanEnabled = false
         var pickClickEnabled = false
         var doubleClickEnabled = false
+        var panAllowed = true
         var onMagnify: ((Double, CGPoint) -> Void)?
         var onScrollWheel: ((CGFloat, CGFloat, Bool, CGPoint) -> Void)?
         var onPanDelta: ((CGFloat, CGFloat) -> Void)?
@@ -201,7 +205,7 @@ struct CanvasGestureOverlay: NSViewRepresentable {
                 lastDragPoint = nil
                 return
             }
-            if canPanDrag || (spacePanEnabled && spaceHeld) {
+            if (canPanDrag || (spacePanEnabled && spaceHeld)) && panAllowed {
                 lastDragPoint = event.locationInWindow
                 NSCursor.closedHand.set()
             }
@@ -228,8 +232,10 @@ struct CanvasGestureOverlay: NSViewRepresentable {
 
         override func mouseMoved(with event: NSEvent) {
             onCursorMoved?(flippedLocation(of: event))
-            if canPanDrag {
+            if canPanDrag && panAllowed {
                 NSCursor.openHand.set()
+            } else if canPanDrag {
+                NSCursor.arrow.set()
             } else if pickClickEnabled {
                 NSCursor.crosshair.set()
             }
