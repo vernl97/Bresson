@@ -69,3 +69,7 @@ lcov.info
 
 .agent/
 tmp/
+
+# Xcode user state
+**/xcuserdata/
+*.xcuserstate

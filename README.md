@@ -6,8 +6,6 @@ Bresson turns camera scans and film-scanner output into finished positives. It r
 
 It is a native macOS app (SwiftUI + Metal) backed by a Rust engine, plus a headless CLI: no Lightroom, no catalog database, no subscription. Edits live in small human-readable JSON sidecars next to your scans, so a roll folder stays portable.
 
-![A roll as a grid of converted frames](docs/images/roll-grid.png)
-
 ## Why it exists
 
 Film photographers digitise rolls, not single images. Generic photo editors treat a scan as a digital photo; Bresson treats it as a negative that belongs to a roll.
@@ -24,17 +22,13 @@ Film photographers digitise rolls, not single images. Generic photo editors trea
 
 The start screen lists your rolls with a mosaic of three frames each. Opening one shows a uniform grid with pick / reject flags (`P` / `X` / `U`), filters (All, Picks, Unflagged, Rejected), box selection, and a Space quick look. Export and the contact sheet act on the selection, or on the frames on show.
 
-Hold `N` to see the raw negatives behind the grid:
-
-![The same roll shown as negatives](docs/images/roll-negatives.png)
+Hold `N` to see the raw negatives behind the grid.
 
 ### Editor
 
 A single-frame editor with a histogram / curves panel, tone profile, white balance (presets, neutral eyedropper, temperature and tint), exposure and tone sliders, colour toning and looks, before / after and split views, and a clipping overlay. A filmstrip runs along the bottom.
 
 Tools: **Crop & Straighten** (aspect lock, level line, auto frame detection), **Heal** (dust and scratch spots, Lightroom-style), and **Dodge & Burn** (a local print-time brush).
-
-![The editor](docs/images/editor.png)
 
 ### Export
 
