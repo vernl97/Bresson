@@ -51,6 +51,7 @@ struct RollSizeSliderPill: View {
             } label: {
                 Image(systemName: "minus")
                     .appText(.zoomStepSymbol)
+                    .opacity(0.7)
             }
             .buttonStyle(.plain)
 
@@ -70,6 +71,7 @@ struct RollSizeSliderPill: View {
             } label: {
                 Image(systemName: "plus")
                     .appText(.zoomStepSymbol)
+                    .opacity(0.7)
             }
             .buttonStyle(.plain)
         }

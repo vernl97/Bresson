@@ -20,6 +20,11 @@ struct EditorToolbarContent: ToolbarContent {
                 }
                 .help("Back to Roll (Esc)")
 
+                Rectangle()
+                    .fill(Color.white.opacity(0.20))
+                    .frame(width: EditorMetrics.hairlineWidth, height: Spacing.l + Spacing.xs)
+                    .accessibilityHidden(true)
+
                 Button {
                     withAnimation(EditorAnimation.panelSpring) { store.showFilmstrip.toggle() }
                 } label: {
@@ -80,6 +85,7 @@ struct EditorToolbarContent: ToolbarContent {
             } label: {
                 Image(systemName: "minus")
                     .appText(.zoomStepSymbol)
+                    .opacity(0.7)
             }
             .buttonStyle(.plain)
 
@@ -99,6 +105,7 @@ struct EditorToolbarContent: ToolbarContent {
             } label: {
                 Image(systemName: "plus")
                     .appText(.zoomStepSymbol)
+                    .opacity(0.7)
             }
             .buttonStyle(.plain)
         }
