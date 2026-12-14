@@ -73,7 +73,14 @@ struct RollSizeSliderPill: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, Spacing.xs)
+        .padding(.horizontal, Spacing.s)
+        .background {
+            Capsule(style: .continuous).fill(EditorColor.controlSurface)
+        }
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(EditorColor.controlHairline, lineWidth: EditorMetrics.hairlineWidth)
+        }
         .help("Thumbnail Size (+ / −)")
     }
 }

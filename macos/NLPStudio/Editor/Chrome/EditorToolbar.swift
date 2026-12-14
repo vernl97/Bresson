@@ -41,6 +41,9 @@ struct EditorToolbarContent: ToolbarContent {
         if store.hasOpenFrame || inRollView {
             ToolbarSpacer(.fixed, placement: .navigation)
 
+            // The zoom/size pill opts out of the shared Liquid Glass
+            // capsule so it renders as its own pill, separate from the
+            // Back/Filmstrip (or Roll Info) group across the spacer.
             ToolbarItem(placement: .navigation) {
                 if store.hasOpenFrame {
                     zoomSliderPill
@@ -48,6 +51,7 @@ struct EditorToolbarContent: ToolbarContent {
                     RollSizeSliderPill(store: store)
                 }
             }
+            .sharedBackgroundVisibility(.hidden)
         }
 
         ToolbarItem(placement: .principal) {
@@ -98,7 +102,14 @@ struct EditorToolbarContent: ToolbarContent {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, Spacing.xs)
+        .padding(.horizontal, Spacing.s)
+        .background {
+            Capsule(style: .continuous).fill(EditorColor.controlSurface)
+        }
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(EditorColor.controlHairline, lineWidth: EditorMetrics.hairlineWidth)
+        }
         .help("Zoom \(Int(store.zoom * 100))% (100% = Fit)")
     }
 
