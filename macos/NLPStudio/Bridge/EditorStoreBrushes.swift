@@ -22,12 +22,9 @@ extension EditorStore {
         if placed != nil { noteEdited() }
     }
 
-    /// Canvas-facing overload (points already in normalised UV).
-    func healPlaceSpot(points: [CGPoint]) {
-        healPlaceSpot(
-            points: points.map { [Float($0.x), Float($0.y)] },
-            rect: lastImageRect
-        )
+    /// Canvas-facing overload (points already in normalised source UV).
+    func healPlaceSpot(points: [CGPoint], rect: CGRect) {
+        healPlaceSpot(points: points.map { [Float($0.x), Float($0.y)] }, rect: rect)
     }
 
     func healSelectSpot(at index: Int) {
@@ -98,6 +95,19 @@ extension EditorStore {
     func canvasToScreen(uv: [Float], imageRect: CGRect) -> CGPoint? {
         guard let idx = activeIndex else { return nil }
         return bridge.canvasToScreen(index: idx, rect: imageRect, uv: uv)
+    }
+
+    /// Screen points for a brush radius expressed as a fraction of the
+    /// source's long edge (Rust `CanvasMap::screen_radius`). The displayed
+    /// rect is the cropped/turned output, so its long edge is not the
+    /// source's whenever a crop or straighten is applied.
+    func screenRadius(_ radius: Float, imageRect: CGRect) -> CGFloat {
+        let fallback = CGFloat(radius) * max(imageRect.width, imageRect.height)
+        guard let source = editor?.source_size, source.count == 2 else { return fallback }
+        let outputWidth = editor?.preview_size?.first ?? metalNeg.map { Int($0.width) } ?? 0
+        guard outputWidth > 0 else { return fallback }
+        let sourceLong = CGFloat(max(source[0], source[1]))
+        return CGFloat(radius) * sourceLong * imageRect.width / CGFloat(outputWidth)
     }
 
     /// Canvas-facing overload used by the heal overlay.

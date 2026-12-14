@@ -23,8 +23,9 @@ struct BurnOverlayView: View {
     @State private var isSpaceHeld = false
     @State private var flagsMonitor: Any?
 
-    private var longEdge: CGFloat { max(imageRect.width, imageRect.height) }
-    private var brushScreenRadius: CGFloat { CGFloat(store.burnState.radius) * longEdge }
+    private var brushScreenRadius: CGFloat {
+        store.screenRadius(store.burnState.radius, imageRect: imageRect)
+    }
     private var spacePanning: Bool { isSpaceHeld }
 
     /// The panel mode, swapped Dodge↔Burn while Option is held.
@@ -117,12 +118,18 @@ struct BurnOverlayView: View {
 
     // MARK: - Painting
 
-    private func clampUV(at point: CGPoint) -> CGPoint {
-        guard imageRect.width > 0, imageRect.height > 0 else { return .zero }
-        return CGPoint(
-            x: min(max((point.x - imageRect.minX) / imageRect.width, 0), 1),
-            y: min(max((point.y - imageRect.minY) / imageRect.height, 0), 1)
+    /// Strokes are stored in source-image UV, not display UV: with a crop,
+    /// straighten or turn the two differ, so painting must go through the
+    /// session's canvas map or the dab lands away from the cursor.
+    private func sourceUV(at point: CGPoint) -> CGPoint? {
+        guard imageRect.width > 0, imageRect.height > 0 else { return nil }
+        let clamped = CGPoint(
+            x: min(max(point.x, imageRect.minX), imageRect.maxX),
+            y: min(max(point.y, imageRect.minY), imageRect.maxY)
         )
+        guard let uv = store.canvasToUV(point: clamped, imageRect: imageRect),
+              uv.count >= 2 else { return nil }
+        return CGPoint(x: CGFloat(uv[0]), y: CGFloat(uv[1]))
     }
 
     private func makeStroke() -> WireBurnStroke {
@@ -143,17 +150,19 @@ struct BurnOverlayView: View {
             .onChanged { value in
                 guard !spacePanning else { return }
                 if !isPainting {
-                    guard imageRect.contains(value.startLocation) else { return }
+                    guard imageRect.contains(value.startLocation),
+                          let first = sourceUV(at: value.startLocation) else { return }
                     strokeMode = effectiveMode
                     isPainting = true
-                    strokePoints = [clampUV(at: value.startLocation)]
+                    strokePoints = [first]
                     lastStrokeScreen = value.startLocation
                     store.burnUpdatePending(makeStroke())
                     return
                 }
                 if let last = lastStrokeScreen,
-                   hypot(value.location.x - last.x, value.location.y - last.y) >= Self.pointStep {
-                    strokePoints.append(clampUV(at: value.location))
+                   hypot(value.location.x - last.x, value.location.y - last.y) >= Self.pointStep,
+                   let next = sourceUV(at: value.location) {
+                    strokePoints.append(next)
                     lastStrokeScreen = value.location
                     store.burnUpdatePending(makeStroke())
                 }
