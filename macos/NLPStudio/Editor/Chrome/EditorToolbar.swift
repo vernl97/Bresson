@@ -6,7 +6,7 @@ import SwiftUI
 struct EditorToolbarContent: ToolbarContent {
     @Bindable var store: EditorStore
 
-    private static let tools: [EditorTool] = [.adjust, .whiteBalance, .crop, .heal, .burn]
+    private static let tools: [EditorTool] = [.adjust, .crop, .heal, .burn]
 
     private var inRollView: Bool { !store.hasOpenFrame && store.hasOpenRoll }
 
