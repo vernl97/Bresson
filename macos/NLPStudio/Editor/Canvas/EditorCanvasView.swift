@@ -2,8 +2,9 @@ import SwiftUI
 
 /// Full-bleed dark studio canvas. The photo's `imageRect` is fitted into
 /// the unobstructed area left of the floating inspector, then scaled by
-/// `store.zoom` (1 = fit) and shifted by `store.panOffset`, so a zoomed
-/// or panned photo glides cleanly underneath the translucent inspector.
+/// `store.zoom` (1 = fit) and shifted by `store.panOffset`. Panning is
+/// free — like Pixelmator, the photo can be dragged anywhere at any zoom,
+/// even clear of the canvas edges, and Zoom to Fit recentres it.
 /// Hosts the Metal preview, the AppKit gesture overlay, the active
 /// tool's canvas overlay, the split divider and the Liquid Glass HUD.
 struct EditorCanvasView: View {
@@ -53,8 +54,8 @@ struct EditorCanvasView: View {
                 }
                 if store.hasOpenFrame {
                     CanvasGestureOverlay(
-                        canPanDrag: store.activeTool == .adjust && store.zoom > 1.01,
-                        spacePanEnabled: (store.activeTool == .heal || store.activeTool == .burn) && store.zoom > 1.01,
+                        canPanDrag: store.activeTool == .adjust,
+                        spacePanEnabled: store.activeTool == .heal || store.activeTool == .burn,
                         pickClickEnabled: store.activeTool == .whiteBalance,
                         doubleClickEnabled: store.activeTool == .adjust,
                         onMagnify: { factor, point in applyZoom(factor: factor, around: point, canvasSize: size) },
@@ -62,7 +63,6 @@ struct EditorCanvasView: View {
                         onPanDelta: { dx, dy in
                             store.panOffset.width += dx
                             store.panOffset.height += dy
-                            clampPan(canvasSize: size)
                         },
                         onDoubleClick: { point in toggleDoubleClickZoom(at: point, canvasSize: size) },
                         onClick: { point in handlePickClick(at: point, rect: rect) },
@@ -162,7 +162,7 @@ struct EditorCanvasView: View {
         .accessibilityIdentifier("split-divider")
     }
 
-    // Cursor, picking, zoom (about-cursor, pan clamped to canvas)
+    // Cursor, picking, zoom (about-cursor, free pan)
 
     private func updateCursor(_ point: CGPoint?, rect: CGRect) {
         guard let point, rect.contains(point), rect.width > 0, rect.height > 0 else {
@@ -189,16 +189,14 @@ struct EditorCanvasView: View {
         let newCenter = CGPoint(x: point.x - (point.x - oldCenter.x) * k, y: point.y - (point.y - oldCenter.y) * k)
         store.zoom = newZoom
         store.panOffset = CGSize(width: newCenter.x - fit.midX, height: newCenter.y - fit.midY)
-        clampPan(canvasSize: canvasSize)
     }
 
     private func handleScroll(dx: CGFloat, dy: CGFloat, isCommand: Bool, at point: CGPoint, canvasSize: CGSize) {
         if isCommand {
             applyZoom(factor: exp(Double(dy) * 0.008), around: point, canvasSize: canvasSize)
-        } else if store.zoom > 1.01 {
+        } else {
             store.panOffset.width += dx
             store.panOffset.height += dy
-            clampPan(canvasSize: canvasSize)
         }
     }
 
@@ -211,16 +209,6 @@ struct EditorCanvasView: View {
                 applyZoom(factor: 2.5 / store.zoom, around: point, canvasSize: canvasSize)
             }
         }
-    }
-
-    private func clampPan(canvasSize: CGSize) {
-        let fit = fitRect(in: canvasSize)
-        let visible = visibleSize(in: canvasSize)
-        let imageSize = CGSize(width: fit.width * CGFloat(store.zoom), height: fit.height * CGFloat(store.zoom))
-        let maxX = max((imageSize.width - visible.width) / 2, 0)
-        let maxY = max((imageSize.height - visible.height) / 2, 0)
-        store.panOffset.width = min(max(store.panOffset.width, -maxX), maxX)
-        store.panOffset.height = min(max(store.panOffset.height, -maxY), maxY)
     }
 
     // Right-click menu (mirrors src/app/editor/canvas/menu.rs)

@@ -2,18 +2,18 @@ import AppKit
 import SwiftUI
 
 /// Transparent AppKit catcher over the Metal preview: trackpad pinch zoom
-/// (about the cursor), ⌘-scroll zoom / 2-finger pan, drag-pan when zoomed
-/// (in Adjust, or with Space held in Heal/Burn), double-click zoom in
-/// Adjust, single-click eyedropper picking, and cursor tracking for the
-/// live pixel readout and brush-ring previews. Points are reported in
-/// SwiftUI canvas coordinates (origin top-left). The view only captures
+/// (about the cursor), ⌘-scroll zoom / 2-finger pan, free drag-pan in
+/// Adjust (or with Space held in Heal/Burn) at any zoom, double-click
+/// zoom in Adjust, single-click eyedropper picking, and cursor tracking
+/// for the live pixel readout and brush-ring previews. Points are reported
+/// in SwiftUI canvas coordinates (origin top-left). The view only captures
 /// the mouse while an interaction is armed, so tool overlays above it
 /// keep their own gestures everywhere else.
 struct CanvasGestureOverlay: NSViewRepresentable {
-    /// Drag-pan is armed (Adjust tool while zoomed in).
+    /// Drag-pan is armed (Adjust tool).
     var canPanDrag: Bool = false
-    /// Space-drag pan is armed (Heal/Burn while zoomed in); Space itself
-    /// is read from the event flags at mouse-down time.
+    /// Space-drag pan is armed (Heal/Burn); Space itself is read from the
+    /// event flags at mouse-down time.
     var spacePanEnabled: Bool = false
     /// An eyedropper (white balance / film base) is picking.
     var pickClickEnabled: Bool = false

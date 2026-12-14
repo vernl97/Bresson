@@ -29,7 +29,7 @@ struct HealOverlayView: View {
     private var spots: [WireHealSpot] { store.settings.heal }
     private var longEdge: CGFloat { max(imageRect.width, imageRect.height) }
     private var brushScreenRadius: CGFloat { CGFloat(store.healState.radius) * longEdge }
-    private var spacePanning: Bool { isSpaceHeld && store.zoom > 1.01 }
+    private var spacePanning: Bool { isSpaceHeld }
     private var dragIndex: Int? {
         switch dragMode { case .moving(let i, _, _), .resizing(let i): return i; case .painting, nil: return nil }
     }

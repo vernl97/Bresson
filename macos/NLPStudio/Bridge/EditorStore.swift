@@ -39,6 +39,8 @@ final class EditorStore {
     var gridColumns: Int = 6
 
     var zoom: Double = 1.0 // 1.0 = Fit; 0.25...8.0
+    /// Photo centre offset from the fitted centre. Free (unclamped) like
+    /// Pixelmator, so the photo can be panned clear of the canvas edges.
     var panOffset: CGSize = .zero
     var lastImageRect: CGRect = .zero
     var readoutText: String? = nil

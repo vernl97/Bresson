@@ -128,9 +128,7 @@ struct CanvasHudOverlay: View {
                 : nil
         case .heal:
             guard store.settings.heal.isEmpty else { return nil }
-            return store.zoom > 1.01
-                ? "Click a speck or paint over a hair to heal it · [ ] change the size · Space-drag to pan"
-                : "Click a speck or paint over a hair to heal it · [ ] change the size"
+            return "Click a speck or paint over a hair to heal it · [ ] change the size · Space-drag to pan"
         case .burn:
             guard store.settings.burn.isEmpty, store.burnState.pendingStroke == nil else { return nil }
             return "Drag to dodge or burn · Alt swaps them · [ ] change the size"

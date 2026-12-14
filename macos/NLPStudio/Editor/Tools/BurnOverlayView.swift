@@ -6,7 +6,7 @@ import SwiftUI
 /// Dodge↔Burn. Dragging paints a live `WireBurnStroke` through
 /// `store.burnUpdatePending`; release commits it via
 /// `store.burnCommitStroke`, so a plain click is a single dab. Space
-/// held while zoomed pans instead (handled by the gesture overlay).
+/// held switches to panning instead (handled by the gesture overlay).
 struct BurnOverlayView: View {
     @Bindable var store: EditorStore
     let imageRect: CGRect
@@ -25,7 +25,7 @@ struct BurnOverlayView: View {
 
     private var longEdge: CGFloat { max(imageRect.width, imageRect.height) }
     private var brushScreenRadius: CGFloat { CGFloat(store.burnState.radius) * longEdge }
-    private var spacePanning: Bool { isSpaceHeld && store.zoom > 1.01 }
+    private var spacePanning: Bool { isSpaceHeld }
 
     /// The panel mode, swapped Dodge↔Burn while Option is held.
     private var effectiveMode: BurnBrushMode {

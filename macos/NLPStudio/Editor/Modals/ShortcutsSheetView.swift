@@ -77,7 +77,7 @@ struct ShortcutsSheetView: View {
         (["[", "]"], "Spot or brush size"),
         (["O"], "Dodge & burn overlay, while brushing"),
         (["Alt-drag"], "Burn while dodging, and back"),
-        (["Space-drag"], "Pan while healing or brushing, zoomed in"),
+        (["Space-drag"], "Pan the canvas (Heal/Burn; Adjust drags to pan)"),
         (["H"], "Flip horizontally"),
         (["F"], "Show / hide the filmstrip"),
         (["I"], "Show / hide the image info"),
