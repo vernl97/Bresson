@@ -45,11 +45,17 @@ struct WindowConfigurator: NSViewRepresentable {
 
         private func apply(window: NSWindow, isWelcome: Bool) {
             window.titleVisibility = isWelcome ? .hidden : .visible
-            window.titlebarAppearsTransparent = isWelcome
+            // SwiftUI's unified toolbar uses a transparent titlebar; keep that
+            // in the editor/roll states instead of switching it off, which is
+            // what the working commit relied on for titlebar dragging.
+            window.titlebarAppearsTransparent = true
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(button)?.isHidden = isWelcome
             }
-            window.isMovableByWindowBackground = isWelcome
+            // Both the welcome card and the editor/roll window are dragged by
+            // their background/titlebar band; never turn this off for the
+            // non-welcome state (that broke window dragging in 8f5c197).
+            window.isMovableByWindowBackground = true
             window.isOpaque = !isWelcome
             window.backgroundColor = isWelcome ? .clear : .windowBackgroundColor
             window.alphaValue = 1.0
