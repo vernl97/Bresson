@@ -19,7 +19,7 @@ struct AppTextStyle: Sendable {
     // System text styles first so San Francisco optical sizing and tracking work natively.
     static let original = AppTextStyle(font: .body)
     static let panelTitle = AppTextStyle(font: .headline.weight(.semibold))
-    static let cardTitle = AppTextStyle(font: .subheadline.weight(.semibold))
+    static let cardTitle = AppTextStyle(font: .callout.weight(.semibold))
     static let body = AppTextStyle(font: .body)
     static let controlLabel = AppTextStyle(font: .callout.weight(.medium))
     static let tabularValue = AppTextStyle(font: .callout.monospacedDigit())

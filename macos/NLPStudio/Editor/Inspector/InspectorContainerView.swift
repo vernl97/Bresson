@@ -152,7 +152,7 @@ struct InspectorContainerView: View {
             .frame(minHeight: EditorMetrics.iconButtonDiameter)
             .padding(.horizontal, Spacing.l)
             .padding(.top, Spacing.l)
-            .padding(.bottom, Spacing.s)
+            .padding(.bottom, Spacing.xs)
 
             hairline
                 .padding(.horizontal, Spacing.l)

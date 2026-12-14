@@ -8,6 +8,8 @@ struct InspectorCard<Content: View>: View {
     var isCollapsedBinding: Binding<Bool>?
     var showsCollapseDisclosure: Bool = false
     var accessibilityIdentifier: String?
+    var horizontalPadding: CGFloat = Spacing.m
+    var verticalPadding: CGFloat = Spacing.m
 
     @State private var internalCollapsed = false
     private let contentBuilder: () -> Content
@@ -21,6 +23,8 @@ struct InspectorCard<Content: View>: View {
         showsCollapseDisclosure: Bool = false,
         startsCollapsed: Bool = false,
         accessibilityIdentifier: String? = nil,
+        horizontalPadding: CGFloat = Spacing.m,
+        verticalPadding: CGFloat = Spacing.m,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
@@ -30,6 +34,8 @@ struct InspectorCard<Content: View>: View {
         isCollapsedBinding = isCollapsed
         self.showsCollapseDisclosure = showsCollapseDisclosure
         self.accessibilityIdentifier = accessibilityIdentifier
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
         _internalCollapsed = State(initialValue: startsCollapsed)
         contentBuilder = content
     }
@@ -53,8 +59,8 @@ struct InspectorCard<Content: View>: View {
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, Spacing.l)
-        .padding(.vertical, Spacing.l)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, verticalPadding)
         .background {
             RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                 .fill(EditorColor.cardBackground)
@@ -69,7 +75,7 @@ struct InspectorCard<Content: View>: View {
     }
 
     private var header: some View {
-        HStack(spacing: Spacing.s) {
+        HStack(alignment: .center, spacing: Spacing.s) {
             Text(title)
                 .appText(.cardTitle)
                 .foregroundStyle(EditorColor.foregroundPrimary)
@@ -95,5 +101,6 @@ struct InspectorCard<Content: View>: View {
                 .buttonStyle(PixelmatorIconButtonStyle(diameter: EditorMetrics.cardIconButtonDiameter))
             }
         }
+        .frame(minHeight: EditorMetrics.cardHeaderHeight)
     }
 }

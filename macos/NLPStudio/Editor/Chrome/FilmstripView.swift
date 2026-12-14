@@ -116,7 +116,7 @@ struct FilmstripView: View {
                     .clipShape(RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
+                            .strokeBorder(Color.white.opacity(0.27), lineWidth: 0.75)
                     }
                     .shadow(color: Color.black.opacity(0.40), radius: 6, y: 2)
                     .overlay {
