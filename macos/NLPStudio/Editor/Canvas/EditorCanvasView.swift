@@ -1,11 +1,15 @@
 import SwiftUI
 
 /// Full-bleed dark studio canvas. The photo's `imageRect` is fitted into
-/// the unobstructed area left of the floating inspector, then scaled by
+/// the unobstructed area below the top toolbar and left of the floating
+/// inspector, then scaled by
 /// `store.zoom` (1 = fit) and shifted by `store.panOffset`. At fit the
 /// photo is pinned dead-centre; as soon as it is zoomed in, panning is
 /// free and unclamped — the photo can be dragged anywhere, even clear of
-/// the canvas edges, like Pixelmator. Zoom to Fit recentres it.
+/// the canvas edges, like Pixelmator. Zoom to Fit recentres it. While
+/// zoomed in, a resize of the fit area (window/fullscreen, panels
+/// showing or hiding) keeps the photo at the same on-screen size, so a
+/// larger canvas reveals more of it instead of scaling it up.
 /// Hosts the Metal preview, the AppKit gesture overlay, the active
 /// tool's canvas overlay, the split divider and the Liquid Glass HUD.
 struct EditorCanvasView: View {
@@ -34,9 +38,19 @@ struct EditorCanvasView: View {
         (store.hasOpenFrame && store.showInspector) ? EditorMetrics.inspectorWidth + Spacing.m : 0
     }
 
+    /// The canvas ignores the top safe area (it extends under the unified
+    /// window toolbar), so fit must reserve the toolbar's height or a
+    /// height-filling photo starts under it. With document tabs the strip
+    /// above the canvas already sits below the toolbar and the canvas does
+    /// not ignore the safe area, so no extra inset is needed.
+    private var topInset: CGFloat {
+        store.isTabbedDocuments ? 0 : EditorMetrics.toolbarHeight
+    }
+
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
+            let fit = fitRect(in: size, aspect: imageAspect)
             let rect = imageRect(in: size)
             ZStack {
                 EditorColor.canvas.ignoresSafeArea()
@@ -98,6 +112,9 @@ struct EditorCanvasView: View {
             .onChange(of: negSize) { old, new in
                 anchorAcrossCropSwitch(from: old, to: new, canvas: size)
             }
+            .onChange(of: fit) { oldFit, newFit in
+                preserveAbsoluteSizeAcrossFitChange(from: oldFit, to: newFit)
+            }
             .dropDestination(for: URL.self) { urls, _ in
                 guard !urls.isEmpty else { return false }
                 store.openPaths(urls)
@@ -110,10 +127,6 @@ struct EditorCanvasView: View {
     }
 
     private func retryLoad() { store.send("open_editor", ["index": store.currentIndex, "retry_if_failed": true]) }
-
-    private func visibleSize(in size: CGSize) -> CGSize {
-        CGSize(width: max(size.width - leadingInset - trailingInset, 1), height: size.height)
-    }
 
     /// Aspect of the preview the Metal view is drawing (the cropped/turned
     /// output, so it changes when the crop tool shows the whole frame).
@@ -128,13 +141,13 @@ struct EditorCanvasView: View {
     }
 
     private func fitRect(in size: CGSize, aspect: CGFloat) -> CGRect {
-        let visible = visibleSize(in: size)
-        let availW = max(visible.width - Spacing.xl * 2, 1)
-        let availH = max(visible.height - Spacing.xl * 2, 1)
-        let fitSize: CGSize = availW / availH > aspect
-            ? CGSize(width: availH * aspect, height: availH)
-            : CGSize(width: availW, height: availW / aspect)
-        return CGRect(x: leadingInset + (visible.width - fitSize.width) / 2, y: (visible.height - fitSize.height) / 2, width: fitSize.width, height: fitSize.height)
+        CropViewport.fitRect(
+            canvasSize: size,
+            leadingInset: leadingInset,
+            trailingInset: trailingInset,
+            topInset: topInset,
+            aspect: aspect,
+            margin: Spacing.xl)
     }
 
     private func imageRect(in size: CGSize) -> CGRect {
@@ -145,12 +158,16 @@ struct EditorCanvasView: View {
         return CGRect(x: center.x - scaled.width / 2, y: center.y - scaled.height / 2, width: scaled.width, height: scaled.height)
     }
 
-    /// When the crop tool swaps the preview between the cropped frame and the
-    /// uncropped one, the fitted rect changes even though the photo itself
-    /// did not. Re-derive zoom/pan so the content that was on screen stays
-    /// exactly where and at the size it was: only the sidebar and the crop
-    /// UI change, the photo does not jump. Rotations, straighten and frame
-    /// changes still refit as before.
+    /// When leaving the crop tool swaps the preview back from the whole
+    /// frame to the cropped one, the fitted rect changes even though the
+    /// photo itself did not. Re-derive zoom/pan so the content that was on
+    /// screen stays exactly where and at the size it was: only the sidebar
+    /// and the crop UI change, the photo does not jump. Rotations,
+    /// straighten and frame changes still refit as before.
+    ///
+    /// Entering crop is the opposite: `enterCrop()` snaps the photo to the
+    /// middle at 100% (fit), so anchoring must not run in that direction or
+    /// it would undo the snap.
     private func anchorAcrossCropSwitch(from old: CGSize?, to new: CGSize?, canvas: CGSize) {
         let path = store.editor?.frame.path
         let crop = currentPreviewCrop
@@ -163,7 +180,7 @@ struct EditorCanvasView: View {
         guard let old, let new, old != new,
               old.width > 0, old.height > 0, new.width > 0, new.height > 0,
               path == shownFramePath,
-              cropTool != shownCropTool,
+              shownCropTool, !cropTool,
               crop != shownCrop else { return }
         let oldFit = fitRect(in: canvas, aspect: old.width / old.height)
         let oldWidth = oldFit.width * CGFloat(store.zoom)
@@ -183,6 +200,27 @@ struct EditorCanvasView: View {
             : .zero
     }
 
+    /// The fit area changed size (window resized/fullscreen, a floating
+    /// panel showed/hid): zoom is relative to fit, so re-derive it to keep
+    /// a zoomed-in photo at the same on-screen size — the larger canvas
+    /// then reveals more of the photo instead of scaling it up and leaving
+    /// the same parts cut off. The pan offset (from the fit centre) is
+    /// kept, so the photo's centre moves with the fit centre and more is
+    /// revealed around the visible centre; only when the photo now fits
+    /// (zoom back at fit) is the pan dropped and it recentres. A change of
+    /// photo aspect is not a resize — crop switches, rotations and frame
+    /// changes keep their existing handling — so it is skipped here.
+    private func preserveAbsoluteSizeAcrossFitChange(from oldFit: CGRect, to newFit: CGRect) {
+        guard oldFit.width > 0, oldFit.height > 0, newFit.width > 0, newFit.height > 0,
+              abs(oldFit.width / oldFit.height - newFit.width / newFit.height) < 0.001
+        else { return }
+        let newZoom = CropViewport.zoomPreservingAbsoluteSize(
+            oldZoom: store.zoom, oldFitSize: oldFit.size, newFitSize: newFit.size)
+        guard newZoom != store.zoom else { return }
+        store.zoom = newZoom
+        if newZoom <= Self.fitZoomTolerance { store.panOffset = .zero }
+    }
+
     /// The crop the preview is currently rendered with: the crop tool shows
     /// the whole frame, everything else shows the committed crop.
     private var currentPreviewCrop: [Float] {
@@ -196,7 +234,7 @@ struct EditorCanvasView: View {
         store.zoom > Self.fitZoomTolerance ? store.panOffset : .zero
     }
 
-    private static let fitZoomTolerance: Double = 1.01
+    private static let fitZoomTolerance: Double = CropViewport.fitZoomTolerance
 
     private var canPanPhoto: Bool {
         store.zoom > Self.fitZoomTolerance
