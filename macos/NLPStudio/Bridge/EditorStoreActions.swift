@@ -1,41 +1,6 @@
 import AppKit
 import Foundation
 
-private struct CommitEditAction: Encodable {
-    var kind = "commit_edit"
-    var index: Int
-    var settings: WireSettings
-}
-
-private struct PasteEditToAction: Encodable {
-    var kind = "paste_edit_to"
-    var indices: [Int]
-    var settings: WireSettings
-}
-
-private struct ConfirmConvertDialogAction: Encodable {
-    var kind = "confirm_convert_dialog"
-    var dialog: WireConvertDialog
-}
-
-private struct ConfirmExportAction: Encodable {
-    var kind = "confirm_export"
-    var targets: [Int]
-    var settings: WireExportSettings
-}
-
-private struct UpdateExportDefaultsAction: Encodable {
-    var kind = "update_export_defaults"
-    var settings: WireExportSettings
-    var presets: [WireExportPreset]
-}
-
-private struct UpdateFrameMetadataAction: Encodable {
-    var kind = "update_frame_metadata"
-    var index: Int
-    var metadata: WireFilmMetadata
-}
-
 extension EditorStore {
     // MARK: Open / navigation
 

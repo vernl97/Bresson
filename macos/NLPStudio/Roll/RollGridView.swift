@@ -7,10 +7,17 @@ import SwiftUI
 struct RollGridView: View {
     @Bindable var store: EditorStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var gridSize: CGSize = .zero
 
     /// LazyVGrid tile spacing: generous Apple Photos breathing room.
     private let tileSpacing: CGFloat = Spacing.l
     private let gridPadding: CGFloat = Spacing.l + Spacing.xs
+
+    private struct VisibleFrame: Identifiable {
+        let index: Int
+        let frame: WireFrameSummary
+        var id: String { frame.id }
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -32,7 +39,7 @@ struct RollGridView: View {
                     .transition(.opacity)
             }
         }
-        .animation(EditorAnimation.panelSpring, value: store.quickLookIndex)
+        .animation(reduceMotion ? nil : EditorAnimation.panelSpring, value: store.quickLookIndex)
         .accessibilityIdentifier("roll-grid")
     }
 
@@ -104,49 +111,55 @@ struct RollGridView: View {
     // MARK: - Grid
 
     private var grid: some View {
-        GeometryReader { geo in
-            let cols = columnCount(for: geo.size.width)
-            let allFrames = frames
-            let visibleIndices = shown.filter(allFrames.indices.contains)
-            let selected = store.rollSelectedSet
-            let activeIndex = store.roll?.active
-            let filter = store.roll?.filter ?? "all"
-            let gridColumns = GridColumnCache.columns(count: cols, spacing: tileSpacing)
+        let cols = columnCount(for: gridSize.width)
+        let allFrames = frames
+        let visibleItems = visibleFrames(allFrames)
+        let selected = store.rollSelectedSet
+        let activeIndex = store.roll?.active
+        let filter = store.roll?.filter ?? "all"
+        let gridColumns = GridColumnCache.columns(count: cols, spacing: tileSpacing)
 
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    LazyVGrid(columns: gridColumns, spacing: tileSpacing) {
-                        ForEach(visibleIndices, id: \.self) { index in
-                            RollFrameTileView(
-                                store: store,
-                                index: index,
-                                frame: allFrames[index],
-                                isSelected: selected.contains(index),
-                                isActive: activeIndex == index,
-                                rollFrameCount: allFrames.count,
-                                filter: filter
-                            )
-                        }
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                LazyVGrid(columns: gridColumns, spacing: tileSpacing) {
+                    ForEach(visibleItems) { item in
+                        RollFrameTileView(
+                            store: store,
+                            index: item.index,
+                            frame: item.frame,
+                            isSelected: selected.contains(item.index),
+                            isActive: activeIndex == item.index,
+                            rollFrameCount: allFrames.count,
+                            filter: filter
+                        )
                     }
-                    .padding(gridPadding)
-                    .padding(.bottom, EditorMetrics.pillButtonHeight + Spacing.xl * 2)
-                    .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
-                    .contentShape(Rectangle())
-                    .onTapGesture { store.clearSelection() }
                 }
-                .scrollIndicators(.hidden)
-                .onAppear {
-                    store.gridColumns = cols
-                    scrollToActive(proxy: proxy, animated: false)
-                }
-                .onChange(of: cols) { _, newValue in
-                    store.gridColumns = newValue
-                }
-                .onChange(of: store.roll?.active) { _, _ in
-                    guard store.quickLookIndex == nil else { return }
-                    scrollToActive(proxy: proxy, animated: true)
-                }
+                .padding(gridPadding)
+                .padding(.bottom, EditorMetrics.pillButtonHeight + Spacing.xl * 2)
+                .frame(maxWidth: .infinity, minHeight: gridSize.height, alignment: .top)
+                .contentShape(Rectangle())
+                .onTapGesture { store.clearSelection() }
             }
+            .scrollIndicators(.hidden)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { gridSize = $0 }
+            .onAppear {
+                store.gridColumns = cols
+                scrollToActive(proxy: proxy, animated: false)
+            }
+            .onChange(of: cols) { _, newValue in
+                store.gridColumns = newValue
+            }
+            .onChange(of: store.roll?.active) { _, _ in
+                guard store.quickLookIndex == nil else { return }
+                scrollToActive(proxy: proxy, animated: true)
+            }
+        }
+    }
+
+    private func visibleFrames(_ allFrames: [WireFrameSummary]) -> [VisibleFrame] {
+        shown.compactMap { index in
+            guard allFrames.indices.contains(index) else { return nil }
+            return VisibleFrame(index: index, frame: allFrames[index])
         }
     }
 
@@ -156,8 +169,12 @@ struct RollGridView: View {
     }
 
     private func scrollToActive(proxy: ScrollViewProxy, animated: Bool) {
-        guard let active = store.roll?.active, shown.contains(active) else { return }
-        let scroll = { proxy.scrollTo(active, anchor: .center) }
+        let allFrames = frames
+        guard let active = store.roll?.active,
+              allFrames.indices.contains(active),
+              shown.contains(active) else { return }
+        let target = allFrames[active].id
+        let scroll = { proxy.scrollTo(target, anchor: .center) }
         if animated && !reduceMotion {
             withAnimation(EditorAnimation.panelSpring, scroll)
         } else {
@@ -217,27 +234,4 @@ struct RollGridView: View {
 
     private var frames: [WireFrameSummary] { store.roll?.frames ?? [] }
     private var shown: [Int] { store.roll?.shown ?? [] }
-}
-
-/// Cache `GridItem` arrays keyed by column count/spacing so the grid does not
-/// rebuild an identical array on every body evaluation.
-@MainActor
-private enum GridColumnCache {
-    private struct Key: Hashable {
-        let count: Int
-        let spacing: CGFloat
-    }
-
-    private static var cache: [Key: [GridItem]] = [:]
-
-    static func columns(count: Int, spacing: CGFloat) -> [GridItem] {
-        let key = Key(count: count, spacing: spacing)
-        if let cached = cache[key] { return cached }
-        let items = Array(
-            repeating: GridItem(.flexible(), spacing: spacing),
-            count: count
-        )
-        cache[key] = items
-        return items
-    }
 }

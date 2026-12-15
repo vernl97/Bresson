@@ -127,3 +127,78 @@ private struct IconButtonLabel: View {
             .animation(EditorAnimation.controlSpring, value: isHovering)
     }
 }
+
+// MARK: - Crop wide / row button
+
+/// Full-width rounded-rectangle button (Auto Crop, Auto Straighten, the
+/// footer actions) — the reference's shape, not a capsule.
+struct CropWideButtonStyle: ButtonStyle {
+    var isProminent: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        CropWideButton(configuration: configuration, isProminent: isProminent)
+    }
+}
+
+private struct CropWideButton: View {
+    let configuration: ButtonStyleConfiguration
+    let isProminent: Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovering = false
+
+    private var fill: Color {
+        if isProminent {
+            if configuration.isPressed { return EditorColor.accentPressed }
+            return isHovering ? EditorColor.accentHover : EditorColor.accent
+        }
+        if configuration.isPressed { return EditorColor.controlSurfacePressed }
+        return isHovering ? EditorColor.controlSurfaceHover : EditorColor.controlSurface
+    }
+
+    var body: some View {
+        configuration.label
+            .appText(.controlLabel)
+            .foregroundStyle(isProminent ? EditorColor.onAccent : EditorColor.foregroundPrimary)
+            .frame(maxWidth: .infinity)
+            .frame(height: EditorMetrics.pillButtonHeight)
+            .background {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(fill)
+            }
+            .opacity(isEnabled ? 1 : EditorMetrics.disabledOpacity)
+            .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .onHover { isHovering = $0 }
+            .animation(EditorAnimation.controlSpring, value: isHovering)
+    }
+}
+
+/// Equal-width rounded button for the crop transform strip.
+struct CropRowButtonStyle: ButtonStyle {
+    var isActive: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        CropRowButton(configuration: configuration, isActive: isActive)
+    }
+}
+
+private struct CropRowButton: View {
+    let configuration: ButtonStyleConfiguration
+    let isActive: Bool
+    @State private var isHovering = false
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: EditorMetrics.toolbarIconSize, weight: .medium))
+            .foregroundStyle(isActive ? EditorColor.activeToolForeground : EditorColor.foregroundPrimary)
+            .frame(maxWidth: .infinity)
+            .frame(height: EditorMetrics.pillButtonHeight)
+            .background {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(isActive ? EditorColor.activeToolBackground
+                          : (isHovering ? EditorColor.controlSurfaceHover : EditorColor.controlSurface))
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .onHover { isHovering = $0 }
+            .animation(EditorAnimation.controlSpring, value: isHovering)
+    }
+}

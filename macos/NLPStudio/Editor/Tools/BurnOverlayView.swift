@@ -68,6 +68,7 @@ struct BurnOverlayView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { installFlagsMonitor() }
         .onDisappear { removeFlagsMonitor() }
+        .spaceKeyMonitor(isHeld: $isSpaceHeld)
         .accessibilityIdentifier("burn-overlay")
     }
 
@@ -84,15 +85,10 @@ struct BurnOverlayView: View {
     private func installFlagsMonitor() {
         let held = NSEvent.modifierFlags.contains(.option)
         if altHeld != held { altHeld = held }
-        // Space is a plain key, not a modifier flag: watch key events too.
-        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) { event in
-            if event.type == .flagsChanged {
-                let alt = event.modifierFlags.contains(.option)
-                if altHeld != alt { altHeld = alt }
-            } else if event.keyCode == 49 {
-                let held = event.type == .keyDown
-                if isSpaceHeld != held { isSpaceHeld = held }
-            }
+        // Space is tracked separately by `spaceKeyMonitor(isHeld:)`.
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged]) { event in
+            let alt = event.modifierFlags.contains(.option)
+            if altHeld != alt { altHeld = alt }
             return event
         }
     }

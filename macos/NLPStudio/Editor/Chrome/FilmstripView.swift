@@ -51,7 +51,7 @@ struct FilmstripView: View {
             isSelected: isSelected,
             isDimmed: frame.flag == .reject,
             onSelect: {
-                withAnimation(EditorAnimation.controlSpring) { store.selectFrame(index) }
+                withAnimation(reduceMotion ? nil : EditorAnimation.controlSpring) { store.selectFrame(index) }
             },
             onToggleFlag: { flag in
                 store.flagFrames([index], flag: frame.flag == flag ? .none : flag)

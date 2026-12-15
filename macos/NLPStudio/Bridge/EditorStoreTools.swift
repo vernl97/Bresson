@@ -13,7 +13,7 @@ extension EditorStore {
             applyCrop()
         }
         if tool == .crop {
-            withAnimation(EditorAnimation.panelSpring) { showInspector = true }
+            EditorMotion.withAnimation(EditorAnimation.panelSpring) { showInspector = true }
             enterCrop()
             return
         }
@@ -21,13 +21,13 @@ extension EditorStore {
         // pressing it while that panel is already open hides the sidebar
         // with a slide, rather than snapping it away.
         if tool == .adjust, wasAdjust, showInspector {
-            withAnimation(EditorAnimation.panelSpring) { showInspector = false }
+            EditorMotion.withAnimation(EditorAnimation.panelSpring) { showInspector = false }
             return
         }
         activeTool = tool
         // Every tool's control card lives in the right inspector, so picking
         // one brings the sidebar back if it was hidden.
-        withAnimation(EditorAnimation.panelSpring) { showInspector = true }
+        EditorMotion.withAnimation(EditorAnimation.panelSpring) { showInspector = true }
         if tool != .whiteBalance {
             pickingFilmBase = false
         }

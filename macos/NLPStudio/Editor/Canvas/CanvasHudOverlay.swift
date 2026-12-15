@@ -184,6 +184,7 @@ private struct PixelReadoutBadge: View {
 
 private struct BottomCenterHudToolBar: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let healOverlayOptions: [(value: HealOverlayMode, label: String)] =
         HealOverlayMode.allCases.map { (value: $0, label: $0.rawValue) }
@@ -231,7 +232,7 @@ private struct BottomCenterHudToolBar: View {
     }
 
     private func doneActiveTool() {
-        withAnimation(EditorAnimation.controlSpring) {
+        withAnimation(reduceMotion ? nil : EditorAnimation.controlSpring) {
             if store.activeTool == .crop {
                 store.applyCrop()
             } else {

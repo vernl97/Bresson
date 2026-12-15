@@ -6,6 +6,7 @@ import SwiftUI
 /// above the canvas.
 struct DocumentTabsView: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -15,7 +16,7 @@ struct DocumentTabsView: View {
                         tab: tab,
                         isActive: store.activeDocumentPath == tab.path
                     ) {
-                        withAnimation(EditorAnimation.controlSpring) {
+                        withAnimation(reduceMotion ? nil : EditorAnimation.controlSpring) {
                             store.selectDocumentTab(tab)
                         }
                     }

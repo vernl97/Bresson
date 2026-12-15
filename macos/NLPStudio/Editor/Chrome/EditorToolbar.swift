@@ -20,7 +20,7 @@ struct EditorToolbarContent: ToolbarContent {
                 .help("Back to Roll (Esc)")
 
                 Button {
-                    withAnimation(EditorAnimation.panelSpring) { store.showFilmstrip.toggle() }
+                    EditorMotion.withAnimation(EditorAnimation.panelSpring) { store.showFilmstrip.toggle() }
                 } label: {
                     Label("Filmstrip", systemImage: "sidebar.left")
                 }

@@ -168,7 +168,7 @@ extension EditorStore {
             }
         }
         if animated {
-            withAnimation(EditorAnimation.controlSpring) { apply() }
+            EditorMotion.withAnimation(EditorAnimation.controlSpring) { apply() }
         } else {
             apply()
         }
