@@ -140,6 +140,8 @@ final class EditorStore {
     var previousEditSettings: WireSettings?
     var cpuPreviewImageId: UInt64?
     var lastToastSignature: [WireToast] = []
+    /// Dismissed session toasts, hidden until they leave the wire snapshot.
+    @ObservationIgnored var dismissedToastKeys: Set<String> = []
     /// True while a temp export for the share picker is running.
     var pendingShare = false
     @ObservationIgnored weak var shareAnchorView: NSView?

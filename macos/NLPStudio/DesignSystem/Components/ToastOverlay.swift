@@ -1,7 +1,7 @@
 import SwiftUI
 
-struct ToastItem: Identifiable, Sendable {
-    enum Kind: Sendable {
+struct ToastItem: Identifiable, Sendable, Equatable {
+    enum Kind: Sendable, Equatable {
         case info
         case success
         case error
@@ -12,19 +12,28 @@ struct ToastItem: Identifiable, Sendable {
     var title: String
     var message: String?
     var showsRevealInFinder: Bool = false
+    /// When the toast removes itself; local-only toasts get a default lifetime.
+    var expiresAt: Date
+    /// Stable key of the session toast this item mirrors, if any.
+    var wireKey: String?
 
     init(
         id: UUID = UUID(),
         kind: Kind = .info,
         title: String,
         message: String? = nil,
-        showsRevealInFinder: Bool = false
+        showsRevealInFinder: Bool = false,
+        expiresAt: Date? = nil,
+        wireKey: String? = nil
     ) {
         self.id = id
         self.kind = kind
         self.title = title
         self.message = message
         self.showsRevealInFinder = showsRevealInFinder
+        self.expiresAt = expiresAt
+            ?? Date().addingTimeInterval(kind == .error ? 8 : 4)
+        self.wireKey = wireKey
     }
 
     var systemImage: String {

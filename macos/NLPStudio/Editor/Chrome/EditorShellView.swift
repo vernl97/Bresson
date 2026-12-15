@@ -117,12 +117,33 @@ private struct ToastHostView: View {
             toasts: items,
             placement: .topCenter,
             onDismiss: { item in
-                store.toastItems.removeAll { $0.id == item.id }
+                store.dismissToast(item)
             },
             onRevealInFinder: { item in
                 revealInFinder(item)
             })
         .allowsHitTesting(!items.isEmpty)
+        .task(id: items) {
+            await dismissExpired(items)
+        }
+    }
+
+    /// Sleep until the earliest deadline, then clear everything that expired.
+    private func dismissExpired(_ items: [ToastItem]) async {
+        guard let next = items.map(\.expiresAt).min() else { return }
+        let delay = next.timeIntervalSinceNow
+        if delay > 0 {
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+        }
+        guard !Task.isCancelled else { return }
+        let now = Date()
+        for item in items where item.expiresAt <= now {
+            store.dismissToast(item)
+        }
     }
 
     /// `ToastItem` carries no path; the matching wire toast's `reveal`

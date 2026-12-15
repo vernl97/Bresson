@@ -174,24 +174,37 @@ extension EditorStore {
     /// Session toasts → `ToastItem`s, keeping UUIDs stable across refreshes
     /// so the overlay animation does not churn.
     func syncToastsFromRoll() {
-        let wire = roll?.toasts ?? []
-        if wire == lastToastSignature { return }
-        lastToastSignature = wire
+        let all = roll?.toasts ?? []
+        if all == lastToastSignature { return }
+        lastToastSignature = all
+        let liveKeys = Set(all.map(\.toastKey))
+        dismissedToastKeys.formIntersection(liveKeys)
+        let wire = all.filter { !dismissedToastKeys.contains($0.toastKey) }
         var pool = toastItems
         var items: [ToastItem] = []
         items.reserveCapacity(wire.count)
         for toast in wire {
-            if let idx = pool.firstIndex(where: { $0.title == toast.text && $0.isError == toast.error }) {
+            if let idx = pool.firstIndex(where: { $0.wireKey == toast.toastKey }) {
                 items.append(pool.remove(at: idx))
             } else {
                 items.append(ToastItem(
                     kind: toast.error ? .error : .info,
                     title: toast.text,
-                    showsRevealInFinder: toast.reveal != nil
+                    showsRevealInFinder: toast.reveal != nil,
+                    expiresAt: toast.expiresAt,
+                    wireKey: toast.toastKey
                 ))
             }
         }
         toastItems = items
+    }
+
+    /// Hide a toast and remember the dismissal until the session drops it.
+    func dismissToast(_ item: ToastItem) {
+        if let key = item.wireKey {
+            dismissedToastKeys.insert(key)
+        }
+        toastItems.removeAll { $0.id == item.id }
     }
 
     func loadThumbnailImages() {

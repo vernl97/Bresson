@@ -162,6 +162,15 @@ struct WireToast: Codable, Equatable, Sendable {
     var until: Double = 0
     var error: Bool = false
     var reveal: String? = nil
+
+    var expiresAt: Date? {
+        until > 0 ? Date(timeIntervalSinceReferenceDate: until) : nil
+    }
+
+    /// Identity including the deadline so a re-posted toast refreshes.
+    var toastKey: String {
+        "\(text)\u{1F}\(error ? 1 : 0)\u{1F}\(until)\u{1F}\(reveal ?? "")"
+    }
 }
 
 /// Rust `DefaultsSummary`.

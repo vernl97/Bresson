@@ -125,6 +125,9 @@ final class NlpBridge {
     @discardableResult
     func dispatch(json: String) -> Bool {
         guard let handle else { return false }
+        // Actions stamp new toasts with the session clock; keep it current so
+        // deadlines are measured from now even after a long idle period.
+        nlp_set_time(handle, CFAbsoluteTimeGetCurrent())
         return json.withCString { nlp_dispatch_json(handle, $0) }
     }
 

@@ -218,6 +218,7 @@ pub enum Action {
 impl Session {
     /// Execute a user action against session state.
     pub fn dispatch(&mut self, action: Action) {
+        self.prune_toasts();
         match action {
             Action::OpenFolder { dir } => self.open_folder(&dir),
             Action::OpenFiles { files } => self.open_files(files),

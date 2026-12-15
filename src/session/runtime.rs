@@ -45,10 +45,18 @@ impl Session {
         self.time = time;
     }
 
+    /// Drop toasts whose deadline has passed.
+    pub fn prune_toasts(&mut self) -> bool {
+        let before = self.toasts.len();
+        self.toasts.retain(|t| t.until > self.time);
+        self.toasts.len() != before
+    }
+
     /// Advance background orchestration: drain finished jobs, pump proxy/export
     /// queues, run auto-conversion, schedule dirty thumbnails, and autosave.
     pub fn tick(&mut self, visible_frames: &[usize], negatives_shown: bool) {
         let events_before = self.events.len();
+        let toasts_changed = self.prune_toasts();
         self.ensure_work();
         self.poll_jobs();
         self.pump_thumbs(visible_frames);
@@ -58,7 +66,7 @@ impl Session {
         self.render_thumbs();
         self.render_negative_thumbs(negatives_shown);
         self.autosave();
-        if self.events.len() > events_before || self.needs_repaint() {
+        if self.events.len() > events_before || self.needs_repaint() || toasts_changed {
             self.bump_revision();
         }
     }

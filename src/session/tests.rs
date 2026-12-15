@@ -1415,6 +1415,34 @@ fn tick_bumps_revision_while_work_is_pending() {
     );
 }
 
+#[test]
+fn toasts_expire_on_the_session_clock() {
+    let mut session = Session::headless();
+    session.set_time(10.0);
+    session.toast("Saved", false);
+    assert_eq!(session.toasts.len(), 1);
+    assert_eq!(session.toasts[0].until, 14.0);
+    session.set_time(13.9);
+    session.tick(&[], false);
+    assert_eq!(session.toasts.len(), 1, "still live before the deadline");
+    session.set_time(14.0);
+    let before = session.revision();
+    session.tick(&[], false);
+    assert!(session.toasts.is_empty(), "expired toast is dropped");
+    assert!(session.revision() > before, "dropping bumps the revision");
+}
+
+#[test]
+fn dispatch_prunes_expired_toasts() {
+    let mut session = Session::headless();
+    session.set_time(1.0);
+    session.toast("Oops", true);
+    assert_eq!(session.toasts.len(), 1);
+    session.set_time(9.0);
+    session.dispatch(Action::SaveAll);
+    assert!(session.toasts.is_empty());
+}
+
 /// A front end other than the desktop app (a SwiftUI shell behind an FFI
 /// boundary) owns the session inside a mutex and calls it from a job thread.
 #[test]
