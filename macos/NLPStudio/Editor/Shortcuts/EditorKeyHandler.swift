@@ -79,14 +79,19 @@ final class EditorKeyHandler {
             return handleRollKey(event, shift: shift, store: store)
         }
 
-        // Editing keys first (arrows, Esc, Return, Delete), as in the editor.
+        // With the filmstrip open, ↑/↓ step frames through it (see
+        // `frameStepDelta`); ←/→ never step, and ↑/↓ pass through while
+        // cropping so the crop card keeps its arrows and a pending crop
+        // isn't discarded by navigating away.
+        if let delta = Self.frameStepDelta(
+            keyCode: event.keyCode, filmstripVisible: store.isFilmstripVisible,
+            isCropping: store.activeTool == .crop) {
+            store.stepFrame(delta); return nil
+        }
+        if event.keyCode == 125 || event.keyCode == 126 { return event }
+
+        // Editing keys first (Esc, Return, Delete), as in the editor.
         switch event.keyCode {
-        case 123: // ←
-            guard store.activeTool != .crop else { return event }
-            store.stepFrame(-1); return nil
-        case 124: // →
-            guard store.activeTool != .crop else { return event }
-            store.stepFrame(1); return nil
         case 53: // Esc
             if store.activeTool != .adjust {
                 store.cancelActiveTool()
@@ -186,6 +191,22 @@ final class EditorKeyHandler {
         case "u": store.flagSelection(.none); return nil
         case "n": store.toggleShowNegatives(); return nil
         default: return event
+        }
+    }
+
+    /// Frame delta for an arrow key in the editor, or nil to let the event
+    /// pass through. ↑/↓ step previous/next only while the filmstrip is
+    /// open, following its vertical order; ←/→ never step — they adjust
+    /// focused sliders/steppers and scroll views. While cropping every
+    /// arrow passes through (see the call site).
+    static func frameStepDelta(
+        keyCode: UInt16, filmstripVisible: Bool, isCropping: Bool) -> Int?
+    {
+        guard filmstripVisible, !isCropping else { return nil }
+        switch keyCode {
+        case 126: return -1 // ↑
+        case 125: return 1 // ↓
+        default: return nil
         }
     }
 

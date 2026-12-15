@@ -23,7 +23,7 @@ struct EditorShellView: View {
                     EditorCanvasView(store: store)
                         .ignoresSafeArea(.container, edges: store.isTabbedDocuments ? [] : .top)
 
-                    if store.showFilmstrip && store.hasRollFrames {
+                    if store.isFilmstripVisible {
                         FilmstripView(store: store)
                             .padding(.top, Spacing.s)
                             .padding(.bottom, Spacing.s)

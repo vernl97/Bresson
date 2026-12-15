@@ -66,7 +66,7 @@ struct ShortcutsSheetView: View {
     // MARK: - Shortcut tables
 
     private static let editorRows: [(keys: [String], description: String)] = [
-        (["←", "→"], "Previous / next frame"),
+        (["↑", "↓"], "Previous / next frame (filmstrip open)"),
         (["Esc"], "Back to the roll"),
         (["B"], "Before / after"),
         (["⇧", "B"], "Split view"),

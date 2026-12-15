@@ -4,6 +4,10 @@ import Foundation
 extension EditorStore {
     // MARK: Convenience computed properties
 
+    /// Filmstrip sidebar as rendered by `EditorShellView`: toggled on
+    /// and the roll has frames to show.
+    var isFilmstripVisible: Bool { showFilmstrip && hasRollFrames }
+
     var activeIndex: Int? { editor?.index ?? roll?.active }
     /// Non-optional index for views that assume an open frame.
     var currentIndex: Int { activeIndex ?? 0 }
