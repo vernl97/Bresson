@@ -12,6 +12,11 @@ profile="${1:-release}"
 case "$profile" in
   release)
     cargo build --no-default-features --features ffi --release
+    # Cargo/rustc do not strip staticlib members (notably prebuilt std objects),
+    # leaving embedded LLVM bitcode, DWARF and local symbols in the archive.
+    # Stripping is a pure archive/metadata reduction: the linked executable's
+    # code and data sections are unchanged, and all exported `nlp_*` symbols stay.
+    /usr/bin/strip -S -x "$PWD/target/release/libnlp_studio.a"
     echo "$PWD/target/release/libnlp_studio.a"
     ;;
   fast)
