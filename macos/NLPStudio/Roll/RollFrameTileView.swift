@@ -52,6 +52,11 @@ struct RollFrameTileView: View {
         .contextMenu { contextMenu }
         .animation(EditorAnimation.controlSpring, value: isHovered)
         .animation(EditorAnimation.controlSpring, value: isSelected)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            store.selectFrameInGrid(index, shift: false, command: false)
+        }
+        .accessibilityAction(named: "Open in Editor") { store.selectFrame(index) }
         .accessibilityLabel(frame.name)
         .accessibilityIdentifier("roll-frame-\(index)")
     }
@@ -60,7 +65,7 @@ struct RollFrameTileView: View {
 
     private var captionRow: some View {
         HStack(spacing: Spacing.xs) {
-            Text(String(format: "%02d", index + 1))
+            Text((index + 1), format: .number.grouping(.never).precision(.integerLength(2...)))
                 .appText(.hudBadge)
                 .foregroundStyle(
                     isSelected
@@ -160,6 +165,7 @@ struct RollFrameTileView: View {
 /// body (gestures/context menu/caption).
 private struct RollFrameThumbnailView: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let index: Int
     let frame: WireFrameSummary
     let isHovered: Bool
@@ -176,11 +182,11 @@ private struct RollFrameThumbnailView: View {
                 photoSurface(image)
             } else {
                 placeholderSurface
+                    .accessibilityHidden(true)
             }
         }
         .padding(4)
-        .scaleEffect(isHovered ? 1.015 : 1.0)
-        .accessibilityHidden(true)
+        .scaleEffect(isHovered && !reduceMotion ? 1.015 : 1.0)
         .task(id: thumbId) {
             if let id = thumbId { store.requestThumbnail(id) }
         }
@@ -191,10 +197,11 @@ private struct RollFrameThumbnailView: View {
             .resizable()
             .scaledToFit()
             .clipShape(RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
+            .accessibilityHidden(true)
             .overlay {
                 RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
                     .strokeBorder(
-                        Color.white.opacity(isHovered ? 0.22 : 0.10),
+                        isHovered ? EditorColor.frameTileHoverRim : EditorColor.frameTileRestRim,
                         lineWidth: 0.75
                     )
             }
@@ -202,11 +209,12 @@ private struct RollFrameThumbnailView: View {
                 if isHovered || frame.flag != .none {
                     flagBadge
                         .padding(Spacing.xs + 2)
-                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        .transition(reduceMotion ? AnyTransition.opacity
+                            : .opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
             .opacity(isRejectedHidden ? rejectedDimOpacity : 1)
-            .shadow(color: Color.black.opacity(0.45), radius: 8, y: 3)
+            .shadow(color: EditorColor.frameTileShadow, radius: 8, y: 3)
             .overlay {
                 if isSelected {
                     RoundedRectangle(cornerRadius: Radius.m + 3, style: .continuous)
@@ -261,8 +269,8 @@ private struct RollFrameThumbnailView: View {
         .padding(.vertical, Spacing.xxs)
         .background(
             Capsule()
-                .fill(Color.black.opacity(0.62))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+                .fill(EditorColor.flagBadgeBackground)
+                .overlay(Capsule().strokeBorder(EditorColor.flagBadgeHairline, lineWidth: 0.5))
         )
     }
 

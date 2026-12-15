@@ -11,6 +11,7 @@ struct InspectorCard<Content: View>: View {
     var horizontalPadding: CGFloat = Spacing.m
     var verticalPadding: CGFloat = Spacing.m
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var internalCollapsed = false
     private let content: Content
 
@@ -70,7 +71,7 @@ struct InspectorCard<Content: View>: View {
                 .strokeBorder(EditorColor.cardHairline, lineWidth: EditorMetrics.hairlineWidth)
                 .allowsHitTesting(false)
         }
-        .animation(EditorAnimation.panelSpring, value: isBodyVisible)
+        .animation(reduceMotion ? nil : EditorAnimation.panelSpring, value: isBodyVisible)
         .accessibilityIdentifier(accessibilityIdentifier ?? "\(title)-card")
     }
 
@@ -83,13 +84,20 @@ struct InspectorCard<Content: View>: View {
 
             Spacer(minLength: Spacing.s)
 
+            if isModified, let onReset {
+                Button("Reset \(title)", systemImage: "arrow.counterclockwise", action: onReset)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(PixelmatorIconButtonStyle(diameter: EditorMetrics.cardIconButtonDiameter))
+                    .help("Reset \(title)")
+            }
+
             if let toggleBinding {
-                PixelmatorToggle(isOn: toggleBinding)
+                PixelmatorToggle(isOn: toggleBinding, accessibilityLabel: "Enable \(title)")
             }
 
             if isCollapsedBinding != nil || showsCollapseDisclosure {
                 Button {
-                    withAnimation(EditorAnimation.panelSpring) {
+                    withAnimation(reduceMotion ? nil : EditorAnimation.panelSpring) {
                         effectiveCollapsed.wrappedValue.toggle()
                     }
                 } label: {
@@ -99,6 +107,8 @@ struct InspectorCard<Content: View>: View {
                         .rotationEffect(.degrees(effectiveCollapsed.wrappedValue ? 0 : 90))
                 }
                 .buttonStyle(PixelmatorIconButtonStyle(diameter: EditorMetrics.cardIconButtonDiameter))
+                .accessibilityLabel(effectiveCollapsed.wrappedValue ? "Expand" : "Collapse")
+                .help(effectiveCollapsed.wrappedValue ? "Expand" : "Collapse")
             }
         }
         .frame(minHeight: EditorMetrics.cardHeaderHeight)

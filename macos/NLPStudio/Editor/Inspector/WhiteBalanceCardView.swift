@@ -6,6 +6,7 @@ import SwiftUI
 /// auto modes show their result dimmed (`isAuto`).
 struct WhiteBalanceCardView: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @State private var wbOptions: [(value: String, label: String)]
 
     init(store: EditorStore) {
@@ -27,30 +28,6 @@ struct WhiteBalanceCardView: View {
         return "Auto " + raw.dropFirst(4)
     }
 
-    private var tempBinding: Binding<Double> {
-        Binding(
-            get: { Double(store.settings.wb_temp) },
-            set: { value in
-                store.previewSettings {
-                    $0.wb_temp = Float(value)
-                    $0.wb_mode = "Custom"
-                }
-            }
-        )
-    }
-
-    private var tintBinding: Binding<Double> {
-        Binding(
-            get: { Double(store.settings.wb_tint) * 3 },
-            set: { value in
-                store.previewSettings {
-                    $0.wb_tint = Float(value / 3)
-                    $0.wb_mode = "Custom"
-                }
-            }
-        )
-    }
-
     var body: some View {
         InspectorCard(
             title: "White Balance",
@@ -60,10 +37,7 @@ struct WhiteBalanceCardView: View {
             VStack(spacing: Spacing.s) {
                 HStack(spacing: Spacing.s) {
                     PixelmatorPicker(
-                        selection: Binding(
-                            get: { store.settings.wb_mode },
-                            set: { value in store.commitSettings { $0.wb_mode = value } }
-                        ),
+                        selection: $store.wbMode,
                         options: wbOptions,
                         accessibilityLabel: "White Balance Mode",
                         accessibilityIdentifier: "white-balance-mode-picker"
@@ -77,14 +51,21 @@ struct WhiteBalanceCardView: View {
                             .foregroundStyle(store.activeTool == .whiteBalance ? EditorColor.accent : EditorColor.foregroundPrimary)
                     }
                     .buttonStyle(PixelmatorIconButtonStyle(diameter: EditorMetrics.controlHeight))
+                    .overlay {
+                        if differentiateWithoutColor, store.activeTool == .whiteBalance {
+                            Circle().strokeBorder(EditorColor.accent, lineWidth: 2)
+                        }
+                    }
                     .help("Pick Neutral Grey (W)")
                     .accessibilityLabel("Pick Neutral Grey")
+                    .accessibilityValue(store.activeTool == .whiteBalance ? "On" : "Off")
+                    .accessibilityAddTraits(store.activeTool == .whiteBalance ? .isSelected : [])
                     .accessibilityIdentifier("white-balance-eyedropper")
                 }
 
                 PrecisionSlider(
                     title: "Temp",
-                    value: tempBinding,
+                    value: $store.wbTempValue,
                     in: -50...50,
                     defaultValue: isAuto ? Double(store.settings.wb_temp) : 0,
                     step: 0.1,
@@ -96,7 +77,7 @@ struct WhiteBalanceCardView: View {
                 )
                 PrecisionSlider(
                     title: "Tint",
-                    value: tintBinding,
+                    value: $store.wbTintScaled,
                     in: -150...150,
                     defaultValue: isAuto ? Double(store.settings.wb_tint) * 3 : 0,
                     step: 1,

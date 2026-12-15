@@ -105,12 +105,14 @@ private struct CropPixelFieldPreview: View {
     }
 }
 
+@MainActor
 private struct ToolOverlayPreview<Overlay: View>: View {
     let overlay: Overlay
+    @State private var image = PreviewFixtures.sampleImage()
 
     var body: some View {
         ZStack {
-            Image(nsImage: PreviewFixtures.sampleImage())
+            Image(nsImage: image)
                 .resizable()
                 .frame(width: 720, height: 480)
             overlay

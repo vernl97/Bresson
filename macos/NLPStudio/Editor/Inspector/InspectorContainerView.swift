@@ -5,6 +5,8 @@ import SwiftUI
 /// the single panel glass), and a pinned dual-pill Compare/Reset footer.
 struct InspectorContainerView: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
     private var isAdjustTool: Bool { store.activeTool == .adjust }
 
@@ -49,7 +51,7 @@ struct InspectorContainerView: View {
             }
         }
         .frame(width: EditorMetrics.inspectorWidth)
-        .animation(EditorAnimation.inspectorSwap, value: store.activeTool)
+        .animation(reduceMotion ? nil : EditorAnimation.inspectorSwap, value: store.activeTool)
         .inspectorPanel()
         .accessibilityIdentifier("editor-inspector")
     }
@@ -57,7 +59,7 @@ struct InspectorContainerView: View {
     /// The card swap: a quick fade with a few points of travel, so the
     /// sidebar changes content without the rest of the window reacting.
     private var contentSwap: AnyTransition {
-        .opacity.combined(with: .offset(y: Spacing.xs))
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Spacing.xs))
     }
 
     @ViewBuilder
@@ -117,13 +119,13 @@ struct InspectorContainerView: View {
                     .foregroundStyle(EditorColor.foregroundPrimary)
                     .lineLimit(1)
                     .contentTransition(.opacity)
-                    .animation(EditorAnimation.inspectorSwap, value: headerTitle)
+                    .animation(reduceMotion ? nil : EditorAnimation.inspectorSwap, value: headerTitle)
 
                 Spacer()
 
                 if isAdjustTool {
                     Button {
-                        withAnimation(EditorAnimation.controlSpring) { store.showPrintCurves.toggle() }
+                        withAnimation(reduceMotion ? nil : EditorAnimation.controlSpring) { store.showPrintCurves.toggle() }
                     } label: {
                         Image(systemName: store.showPrintCurves ? "chart.bar" : "point.topleft.down.to.point.bottomright.curvepath")
                             .appText(.panelSymbol)
@@ -131,6 +133,7 @@ struct InspectorContainerView: View {
                     }
                     .buttonStyle(PixelmatorIconButtonStyle())
                     .help(store.showPrintCurves ? "Show Histogram" : "Show Print Curves")
+                    .accessibilityLabel(store.showPrintCurves ? "Show Histogram" : "Show Print Curves")
                     .accessibilityIdentifier("inspector-histogram-curves-toggle")
 
                     Menu {
@@ -260,10 +263,7 @@ struct InspectorContainerView: View {
             .accessibilityIdentifier("inspector-convert")
         } else {
             PixelmatorPicker(
-                selection: Binding(
-                    get: { store.settings.tone_profile },
-                    set: { value in store.commitSettings { $0.tone_profile = value } }
-                ),
+                selection: $store.toneProfile,
                 options: store.presets.tone_profiles.map { (value: $0.value, label: $0.label) },
                 accessibilityLabel: "Tone Profile",
                 accessibilityIdentifier: "inspector-tone-profile-picker"
@@ -278,7 +278,7 @@ struct InspectorContainerView: View {
     private var inspectorFooter: some View {
         HStack(spacing: Spacing.s) {
             Button {
-                withAnimation(EditorAnimation.controlSpring) {
+                withAnimation(reduceMotion ? nil : EditorAnimation.controlSpring) {
                     store.showBefore.toggle()
                     if store.showBefore { store.showSplit = false }
                 }
@@ -289,7 +289,15 @@ struct InspectorContainerView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(PixelmatorPillButtonStyle())
+            .overlay {
+                if differentiateWithoutColor, store.showBefore {
+                    Capsule().strokeBorder(EditorColor.accent, lineWidth: 2)
+                }
+            }
             .help("Before / After (B)")
+            .accessibilityLabel("Before / After")
+            .accessibilityValue(store.showBefore ? "On" : "Off")
+            .accessibilityAddTraits(store.showBefore ? .isSelected : [])
             .accessibilityIdentifier("inspector-compare")
 
             Button {

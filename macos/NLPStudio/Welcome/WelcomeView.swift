@@ -8,43 +8,36 @@ struct WelcomeView: View {
     @Bindable var store: EditorStore
     @State private var isDropTargeted = false
 
-    private let cardPadding: CGFloat = 0
-    private let leftShare: CGFloat = 0.63
-
     var body: some View {
-        GeometryReader { geo in
-            let cardWidth = max(0, geo.size.width - cardPadding * 2)
-            ZStack {
-                WelcomeWindowBackground()
-                    .ignoresSafeArea()
-                HStack(spacing: 0) {
-                    leftPanel
-                        .frame(width: cardWidth * leftShare)
-                    WelcomeRecentRollsView(store: store)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(EditorColor.cardHairline, lineWidth: EditorMetrics.hairlineWidth)
-                }
-                .overlay(alignment: .topLeading) {
-                    WelcomeCloseButton { NSApp.keyWindow?.performClose(nil) }
-                        .padding(Spacing.l)
-                }
-                .overlay {
-                    if isDropTargeted {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(EditorColor.accent, lineWidth: 3)
-                            .padding(Spacing.xs)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .padding(cardPadding)
+        ZStack {
+            WelcomeWindowBackground()
+                .ignoresSafeArea()
+            HStack(spacing: 0) {
+                leftPanel
+                    .containerRelativeFrame(.horizontal, count: 100, span: 63, spacing: 0)
+                WelcomeRecentRollsView(store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(EditorColor.cardHairline, lineWidth: EditorMetrics.hairlineWidth)
+            }
+            .overlay(alignment: .topLeading) {
+                WelcomeCloseButton { NSApp.keyWindow?.performClose(nil) }
+                    .padding(Spacing.l)
+            }
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(EditorColor.accent, lineWidth: 3)
+                        .padding(Spacing.xs)
+                        .allowsHitTesting(false)
+                }
+            }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
             store.openPaths(urls)
@@ -107,6 +100,7 @@ struct WelcomeView: View {
         HStack(spacing: Spacing.xs + 1) {
             Image(systemName: "film")
                 .appText(.welcomeFilmSymbol)
+                .accessibilityHidden(true)
             Text("Bresson")
                 .appText(.welcomeBrand)
         }
@@ -149,6 +143,7 @@ struct WelcomeView: View {
             Image(systemName: systemImage)
                 .appText(.welcomeActionSymbol)
                 .frame(width: 20)
+                .accessibilityHidden(true)
             Text(title)
             Spacer(minLength: 0)
         }

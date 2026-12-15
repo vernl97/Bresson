@@ -188,10 +188,6 @@ private struct BottomCenterHudToolBar: View {
     private static let healOverlayOptions: [(value: HealOverlayMode, label: String)] =
         HealOverlayMode.allCases.map { (value: $0, label: $0.rawValue) }
 
-    private var sensitivityBinding: Binding<Double> {
-        Binding(get: { Double(store.healState.visualizeLevel) }, set: { store.healState.visualizeLevel = Float($0) })
-    }
-
     var body: some View {
         if store.activeTool == .heal || store.activeTool == .burn {
             HStack(spacing: Spacing.m) {
@@ -222,7 +218,7 @@ private struct BottomCenterHudToolBar: View {
             .accessibilityIdentifier("heal-overlay-picker")
             PixelmatorToggle("Visualize Spots", isOn: $store.healState.visualizeSpots)
                 .accessibilityIdentifier("heal-visualize-toggle")
-            PrecisionSlider(title: "Sensitivity", value: sensitivityBinding, in: 0...1, defaultValue: 0.5, step: 0.05)
+            PrecisionSlider(title: "Sensitivity", value: $store.healState.visualizeLevelDouble, in: 0...1, defaultValue: 0.5, step: 0.05)
                 .disabled(!store.healState.visualizeSpots)
                 .frame(width: EditorMetrics.sliderScrubPointsForFullRange)
                 .accessibilityIdentifier("heal-visualize-level")

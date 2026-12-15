@@ -28,19 +28,16 @@ struct ColourLookCardView: View {
                 toneSliders
 
                 Divider()
-                    .overlay(EditorColor.cardHairline)
+                    .overlay { EditorColor.cardHairline }
                     .padding(.vertical, Spacing.xxs)
 
                 PixelmatorPicker(
-                    selection: Binding(
-                        get: { store.settings.lut },
-                        set: { value in store.commitSettings { $0.lut = value } }
-                    ),
+                    selection: $store.lut,
                     options: store.presets.luts.map { (value: $0.value, label: $0.label) },
                     accessibilityLabel: "Look",
                     accessibilityIdentifier: "look-picker"
                 )
-                slider(title: "Amount", keyPath: \.lut_strength, in: 0...200, defaultValue: 100, unit: "%")
+                slider(title: "Amount", value: $store.lutStrength, in: 0...200, defaultValue: 100, unit: "%")
                 saturationSlider
             }
         }
@@ -51,32 +48,32 @@ struct ColourLookCardView: View {
     private var toneSliders: some View {
         switch colourTab.rawValue {
         case "Highlights":
-            cmySliders(cyan: \.high_cyan, magenta: \.high_tint, yellow: \.high_temp)
-            slider(title: "Range", keyPath: \.high_range, in: 1...10, defaultValue: 5)
+            cmySliders(cyan: $store.highCyan, magenta: $store.highTint, yellow: $store.highTemp)
+            slider(title: "Range", value: $store.highRange, in: 1...10, defaultValue: 5)
         case "Shadows":
-            cmySliders(cyan: \.shadow_cyan, magenta: \.shadow_tint, yellow: \.shadow_temp)
-            slider(title: "Range", keyPath: \.shadow_range, in: 1...10, defaultValue: 5)
+            cmySliders(cyan: $store.shadowCyan, magenta: $store.shadowTint, yellow: $store.shadowTemp)
+            slider(title: "Range", value: $store.shadowRange, in: 1...10, defaultValue: 5)
         default:
-            cmySliders(cyan: \.mid_cyan, magenta: \.mid_tint, yellow: \.mid_temp)
+            cmySliders(cyan: $store.midCyan, magenta: $store.midTint, yellow: $store.midTemp)
         }
     }
 
     private func cmySliders(
-        cyan: WritableKeyPath<WireSettings, Float>,
-        magenta: WritableKeyPath<WireSettings, Float>,
-        yellow: WritableKeyPath<WireSettings, Float>
+        cyan: Binding<Double>,
+        magenta: Binding<Double>,
+        yellow: Binding<Double>
     ) -> some View {
         VStack(spacing: Spacing.xs) {
-            slider(title: "Cyan", keyPath: cyan, in: -75...75, defaultValue: 0, trackGradient: EditorColor.redCyanGradient)
-            slider(title: "Magenta", keyPath: magenta, in: -75...75, defaultValue: 0, trackGradient: EditorColor.greenMagentaGradient)
-            slider(title: "Yellow", keyPath: yellow, in: -75...75, defaultValue: 0, trackGradient: EditorColor.blueYellowGradient)
+            slider(title: "Cyan", value: cyan, in: -75...75, defaultValue: 0, trackGradient: EditorColor.redCyanGradient)
+            slider(title: "Magenta", value: magenta, in: -75...75, defaultValue: 0, trackGradient: EditorColor.greenMagentaGradient)
+            slider(title: "Yellow", value: yellow, in: -75...75, defaultValue: 0, trackGradient: EditorColor.blueYellowGradient)
         }
     }
 
     private var saturationSlider: some View {
         PrecisionSlider(
             title: "Saturation",
-            value: saturationBinding,
+            value: $store.postSaturation,
             in: 1...10,
             defaultValue: 5,
             step: 1,
@@ -86,20 +83,9 @@ struct ColourLookCardView: View {
         )
     }
 
-    private var saturationBinding: Binding<Double> {
-        Binding(
-            get: { Double(store.settings.post_saturation) },
-            set: { value in
-                store.previewSettings {
-                    $0.post_saturation = UInt8(min(max(value.rounded(), 1), 10))
-                }
-            }
-        )
-    }
-
     private func slider(
         title: String,
-        keyPath: WritableKeyPath<WireSettings, Float>,
+        value: Binding<Double>,
         in range: ClosedRange<Double>,
         defaultValue: Double,
         step: Double = 1,
@@ -108,7 +94,7 @@ struct ColourLookCardView: View {
     ) -> some View {
         PrecisionSlider(
             title: title,
-            value: binding(for: keyPath),
+            value: value,
             in: range,
             defaultValue: defaultValue,
             step: step,
@@ -116,13 +102,6 @@ struct ColourLookCardView: View {
             unit: unit,
             onDragBegan: { store.beginEdit() },
             onDragEnded: { store.commitCurrentSettings() }
-        )
-    }
-
-    private func binding(for keyPath: WritableKeyPath<WireSettings, Float>) -> Binding<Double> {
-        Binding(
-            get: { Double(store.settings[keyPath: keyPath]) },
-            set: { value in store.previewSettings { $0[keyPath: keyPath] = Float(value) } }
         )
     }
 }

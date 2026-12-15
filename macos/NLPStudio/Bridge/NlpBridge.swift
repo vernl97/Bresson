@@ -34,11 +34,10 @@ final class NlpBridge {
             }
             scheduled = true
             lock.unlock()
-            DispatchQueue.main.async {
-                self.lock.lock()
-                self.scheduled = false
-                self.lock.unlock()
-                MainActor.assumeIsolated { self.bridge?.onWake?() }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.lock.withLock { self.scheduled = false }
+                self.bridge?.onWake?()
             }
         }
     }
@@ -75,7 +74,10 @@ final class NlpBridge {
             nlp_session_free(handle)
         }
         if let box = wakeBox {
-            DispatchQueue.main.async { box.release() }
+            let retained = box.takeRetainedValue()
+            Task { @MainActor in
+                withExtendedLifetime(retained) {}
+            }
         }
     }
 
@@ -316,8 +318,10 @@ final class NlpBridge {
     private func formatReadout(_ out: NlpReadout) -> String {
         var text = "RGB \(out.r) \(out.g) \(out.b)"
         if out.has_density != 0 {
-            text += String(format: "  ·  D %.2f %.2f %.2f", locale: Locale(identifier: "en_US_POSIX"),
-                           arguments: [Double(out.d0), Double(out.d1), Double(out.d2)])
+            let d0 = Double(out.d0).formatted(.number.precision(.fractionLength(2)))
+            let d1 = Double(out.d1).formatted(.number.precision(.fractionLength(2)))
+            let d2 = Double(out.d2).formatted(.number.precision(.fractionLength(2)))
+            text += "  ·  D \(d0) \(d1) \(d2)"
         }
         return text
     }

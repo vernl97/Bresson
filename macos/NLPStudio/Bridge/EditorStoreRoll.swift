@@ -108,7 +108,7 @@ extension EditorStore {
             let a = roll?.anchor ?? next
             let anchorPos = order.firstIndex(of: a) ?? nextPos
             let (lo, hi) = (min(anchorPos, nextPos), max(anchorPos, nextPos))
-            setSelection(Array(order[lo...hi]), active: next, anchor: roll?.anchor)
+            setSelection(Array(order[lo...hi]), active: next, anchor: a)
         } else {
             setSelection([next], active: next, anchor: next)
         }

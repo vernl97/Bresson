@@ -12,7 +12,8 @@ struct ExportSheetView: View {
     @State private var targets: [Int]
     @State private var customPresets: [WireExportPreset]
     @State private var lastCommitted: DefaultsSnapshot
-    @State private var presetDraftName: String?
+    @State private var presetDraftName = ""
+    @State private var isNamingPreset = false
     @State private var showPresetsAndTokens = false
     @State private var previewFileName = ""
     @State private var previewOutputDir = ""
@@ -43,13 +44,16 @@ struct ExportSheetView: View {
 
             Divider().overlay(EditorColor.cardHairline)
 
-            VStack(alignment: .leading, spacing: Spacing.m) {
-                formatSection
-                summaryLine(fileName: previewFileName, outputDir: previewOutputDir)
-                presetsDisclosure
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: Spacing.m) {
+                    formatSection
+                    summaryLine(fileName: previewFileName, outputDir: previewOutputDir)
+                    presetsDisclosure
+                }
+                .padding(.horizontal, Spacing.xl)
+                .padding(.vertical, Spacing.l)
             }
-            .padding(.horizontal, Spacing.xl)
-            .padding(.vertical, Spacing.l)
+            .frame(maxHeight: 560)
 
             Divider().overlay(EditorColor.cardHairline)
 
@@ -110,16 +114,22 @@ struct ExportSheetView: View {
                 TextField("{name}{suffix}", text: $draft.name_template)
                     .textFieldStyle(.roundedBorder)
                     .tint(EditorColor.accent)
+                    .accessibilityLabel("File name template")
             }
 
             formRow("Where:") {
                 HStack(spacing: Spacing.s) {
-                    PixelmatorPicker(selection: destinationBinding, options: Self.destinations)
+                    PixelmatorPicker(
+                        selection: destinationBinding,
+                        options: Self.destinations,
+                        accessibilityLabel: "Destination folder"
+                    )
                     if draft.output_dir == nil && draft.placement == "Subfolder" {
                         TextField("Positives", text: $draft.subfolder)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 112)
                             .help("Subfolder name")
+                            .accessibilityLabel("Subfolder name")
                     } else if draft.output_dir != nil {
                         Button("Choose…") { pickCustomFolder() }
                             .buttonStyle(.bordered)
@@ -134,19 +144,20 @@ struct ExportSheetView: View {
     @ViewBuilder
     private var formatSection: some View {
         formRow("Format:") {
-            PixelmatorPicker(selection: $draft.format, options: Self.formats)
+            PixelmatorPicker(selection: $draft.format, options: Self.formats, accessibilityLabel: "Format")
         }
 
         formRow("Color Profile:") {
-            PixelmatorPicker(selection: $draft.space, options: Self.spaces)
+            PixelmatorPicker(selection: $draft.space, options: Self.spaces, accessibilityLabel: "Color profile")
         }
 
         if draft.format == "Jpeg" {
             formRow("Quality:") {
                 HStack(spacing: Spacing.s) {
-                    Slider(value: jpegQualityBinding, in: 1...100, step: 1)
+                    Slider(value: $draft.jpegQualityValue, in: 1...100, step: 1)
                         .tint(EditorColor.accent)
                         .controlSize(.small)
+                        .accessibilityLabel("JPEG quality")
                     Text("\(draft.jpeg_quality) %")
                         .appText(.tabularValue)
                         .foregroundStyle(EditorColor.foregroundPrimary)
@@ -165,9 +176,11 @@ struct ExportSheetView: View {
             formRow("HDR:") {
                 HStack(spacing: Spacing.s) {
                     PixelmatorToggle(isOn: $draft.hdr)
+                        .accessibilityLabel("HDR gain map (ISO 21496-1)")
                     Text("Gain map (ISO 21496-1)")
                         .appText(.caption)
                         .foregroundStyle(EditorColor.foregroundSecondary)
+                        .accessibilityHidden(true)
                 }
             }
         }
@@ -182,16 +195,16 @@ struct ExportSheetView: View {
         }
 
         formRow("Size:") {
-            PixelmatorPicker(selection: longEdgeBinding, options: Self.longEdges)
+            PixelmatorPicker(selection: $draft.longEdgeValue, options: Self.longEdges, accessibilityLabel: "Export size")
         }
 
         formRow("Sharpening:") {
-            PixelmatorPicker(selection: $draft.sharpening, options: Self.sharpenings)
+            PixelmatorPicker(selection: $draft.sharpening, options: Self.sharpenings, accessibilityLabel: "Sharpening")
         }
     }
 
     private func summaryLine(fileName: String, outputDir: String) -> some View {
-        let folder = URL(fileURLWithPath: outputDir).lastPathComponent
+        let folder = outputDir.isEmpty ? "" : URL(fileURLWithPath: outputDir).lastPathComponent
         let parts = [
             fileName.isEmpty ? nil : (targets.count > 1 ? "\(fileName) (+\(targets.count - 1))" : fileName),
             folder.isEmpty ? nil : folder,
@@ -218,24 +231,30 @@ struct ExportSheetView: View {
                         selection: presetBinding,
                         options: allPresets.map { (value: $0.name, label: $0.name) } + [(value: "", label: "Custom")]
                     )
-                    if presetDraftName == nil {
+                    if !isNamingPreset {
                         if isCurrentCustom {
                             Button("Delete") { deleteCurrentPreset() }.buttonStyle(.bordered)
                         } else {
-                            Button("Save As…") { presetDraftName = "" }.buttonStyle(.bordered)
+                            Button("Save As…") {
+                                presetDraftName = ""
+                                isNamingPreset = true
+                            }.buttonStyle(.bordered)
                         }
                     }
                 }
 
-                if presetDraftName != nil {
+                if isNamingPreset {
                     HStack(spacing: Spacing.s) {
-                        TextField("Preset name", text: Binding(get: { presetDraftName ?? "" }, set: { presetDraftName = $0 }))
+                        TextField("Preset name", text: $presetDraftName)
                             .textFieldStyle(.roundedBorder)
                         Button("Save") { savePresetDraft() }
                             .buttonStyle(.borderedProminent)
                             .tint(EditorColor.accent)
-                            .disabled(presetDraftName?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
-                        Button("Cancel") { presetDraftName = nil }.buttonStyle(.bordered)
+                            .disabled(presetDraftName.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button("Cancel") {
+                            presetDraftName = ""
+                            isNamingPreset = false
+                        }.buttonStyle(.bordered)
                     }
                 }
 
@@ -318,12 +337,13 @@ struct ExportSheetView: View {
         })
     }
     private func savePresetDraft() {
-        let name = (presetDraftName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = presetDraftName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         let preset = WireExportPreset(name: name, export: Self.withoutDestination(draft))
         if let index = customPresets.firstIndex(where: { $0.name == name }) { customPresets[index] = preset }
         else { customPresets.append(preset) }
-        presetDraftName = nil
+        presetDraftName = ""
+        isNamingPreset = false
         flushDefaults()
     }
     private func deleteCurrentPreset() {
@@ -338,12 +358,6 @@ struct ExportSheetView: View {
         return copy
     }
 
-    private var jpegQualityBinding: Binding<Double> {
-        Binding(get: { Double(draft.jpeg_quality) }, set: { draft.jpeg_quality = UInt8(min(max($0.rounded(), 1), 100)) })
-    }
-    private var longEdgeBinding: Binding<Int> {
-        Binding(get: { Int(draft.long_edge) }, set: { draft.long_edge = UInt32(max(0, $0)) })
-    }
     private func formRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .center, spacing: Spacing.m) {
             Text(label)

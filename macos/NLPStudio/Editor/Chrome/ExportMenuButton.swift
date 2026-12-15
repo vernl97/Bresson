@@ -15,7 +15,7 @@ struct ExportMenuButton: View {
         }
         .disabled(disabled)
         .help("Share, Quick Export or Export… (⌘E)")
-        .background(ExportMenuAnchor { anchorView = $0 })
+        .background { ExportMenuAnchor { anchorView = $0 } }
     }
 
     private func presentMenu() {
@@ -118,7 +118,7 @@ private struct ExportMenuAnchor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = AnchorView()
-        DispatchQueue.main.async { onResolve(view) }
+        Task { @MainActor in onResolve(view) }
         return view
     }
 

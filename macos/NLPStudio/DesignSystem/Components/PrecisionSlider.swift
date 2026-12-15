@@ -17,6 +17,7 @@ struct PrecisionSlider: View {
     var accessibilityIdentifier: String?
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isEditing = false
     @State private var editingText = ""
     @State private var isHoveringLabel = false
@@ -51,16 +52,28 @@ struct PrecisionSlider: View {
         return base + (isFineDrag ? 1 : 0)
     }
 
-    private static let decimalFormats = ["%.0f", "%.1f", "%.2f", "%.3f", "%.4f"]
-
     private func formatted(_ number: Double) -> String {
-        let places = min(max(decimalPlaces, 0), Self.decimalFormats.count - 1)
-        return String(format: Self.decimalFormats[places], number)
+        let places = min(max(decimalPlaces, 0), 4)
+        return number.formatted(
+            .number
+                .grouping(.never)
+                .precision(.fractionLength(places))
+        )
     }
     private var displayText: String { formatted(value) + (unit ?? "") }
     private var effectiveStep: Double { let raw = isFineDrag ? step / 10 : step; return raw > 0 ? raw : 1 }
     private func snapped(_ number: Double, step: Double) -> Double {
-        step > 0 ? (number / step).rounded() * step : number
+        let snapped = step > 0 ? (number / step).rounded() * step : number
+        return min(max(snapped, range.lowerBound), range.upperBound)
+    }
+
+    private func parsed(_ text: String) -> Double? {
+        if let value = Double(text) { return value }
+        let separator = Locale.current.decimalSeparator ?? ","
+        let normalized = text
+            .replacingOccurrences(of: separator, with: ".")
+            .replacingOccurrences(of: " ", with: "")
+        return Double(normalized)
     }
 
     private func applyTrackDrag(locationX: CGFloat, translationX: CGFloat, width: CGFloat) {
@@ -98,15 +111,22 @@ struct PrecisionSlider: View {
         onDragEnded?()
     }
 
+    private func commitValue(_ next: Double, animated: Bool = false) {
+        guard next != value else { return }
+        onDragBegan?()
+        if animated {
+            withAnimation(EditorAnimation.controlSpring) { value = next }
+        } else {
+            value = next
+        }
+        onDragEnded?()
+    }
+
     private func resetToDefault() {
         if dragStartValue != nil { dragStartValue = nil }
         if isEditing { isEditing = false }
         let next = snapped(defaultValue, step: step)
-        if next != value {
-            withAnimation(EditorAnimation.controlSpring) {
-                value = next
-            }
-        }
+        commitValue(next, animated: !reduceMotion)
     }
 
     private func beginEditing() {
@@ -121,9 +141,9 @@ struct PrecisionSlider: View {
         if let unit, text.hasSuffix(unit) {
             text = String(text.dropLast(unit.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if let parsed = Double(text) {
-            let next = snapped(parsed, step: step > 0 ? step : 1)
-            if next != value { value = next }
+        if let number = parsed(text) {
+            let next = snapped(number, step: step > 0 ? step : 1)
+            commitValue(next)
         }
     }
 
@@ -141,34 +161,43 @@ struct PrecisionSlider: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityValue(text)
+        .accessibilityAdjustableAction { direction in
+            let delta = (direction == .increment ? 1 : -1) * effectiveStep
+            let next = snapped(
+                min(max(clampedValue + delta, range.lowerBound), range.upperBound),
+                step: effectiveStep
+            )
+            commitValue(next)
+        }
         .accessibilityIdentifier(accessibilityIdentifier ?? "\(title)-slider")
     }
 
     private var labelRow: some View {
-        HStack(spacing: Spacing.xs) {
-            Text(title)
-                .appText(.controlLabel)
-                .foregroundStyle(isAuto ? EditorColor.foregroundPrimary.opacity(EditorMetrics.autoOpacity) : EditorColor.foregroundPrimary)
+        Button(action: resetToDefault) {
+            HStack(spacing: Spacing.xs) {
+                Text(title)
+                    .appText(.controlLabel)
+                    .foregroundStyle(isAuto ? EditorColor.foregroundPrimary.opacity(EditorMetrics.autoOpacity) : EditorColor.foregroundPrimary)
 
-            if isModified {
-                if isHoveringLabel {
-                    Button(action: resetToDefault) {
+                if isModified {
+                    if isHoveringLabel {
                         Image(systemName: "arrow.counterclockwise")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(EditorColor.accent)
+                    } else {
+                        Circle()
+                            .fill(EditorColor.accent)
+                            .frame(width: EditorMetrics.modifiedDotDiameter, height: EditorMetrics.modifiedDotDiameter)
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    Circle()
-                        .fill(EditorColor.accent)
-                        .frame(width: EditorMetrics.modifiedDotDiameter, height: EditorMetrics.modifiedDotDiameter)
                 }
             }
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .disabled(!isModified)
         .onHover { isHoveringLabel = $0 }
-        .onTapGesture { if isModified { resetToDefault() } }
         .help(isModified ? "Click to reset \(title)" : title)
+        .accessibilityLabel(isModified ? "Reset \(title)" : title)
     }
 
     @ViewBuilder
@@ -196,6 +225,8 @@ struct PrecisionSlider: View {
         .frame(width: EditorMetrics.valueReadoutWidth, alignment: .trailing)
         .contentShape(Rectangle())
         .onTapGesture { beginEditing() }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { beginEditing() }
         .gesture(
             DragGesture(minimumDistance: Spacing.xxs)
                 .onChanged { applyReadoutScrub(translationX: $0.translation.width) }

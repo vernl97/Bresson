@@ -11,9 +11,9 @@ struct FinishingCardView: View {
             onReset: { store.resetSection("print_character") }
         ) {
             VStack(spacing: Spacing.xs) {
-                slider(title: "Glow", keyPath: \.glow, in: -50...50, defaultValue: 0)
-                slider(title: "Fade", keyPath: \.fade, in: -50...50, defaultValue: 0)
-                slider(title: "Chroma Noise", keyPath: \.chroma_denoise, in: 0...100, defaultValue: 25)
+                slider(title: "Glow", value: $store.glow, in: -50...50, defaultValue: 0)
+                slider(title: "Fade", value: $store.fade, in: -50...50, defaultValue: 0)
+                slider(title: "Chroma Noise", value: $store.chromaDenoise, in: 0...100, defaultValue: 25)
             }
         }
         .accessibilityIdentifier("finishing-card")
@@ -21,24 +21,17 @@ struct FinishingCardView: View {
 
     private func slider(
         title: String,
-        keyPath: WritableKeyPath<WireSettings, Float>,
+        value: Binding<Double>,
         in range: ClosedRange<Double>,
         defaultValue: Double
     ) -> some View {
         PrecisionSlider(
             title: title,
-            value: binding(for: keyPath),
+            value: value,
             in: range,
             defaultValue: defaultValue,
             onDragBegan: { store.beginEdit() },
             onDragEnded: { store.commitCurrentSettings() }
-        )
-    }
-
-    private func binding(for keyPath: WritableKeyPath<WireSettings, Float>) -> Binding<Double> {
-        Binding(
-            get: { Double(store.settings[keyPath: keyPath]) },
-            set: { value in store.previewSettings { $0[keyPath: keyPath] = Float(value) } }
         )
     }
 }

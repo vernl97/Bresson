@@ -49,7 +49,8 @@ struct RollSizeSliderPill: View {
             Button {
                 store.setThumbSize(store.thumbSize - 28)
             } label: {
-                Image(systemName: "minus")
+                Label("Smaller thumbnails", systemImage: "minus")
+                    .labelStyle(.iconOnly)
                     .appText(.zoomStepSymbol)
                     .opacity(0.5)
             }
@@ -59,11 +60,13 @@ struct RollSizeSliderPill: View {
             .controlSize(.small)
             .tint(EditorColor.accent)
             .frame(width: EditorMetrics.zoomSliderWidth)
+            .accessibilityLabel("Thumbnail size")
 
             Button {
                 store.setThumbSize(store.thumbSize + 28)
             } label: {
-                Image(systemName: "plus")
+                Label("Larger thumbnails", systemImage: "plus")
+                    .labelStyle(.iconOnly)
                     .appText(.zoomStepSymbol)
                     .opacity(0.5)
             }

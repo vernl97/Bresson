@@ -310,7 +310,12 @@ extension EditorStore {
         let targets = convertTargets()
         guard !targets.isEmpty else { return }
         let first = targets[0]
-        let asRoll = roll?.frames.indices.contains(first) == true ? roll!.frames[first].is_roll : false
+        let asRoll: Bool
+        if let roll, roll.frames.indices.contains(first) {
+            asRoll = roll.frames[first].is_roll
+        } else {
+            asRoll = false
+        }
         send("open_convert_dialog", ["targets": targets, "as_roll": asRoll])
     }
 
@@ -357,7 +362,8 @@ extension EditorStore {
         if let idx = editor?.index { return [idx] }
         if let selected = roll?.selected, !selected.isEmpty { return selected }
         return (roll?.shown ?? []).filter { idx in
-            roll?.frames.indices.contains(idx) != true || roll!.frames[idx].flag != .reject
+            guard let roll, roll.frames.indices.contains(idx) else { return true }
+            return roll.frames[idx].flag != .reject
         }
     }
 

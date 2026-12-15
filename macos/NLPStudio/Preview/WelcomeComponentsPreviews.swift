@@ -84,9 +84,12 @@ private struct PreviewLabeledToggle: View {
     var body: some View { PixelmatorToggle(label, isOn: $isOn) }
 }
 
+@MainActor
 private struct PreviewLoadedContent: View {
+    @State private var image = PreviewFixtures.sampleImage(seed: 2)
+
     var body: some View {
-        Image(nsImage: PreviewFixtures.sampleImage(seed: 2))
+        Image(nsImage: image)
             .resizable().aspectRatio(contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
             .padding(Spacing.l)

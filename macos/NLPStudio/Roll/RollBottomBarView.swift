@@ -6,6 +6,7 @@ import SwiftUI
 /// glass is stacked on the capsule itself.
 struct RollBottomBarView: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let progressWidth: CGFloat = 84
 
@@ -38,7 +39,8 @@ struct RollBottomBarView: View {
                 radius: EditorMetrics.toastShadowRadius,
                 y: EditorMetrics.toastShadowYOffset
             )
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(reduceMotion ? AnyTransition.opacity
+                : .move(edge: .bottom).combined(with: .opacity))
             .accessibilityIdentifier("roll-bottom-bar")
         }
     }

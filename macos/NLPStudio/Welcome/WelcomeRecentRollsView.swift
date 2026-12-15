@@ -19,7 +19,7 @@ struct WelcomeRecentRollsView: View {
                             .padding(.horizontal, Spacing.s)
                             .padding(.bottom, Spacing.xs)
 
-                        ForEach(Array(projects.enumerated()), id: \.element.dir) { index, project in
+                        ForEach(projects.enumerated(), id: \.element.dir) { index, project in
                             WelcomeRecentRollRow(store: store, project: project)
                                 .accessibilityIdentifier("welcome-recent-roll-\(index)")
                         }
@@ -116,7 +116,7 @@ private struct WelcomeRecentRollRow: View {
 
     /// Mirrors `time_ago` in `src/session/roll.rs`.
     private static func timeAgo(since unixSeconds: UInt64) -> String {
-        let now = UInt64(max(0, Date().timeIntervalSince1970))
+        let now = UInt64(max(0, Date.now.timeIntervalSince1970))
         let secs = now >= unixSeconds ? now - unixSeconds : 0
         let day: UInt64 = 86_400
         func plural(_ n: UInt64, _ unit: String) -> String {
@@ -154,6 +154,7 @@ private struct WelcomeRecentRollCover: View {
             }
         }
         .frame(width: 52, height: 40)
+        .accessibilityHidden(true)
         .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Radius.s, style: .continuous)

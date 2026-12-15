@@ -115,18 +115,13 @@ private struct EditorToolbarCommands: Commands {
             Button("Show Clipping") { store.toggleClipping() }
                 .keyboardShortcut("j", modifiers: [])
                 .disabled(store.anyModalOpen)
-            Button("Filmstrip") {
-                withAnimation(EditorAnimation.panelSpring) { store.showFilmstrip.toggle() }
-            }
+            Button("Filmstrip") { toggleFilmstrip(store) }
             .keyboardShortcut("f", modifiers: [])
             .disabled(store.anyModalOpen)
             Button("Image Info") { store.showInfo.toggle() }
                 .keyboardShortcut("i", modifiers: [])
                 .disabled(store.anyModalOpen)
-            Toggle("Show Negatives", isOn: Binding(
-                get: { store.showNegatives },
-                set: { _ in store.toggleShowNegatives() }
-            ))
+            Toggle("Show Negatives", isOn: $store.negativesMenuShown)
             .keyboardShortcut("n", modifiers: [])
             .disabled(store.anyModalOpen || !store.hasOpenRoll || store.hasOpenFrame)
             Divider()
@@ -145,6 +140,14 @@ private struct EditorToolbarCommands: Commands {
                 .disabled(store.anyModalOpen)
         }
     }
+}
+
+/// Toggles the filmstrip with the panel spring unless Reduce Motion is on.
+@MainActor
+private func toggleFilmstrip(_ store: EditorStore) {
+    let animation: Animation? = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        ? nil : EditorAnimation.panelSpring
+    withAnimation(animation) { store.showFilmstrip.toggle() }
 }
 
 /// Sends a standard text-editing action to the first responder when a
@@ -283,7 +286,7 @@ final class EditorKeyHandler {
             if shift { store.toggleSplit() } else { store.toggleBefore() }
         case "j": store.toggleClipping()
         case "f":
-            withAnimation(EditorAnimation.panelSpring) { store.showFilmstrip.toggle() }
+            toggleFilmstrip(store)
         case "i": store.showInfo.toggle()
         case "h": store.flipHorizontal()
         default: return event

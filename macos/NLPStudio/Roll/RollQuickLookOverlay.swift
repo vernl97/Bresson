@@ -7,8 +7,6 @@ import SwiftUI
 struct RollQuickLookOverlay: View {
     @Bindable var store: EditorStore
 
-    private let scrimOpacity: Double = 0.78
-
     var body: some View {
         if let idx = store.quickLookIndex,
            let frames = store.roll?.frames,
@@ -19,10 +17,15 @@ struct RollQuickLookOverlay: View {
 
     private func overlay(index: Int, frame: WireFrameSummary) -> some View {
         ZStack {
-            Color.black.opacity(scrimOpacity)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { store.quickLookIndex = nil }
+            Button {
+                store.quickLookIndex = nil
+            } label: {
+                EditorColor.scrim
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Quick Look")
 
             QuickLookPreviewImage(store: store, frame: frame)
                 .onTapGesture { /* swallow: only the scrim dismisses */ }
@@ -42,7 +45,7 @@ struct RollQuickLookOverlay: View {
 
     private func actionPill(index: Int, frame: WireFrameSummary) -> some View {
         HStack(spacing: Spacing.s) {
-            Text(String(format: "%02d", index + 1))
+            Text((index + 1), format: .number.grouping(.never).precision(.integerLength(2...)))
                 .appText(.hudBadge)
                 .foregroundStyle(EditorColor.foregroundPrimary)
                 .padding(.horizontal, Spacing.s)

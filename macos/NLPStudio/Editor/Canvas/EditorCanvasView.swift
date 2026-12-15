@@ -15,6 +15,7 @@ import SwiftUI
 /// tool's canvas overlay, the split divider and the Liquid Glass HUD.
 struct EditorCanvasView: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDropTargeted = false
     /// Preview aspect/frame and crop the canvas is currently showing, so a
     /// crop-tool switch (cropped frame ↔ full frame) can keep the photo still.
@@ -290,10 +291,21 @@ struct EditorCanvasView: View {
                     Image(systemName: "arrow.left.and.right")
                         .appText(.micro)
                         .foregroundStyle(EditorColor.foregroundPrimary)
+                        .accessibilityHidden(true)
                 }
                 .frame(width: EditorMetrics.iconButtonDiameter, height: EditorMetrics.iconButtonDiameter)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .position(x: x, y: rect.midY)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Before/After split position")
+                .accessibilityValue("\(Int(store.splitPosition * 100))%")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: store.splitPosition = min(store.splitPosition + 0.02, 0.98)
+                    case .decrement: store.splitPosition = max(store.splitPosition - 0.02, 0.02)
+                    @unknown default: break
+                    }
+                }
                 .accessibilityIdentifier("split-divider-handle")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -362,9 +374,9 @@ struct EditorCanvasView: View {
     private func toggleDoubleClickZoom(at point: CGPoint, canvasSize: CGSize) {
         guard store.activeTool == .adjust else { return }
         if store.zoom > 1.05 {
-            store.setZoom(1, animated: true)
+            store.setZoom(1, animated: !reduceMotion)
         } else {
-            withAnimation(EditorAnimation.controlSpring) {
+            withAnimation(reduceMotion ? nil : EditorAnimation.controlSpring) {
                 applyZoom(factor: 2.5 / store.zoom, around: point, canvasSize: canvasSize)
             }
         }
@@ -400,10 +412,10 @@ struct EditorCanvasView: View {
             .disabled(!store.isConverted)
         Button(store.zoom > 1.01 ? "Zoom to fit" : "Zoom in") {
             if store.zoom > 1.01 {
-                store.setZoom(1, animated: true)
+                store.setZoom(1, animated: !reduceMotion)
             } else {
                 let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
-                withAnimation(EditorAnimation.controlSpring) {
+                withAnimation(reduceMotion ? nil : EditorAnimation.controlSpring) {
                     applyZoom(factor: 2.0, around: center, canvasSize: canvasSize)
                 }
             }

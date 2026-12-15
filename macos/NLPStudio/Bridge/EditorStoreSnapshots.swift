@@ -105,7 +105,9 @@ extension EditorStore {
             var parts: [String] = []
             if let currentRoll, currentRoll.frames.count > 1,
                let idx = currentEditor?.index ?? currentRoll.active {
-                parts.append(String(format: "%02d / %d", idx + 1, currentRoll.frames.count))
+                let position = (idx + 1).formatted(.number.precision(.integerLength(2...)))
+                let total = currentRoll.frames.count.formatted()
+                parts.append("\(position) / \(total)")
             }
             if let rollName = currentRoll?.roll_name { parts.append(rollName) }
             newFrameSubtitle = parts.joined(separator: " · ")

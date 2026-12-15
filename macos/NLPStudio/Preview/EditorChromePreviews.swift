@@ -109,9 +109,11 @@ private struct EditorChromeHudPreview: View {
 
     var body: some View {
         ZStack {
-            Image(nsImage: PreviewFixtures.sampleImage())
-                .resizable()
-                .scaledToFit()
+            if let image = store.cpuPreviewImage {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+            }
             CanvasHudOverlay(store: store)
         }
         .frame(width: 720, height: 480)

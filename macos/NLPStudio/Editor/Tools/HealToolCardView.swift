@@ -7,17 +7,6 @@ import SwiftUI
 struct HealToolCardView: View {
     @Bindable var store: EditorStore
 
-    private var sizeBinding: Binding<Double> {
-        Binding(
-            get: { Double(HealToolState.sizeOf(radius: store.healState.radius)) },
-            set: { store.healState.radius = HealToolState.radiusOf(size: Float($0)) }
-        )
-    }
-
-    private var opacityBinding: Binding<Double> {
-        Binding(get: { Double(store.healState.opacity) }, set: { store.healState.opacity = Float($0) })
-    }
-
     var body: some View {
         InspectorCard(title: "Spot Edit") {
             VStack(alignment: .leading, spacing: Spacing.s) {
@@ -27,11 +16,11 @@ struct HealToolCardView: View {
                     accessibilityLabel: "Heal mode"
                 )
                 .accessibilityIdentifier("heal-mode-segmented")
-                PrecisionSlider(title: "Size", value: sizeBinding, in: 1...100,
+                PrecisionSlider(title: "Size", value: $store.healState.sizeValue, in: 1...100,
                                 defaultValue: Double(HealToolState.sizeOf(radius: HealToolState.minRadius)),
                                 accessibilityIdentifier: "heal-size-slider")
                     .help("Size of the selected spot, or of the next one ([ and ])")
-                PrecisionSlider(title: "Opacity", value: opacityBinding, in: 0...100, defaultValue: 100,
+                PrecisionSlider(title: "Opacity", value: $store.healState.opacityValue, in: 0...100, defaultValue: 100,
                                 unit: "%", accessibilityIdentifier: "heal-opacity-slider")
                     .help("How much of the selected spot, or of the next one, shows")
                 HStack(spacing: Spacing.s) {

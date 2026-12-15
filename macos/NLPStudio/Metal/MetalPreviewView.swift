@@ -34,6 +34,7 @@ public struct MetalPreviewView: NSViewRepresentable {
         self.renderer = renderer
     }
 
+    @MainActor
     public final class Coordinator: NSObject {
         public let renderer: MetalPreviewRenderer
         /// Lightweight signature of the last inputs pushed into the renderer.
@@ -61,8 +62,7 @@ public struct MetalPreviewView: NSViewRepresentable {
         }
         var lastApplied: InputSignature?
         public init(renderer: MetalPreviewRenderer?) {
-            // makeCoordinator runs on the main actor (SwiftUI), like the renderer.
-            self.renderer = renderer ?? MainActor.assumeIsolated { MetalPreviewRenderer() }
+            self.renderer = renderer ?? MetalPreviewRenderer()
             super.init()
         }
     }

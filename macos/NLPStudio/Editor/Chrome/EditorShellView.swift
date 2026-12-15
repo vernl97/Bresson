@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// the lifetime of this view via `EditorKeyHandler`.
 struct EditorShellView: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keyHandler: EditorKeyHandler?
 
     var body: some View {
@@ -27,7 +28,9 @@ struct EditorShellView: View {
                             .padding(.top, Spacing.s)
                             .padding(.bottom, Spacing.s)
                             .padding(.leading, Spacing.s)
-                            .transition(.move(edge: .leading).combined(with: .opacity))
+                            .transition(reduceMotion
+                                ? AnyTransition.opacity
+                                : .move(edge: .leading).combined(with: .opacity))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     }
 
@@ -38,7 +41,7 @@ struct EditorShellView: View {
                         .padding(.top, Spacing.s)
                         .padding(.bottom, Spacing.s)
                         .padding(.trailing, Spacing.s)
-                        .offset(x: store.showInspector
+                        .offset(x: reduceMotion || store.showInspector
                             ? 0 : EditorMetrics.inspectorWidth + Spacing.s * 2)
                         .opacity(store.showInspector ? 1 : 0)
                         .allowsHitTesting(store.showInspector)
@@ -57,8 +60,8 @@ struct EditorShellView: View {
             }
         }
         .background(store.isWelcome ? Color.clear : EditorColor.canvas)
-        .background(WindowConfigurator(isWelcome: store.isWelcome))
-        .background(EditorSheetHost(store: store))
+        .background { WindowConfigurator(isWelcome: store.isWelcome) }
+        .background { EditorSheetHost(store: store) }
         .overlay {
             // Isolated so toast changes never re-evaluate the editor shell.
             ToastHostView(store: store)
@@ -80,38 +83,27 @@ struct EditorShellView: View {
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
         guard !providers.isEmpty else { return false }
-        let group = DispatchGroup()
-        let collector = DropURLCollector()
-        for provider in providers {
-            group.enter()
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                defer { group.leave() }
-                if let url { collector.append(url) }
+        let boxes = providers.map(SendableItemProvider.init)
+        Task { @MainActor in
+            let urls: [URL] = await withTaskGroup(of: URL?.self) { group in
+                for box in boxes {
+                    group.addTask {
+                        await withCheckedContinuation { continuation in
+                            _ = box.provider.loadObject(ofClass: URL.self) { url, _ in
+                                continuation.resume(returning: url)
+                            }
+                        }
+                    }
+                }
+                var collected: [URL] = []
+                for await url in group {
+                    if let url { collected.append(url) }
+                }
+                return collected
             }
-        }
-        group.notify(queue: .main) {
-            let urls = collector.snapshot()
             if !urls.isEmpty { store.openPaths(urls) }
         }
         return true
-    }
-}
-
-/// Thread-safe collector for the concurrent `loadObject` callbacks of a drop.
-private final class DropURLCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var urls: [URL] = []
-
-    func append(_ url: URL) {
-        lock.lock()
-        defer { lock.unlock() }
-        urls.append(url)
-    }
-
-    func snapshot() -> [URL] {
-        lock.lock()
-        defer { lock.unlock() }
-        return urls
     }
 }
 
@@ -194,15 +186,13 @@ private struct EditorSheetHost: View {
                 Button("Continue without exposure data") { store.continueExposureVariance() }
                 Button("Cancel", role: .cancel) { store.dismissExposurePrompt() }
             } message: {
-                Text("The exposure metadata of these frames differs by up to "
-                    + "\(spreadText(exposurePrompt?.spread ?? 0.0)) EV. This happens when exposure wasn't fixed during "
-                    + "digital capture, or when other tools overwrote the scans' EXIF "
-                    + "exposure data.\n\nYou can continue without adjusting for exposure, "
-                    + "but the results may not be as accurate.")
+                Text("The exposure metadata of these frames differs by up to \(exposurePrompt?.spread ?? 0.0, format: .number.precision(.fractionLength(1))) EV. This happens when exposure wasn't fixed during digital capture, or when other tools overwrote the scans' EXIF exposure data.\n\nYou can continue without adjusting for exposure, but the results may not be as accurate.")
             }
     }
+}
 
-    private func spreadText(_ spread: Double) -> String {
-        String(format: "%.1f", spread)
-    }
+/// Lets `NSItemProvider` cross into the drop task group; `NSItemProvider`
+/// is documented to be safe to call from any thread for `loadObject`.
+private struct SendableItemProvider: @unchecked Sendable {
+    let provider: NSItemProvider
 }

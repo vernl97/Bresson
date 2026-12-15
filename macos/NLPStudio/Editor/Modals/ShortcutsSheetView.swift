@@ -13,9 +13,10 @@ struct ShortcutsSheetView: View {
                     .appText(.panelTitle)
                     .foregroundStyle(EditorColor.foregroundPrimary)
                 Spacer(minLength: 0)
-                Button { store.showShortcutsSheet = false } label: {
-                    Image(systemName: "xmark")
+                Button("Close", systemImage: "xmark") {
+                    store.showShortcutsSheet = false
                 }
+                .labelStyle(.iconOnly)
                 .buttonStyle(PixelmatorIconButtonStyle())
                 .help("Close (Esc)")
                 .keyboardShortcut(.cancelAction)

@@ -9,7 +9,7 @@ struct CropPixelField: View {
 
     var body: some View {
         HStack(spacing: Spacing.xs) {
-            Text(title + ":")
+            Text("\(title):")
                 .appText(.caption)
                 .foregroundStyle(EditorColor.foregroundSecondary)
                 .lineLimit(1)
@@ -23,6 +23,7 @@ struct CropPixelField: View {
                     .appText(.tabularValue)
                     .multilineTextAlignment(.trailing)
                     .frame(width: 50)
+                    .accessibilityLabel(title == "W" ? "Width in pixels" : "Height in pixels")
                     .accessibilityIdentifier("crop-\(title.lowercased())-field")
 
                 Text("px")
@@ -34,7 +35,7 @@ struct CropPixelField: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
 
-                CropStepper(value: $value, range: range)
+                CropStepper(value: $value, range: range, fieldName: title == "W" ? "width" : "height")
             }
             .padding(.leading, Spacing.xs)
             .padding(.trailing, Spacing.xs)
@@ -53,6 +54,7 @@ struct CropPixelField: View {
 private struct CropStepper: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
+    let fieldName: String
 
     var body: some View {
         VStack(spacing: 0) {
@@ -66,13 +68,13 @@ private struct CropStepper: View {
             value = min(max(value + delta, range.lowerBound), range.upperBound)
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 8, weight: .semibold))
+                .appText(.zoomStepSymbol)
                 .foregroundStyle(EditorColor.foregroundSecondary)
                 .frame(width: 16, height: 12)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(delta > 0 ? "Increase" : "Decrease")
+        .accessibilityLabel(delta > 0 ? "Increase \(fieldName)" : "Decrease \(fieldName)")
     }
 }
 

@@ -4,16 +4,23 @@ import SwiftUI
 struct PixelmatorToggle: View {
     @Binding var isOn: Bool
     var label: String?
+    var accessibilityLabel: String?
     var accessibilityIdentifier: String?
 
     init(
         _ label: String? = nil,
         isOn: Binding<Bool>,
+        accessibilityLabel: String? = nil,
         accessibilityIdentifier: String? = nil
     ) {
         self.label = label
+        self.accessibilityLabel = accessibilityLabel
         _isOn = isOn
         self.accessibilityIdentifier = accessibilityIdentifier
+    }
+
+    private var accessibilityText: String {
+        accessibilityLabel ?? label ?? "Toggle"
     }
 
     var body: some View {
@@ -22,10 +29,10 @@ struct PixelmatorToggle: View {
                 Text(label)
                     .appText(.controlLabel)
                     .foregroundStyle(EditorColor.foregroundSecondary)
-                stockSwitch(accessibilityText: label)
+                stockSwitch(accessibilityText: accessibilityText)
             }
         } else {
-            stockSwitch(accessibilityText: "Toggle")
+            stockSwitch(accessibilityText: accessibilityText)
         }
     }
 

@@ -10,6 +10,7 @@ struct HistogramCardView: View {
     @State private var hoveredZone: Int?
     @State private var dragZone: Int?
     @State private var lastDragX: CGFloat?
+    @State private var plotSize: CGSize = .zero
 
     private var isFrozen: Bool { store.editor?.hist_frozen ?? false }
     private var editable: Bool { store.isConverted && !isFrozen }
@@ -19,46 +20,44 @@ struct HistogramCardView: View {
             title: store.showPrintCurves ? "Print Curves" : "Histogram",
             toggleBinding: $isExpanded
         ) {
-            GeometryReader { geo in
-                ZStack {
-                    plot
-                        .gesture(dragGesture(width: geo.size.width))
-                        .simultaneousGesture(doubleTapGesture(width: geo.size.width))
+            ZStack {
+                plot
+                    .gesture(dragGesture(width: plotSize.width))
+                    .simultaneousGesture(doubleTapGesture(width: plotSize.width))
 
-                    if !store.showPrintCurves {
-                        if let zone = dragZone ?? hoveredZone {
-                            Rectangle()
-                                .fill(EditorColor.foregroundPrimary.opacity(0.06))
-                                .frame(width: geo.size.width / 5, height: geo.size.height)
-                                .offset(x: CGFloat(zone) * geo.size.width / 5)
-                                .allowsHitTesting(false)
-                        }
-                        clippingCorners
-                            .frame(maxHeight: .infinity, alignment: .top)
+                if !store.showPrintCurves {
+                    if let zone = dragZone ?? hoveredZone {
+                        Rectangle()
+                            .fill(EditorColor.foregroundPrimary.opacity(0.06))
+                            .frame(width: plotSize.width / 5, height: plotSize.height)
+                            .offset(x: CGFloat(zone) * plotSize.width / 5)
+                            .allowsHitTesting(false)
                     }
+                    clippingCorners
+                        .frame(maxHeight: .infinity, alignment: .top)
+                }
 
-                    if let zone = dragZone ?? hoveredZone, !store.showPrintCurves {
-                        zoneBadge(zone)
-                    }
+                if let zone = dragZone ?? hoveredZone, !store.showPrintCurves {
+                    zoneBadge(zone)
                 }
-                .frame(height: EditorMetrics.histogramHeight)
-                .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
-                .onContinuousHover { phase in
-                    guard editable, !store.showPrintCurves else {
-                        if hoveredZone != nil { hoveredZone = nil }
-                        return
-                    }
-                    switch phase {
-                    case .active(let point):
-                        let next = zone(at: point.x, width: geo.size.width)
-                        if hoveredZone != next { hoveredZone = next }
-                    case .ended:
-                        if hoveredZone != nil { hoveredZone = nil }
-                    }
-                }
-                .accessibilityIdentifier(store.showPrintCurves ? "print-curves-plot" : "histogram-plot")
             }
             .frame(height: EditorMetrics.histogramHeight)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { plotSize = $0 }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
+            .onContinuousHover { phase in
+                guard editable, !store.showPrintCurves else {
+                    if hoveredZone != nil { hoveredZone = nil }
+                    return
+                }
+                switch phase {
+                case .active(let point):
+                    let next = zone(at: point.x, width: plotSize.width)
+                    if hoveredZone != next { hoveredZone = next }
+                case .ended:
+                    if hoveredZone != nil { hoveredZone = nil }
+                }
+            }
+            .accessibilityIdentifier(store.showPrintCurves ? "print-curves-plot" : "histogram-plot")
         }
     }
 
@@ -127,28 +126,34 @@ struct HistogramCardView: View {
         .buttonStyle(.plain)
         .help(isRight ? "Show Highlight Clipping" : "Show Shadow Clipping")
         .accessibilityLabel(isRight ? "Toggle highlight clipping" : "Toggle shadow clipping")
+        .accessibilityValue(active ? "On" : "Off")
     }
 
     private func zoneBadge(_ zone: Int) -> some View {
-        Text(zoneLabel(zone))
+        zoneText(zone)
             .appText(.hudBadge)
             .foregroundStyle(EditorColor.foregroundPrimary)
             .padding(.horizontal, Spacing.s)
             .padding(.vertical, Spacing.xxs)
-            .background(Capsule().fill(EditorColor.panelBackground))
+            .background { Capsule().fill(EditorColor.panelBackground) }
             .frame(maxHeight: .infinity, alignment: .bottom)
             .padding(.bottom, Spacing.xs)
             .allowsHitTesting(false)
     }
 
-    private func zoneLabel(_ zone: Int) -> String {
+    private static let signedInteger: FloatingPointFormatStyle<Float> =
+        .number.precision(.fractionLength(0)).sign(strategy: .always())
+    private static let signedDecimal: FloatingPointFormatStyle<Float> =
+        .number.precision(.fractionLength(1)).sign(strategy: .always())
+
+    private func zoneText(_ zone: Int) -> Text {
         let settings = store.settings
         return switch zone {
-        case 0: String(format: "Blacks %+.0f", settings.blacks)
-        case 1: String(format: "Shadows %+.0f", settings.shadows)
-        case 2: String(format: "Exposure %+.1f EV", settings.print_exposure)
-        case 3: String(format: "Highlights %+.0f", settings.highlights)
-        default: String(format: "Whites %+.0f", settings.whites)
+        case 0: Text("Blacks \(settings.blacks, format: Self.signedInteger)")
+        case 1: Text("Shadows \(settings.shadows, format: Self.signedInteger)")
+        case 2: Text("Exposure \(settings.print_exposure, format: Self.signedDecimal) EV")
+        case 3: Text("Highlights \(settings.highlights, format: Self.signedInteger)")
+        default: Text("Whites \(settings.whites, format: Self.signedInteger)")
         }
     }
 

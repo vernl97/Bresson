@@ -23,7 +23,7 @@ struct NLPStudioApp: App {
 
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        NSApplication.shared.activate()
         let store = EditorStore(
             openPath: CommandLine.arguments.dropFirst().first)
         AppTerminationDelegate.store = store

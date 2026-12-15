@@ -33,14 +33,8 @@ struct PixelmatorPicker<Value: Hashable>: View {
         let index = selectedIndex
         FullWidthPopUpButton(
             titles: labels,
-            selectedIndex: Binding(
-                get: { index },
-                set: { idx in
-                    if options.indices.contains(idx) {
-                        selection = options[idx].value
-                    }
-                }
-            ),
+            values: options.map(\.value),
+            selection: $selection,
             isEnabled: isEnabled
         )
         .frame(maxWidth: .infinity)
@@ -50,9 +44,10 @@ struct PixelmatorPicker<Value: Hashable>: View {
     }
 }
 
-private struct FullWidthPopUpButton: NSViewRepresentable {
+private struct FullWidthPopUpButton<Value: Hashable>: NSViewRepresentable {
     let titles: [String]
-    @Binding var selectedIndex: Int
+    let values: [Value]
+    @Binding var selection: Value
     let isEnabled: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -82,10 +77,12 @@ private struct FullWidthPopUpButton: NSViewRepresentable {
     }
 
     private func sync(_ button: NSPopUpButton, coordinator: Coordinator) {
+        let selectedIndex = values.firstIndex(of: selection) ?? 0
         if coordinator.appliedTitles != titles {
             button.removeAllItems()
             button.addItems(withTitles: titles)
             coordinator.appliedTitles = titles
+            coordinator.appliedSelection = .min
         }
         if coordinator.appliedSelection != selectedIndex {
             if selectedIndex >= 0, selectedIndex < button.numberOfItems {
@@ -109,8 +106,8 @@ private struct FullWidthPopUpButton: NSViewRepresentable {
 
         @objc func selectionChanged(_ sender: NSPopUpButton) {
             let idx = sender.indexOfSelectedItem
-            if idx >= 0 {
-                parent.selectedIndex = idx
+            if parent.values.indices.contains(idx) {
+                parent.selection = parent.values[idx]
             }
         }
     }
@@ -160,28 +157,22 @@ struct PixelmatorSegmentedControl<Value: Hashable>: View {
     }
 
     var body: some View {
-        let index = selectedIndex
         FullWidthSegmentedControl(
             labels: labels,
-            selectedIndex: Binding(
-                get: { index },
-                set: { idx in
-                    if segments.indices.contains(idx) {
-                        selection = segments[idx].value
-                    }
-                }
-            ),
+            values: segments.map(\.value),
+            selection: $selection,
             isEnabled: isEnabled
         )
         .frame(maxWidth: .infinity)
-        .accessibilityLabel(accessibilityLabel ?? "")
+        .accessibilityLabel(accessibilityLabel ?? labels.joined(separator: ", "))
         .accessibilityIdentifier(accessibilityIdentifier ?? "segmented-control")
     }
 }
 
-private struct FullWidthSegmentedControl: NSViewRepresentable {
+private struct FullWidthSegmentedControl<Value: Hashable>: NSViewRepresentable {
     let labels: [String]
-    @Binding var selectedIndex: Int
+    let values: [Value]
+    @Binding var selection: Value
     let isEnabled: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -213,6 +204,7 @@ private struct FullWidthSegmentedControl: NSViewRepresentable {
     }
 
     private func sync(_ control: NSSegmentedControl, coordinator: Coordinator) {
+        let selectedIndex = values.firstIndex(of: selection) ?? 0
         if coordinator.appliedLabels != labels {
             control.segmentCount = labels.count
             for (index, label) in labels.enumerated() {
@@ -242,8 +234,8 @@ private struct FullWidthSegmentedControl: NSViewRepresentable {
 
         @objc func selectionChanged(_ sender: NSSegmentedControl) {
             let idx = sender.selectedSegment
-            if idx >= 0 {
-                parent.selectedIndex = idx
+            if parent.values.indices.contains(idx) {
+                parent.selection = parent.values[idx]
             }
         }
     }

@@ -6,6 +6,7 @@ import SwiftUI
 /// Pixelmator Pro-inspired chrome of the editor.
 struct RollGridView: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// LazyVGrid tile spacing: generous Apple Photos breathing room.
     private let tileSpacing: CGFloat = Spacing.l
@@ -157,7 +158,7 @@ struct RollGridView: View {
     private func scrollToActive(proxy: ScrollViewProxy, animated: Bool) {
         guard let active = store.roll?.active, shown.contains(active) else { return }
         let scroll = { proxy.scrollTo(active, anchor: .center) }
-        if animated {
+        if animated && !reduceMotion {
             withAnimation(EditorAnimation.panelSpring, scroll)
         } else {
             scroll()
@@ -173,10 +174,9 @@ struct RollGridView: View {
                 .foregroundStyle(EditorColor.statusWarn)
                 .accessibilityHidden(true)
 
-            Text(String(
-                format: "Exposures vary by %.1f EV — roll balanced by image content",
-                spread
-            ))
+            Text(
+                "Exposures vary by \(spread, format: .number.precision(.fractionLength(1))) EV — roll balanced by image content"
+            )
             .appText(.caption)
             .foregroundStyle(EditorColor.foregroundSecondary)
             .lineLimit(2)

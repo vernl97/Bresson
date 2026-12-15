@@ -16,15 +16,6 @@ struct CropToolCardView: View {
         })
     }
 
-    private var angleBinding: Binding<Double> {
-        Binding(
-            get: { Double(store.cropState.angle) },
-            set: {
-                store.cropState.angle = Float($0)
-            }
-        )
-    }
-
     /// The FFI sends bare variant names (`"TwoThree"`), so map them to the
     /// human labels from Rust `CropAspect::label`.
     private static func aspectLabel(value: String, fallback: String) -> String {
@@ -74,7 +65,7 @@ struct CropToolCardView: View {
 
             PrecisionSlider(
                 title: "Straighten",
-                value: angleBinding,
+                value: $store.cropAngleDegrees,
                 in: -45...45,
                 defaultValue: 0,
                 step: 0.1,
@@ -124,49 +115,13 @@ struct CropToolCardView: View {
 
     // MARK: - Size
 
-    /// Full-resolution size of the frame after its quarter turns, then
-    /// straighten — mirrors Rust `straightened_size`.
-    private var straightenedPixelSize: (width: Int, height: Int)? {
-        guard let full = store.fullSize, full.count >= 2 else { return nil }
-        let swapped = store.cropState.rotation % 2 == 1
-        let w = Double(swapped ? full[1] : full[0])
-        let h = Double(swapped ? full[0] : full[1])
-        let degrees = Double(abs(store.cropState.angle))
-        guard degrees >= 0.01, w >= 2, h >= 2 else { return (Int(w), Int(h)) }
-        let a = degrees * .pi / 180
-        let c = cos(a), s = sin(a)
-        let scale = min(h / (h * c + w * s), w / (w * c + h * s))
-        return (max(Int(w * scale), 1), max(Int(h * scale), 1))
-    }
-
-    /// Pending crop size in pixels, as the engine will render it.
-    private var cropPixels: (width: Int, height: Int) {
-        guard let size = straightenedPixelSize else { return (0, 0) }
-        let ins = store.cropState.insets
-        guard ins.count == 4 else { return (size.width, size.height) }
-        func inset(_ v: Float, _ full: Int) -> Int {
-            Int((min(max(v, 0), 45) / 100) * Float(full))
-        }
-        let width = size.width - inset(ins[0], size.width) - inset(ins[2], size.width)
-        let height = size.height - inset(ins[1], size.height) - inset(ins[3], size.height)
-        return (max(width, 1), max(height, 1))
-    }
-
-    private var widthPixels: Binding<Int> {
-        Binding(get: { cropPixels.width }, set: { setCropWidth($0) })
-    }
-
-    private var heightPixels: Binding<Int> {
-        Binding(get: { cropPixels.height }, set: { setCropHeight($0) })
-    }
-
     private var sizeRow: some View {
-        let size = straightenedPixelSize
+        let size = store.straightenedPixelSize
         let maxW = max(size?.width ?? 1, 1)
         let maxH = max(size?.height ?? 1, 1)
         return HStack(spacing: Spacing.s) {
-            CropPixelField(title: "W", value: widthPixels, range: minPixels(maxW)...maxW)
-            CropPixelField(title: "H", value: heightPixels, range: minPixels(maxH)...maxH)
+            CropPixelField(title: "W", value: $store.cropWidthPixels, range: minPixels(maxW)...maxW)
+            CropPixelField(title: "H", value: $store.cropHeightPixels, range: minPixels(maxH)...maxH)
         }
     }
 
@@ -176,75 +131,44 @@ struct CropToolCardView: View {
         min(max(Int(0.10 * Double(full)), 1), full)
     }
 
-    private func setCropWidth(_ pixels: Int) {
-        guard let width = straightenedPixelSize?.width, width > 0 else { return }
-        let fraction = min(max(Double(pixels) / Double(width) * 100, 10), 100)
-        var ins = store.cropState.insets
-        guard ins.count == 4 else { return }
-        let center = (Double(ins[0]) + 100 - Double(ins[2])) / 2
-        let left = min(max(center - fraction / 2, 0), 100 - fraction)
-        ins[0] = Float(left)
-        ins[2] = Float(100 - fraction - left)
-        store.cropState.insets = ins
-        cropEdited()
-    }
-
-    private func setCropHeight(_ pixels: Int) {
-        guard let height = straightenedPixelSize?.height, height > 0 else { return }
-        let fraction = min(max(Double(pixels) / Double(height) * 100, 10), 100)
-        var ins = store.cropState.insets
-        guard ins.count == 4 else { return }
-        let center = (Double(ins[1]) + 100 - Double(ins[3])) / 2
-        let top = min(max(center - fraction / 2, 0), 100 - fraction)
-        ins[1] = Float(top)
-        ins[3] = Float(100 - fraction - top)
-        store.cropState.insets = ins
-        cropEdited()
-    }
-
-    private func cropEdited() {
-        store.cropState.aspect = "Free"
-        store.refreshPreviewIfNeeded(force: false)
-    }
-
     // MARK: - Transform
 
     private var transformRow: some View {
         HStack(spacing: Spacing.s) {
-            Button {
+            Button("Rotate left", systemImage: "rotate.left") {
                 store.rotateCrop(clockwise: false)
-            } label: {
-                Image(systemName: "rotate.left")
             }
+            .labelStyle(.iconOnly)
             .buttonStyle(CropRowButtonStyle())
             .help("Rotate left (⌘[)")
             .accessibilityIdentifier("crop-rotate-left")
 
-            Button {
+            Button("Rotate right", systemImage: "rotate.right") {
                 store.rotateCrop(clockwise: true)
-            } label: {
-                Image(systemName: "rotate.right")
             }
+            .labelStyle(.iconOnly)
             .buttonStyle(CropRowButtonStyle())
             .help("Rotate right (⌘])")
             .accessibilityIdentifier("crop-rotate-right")
 
-            Button {
+            Button("Level tool", systemImage: "level") {
                 store.cropState.levelArmed.toggle()
-            } label: {
-                Image(systemName: "level")
             }
+            .labelStyle(.iconOnly)
             .buttonStyle(CropRowButtonStyle(isActive: store.cropState.levelArmed))
             .help("Draw a line along something that should be level")
+            .accessibilityValue(store.cropState.levelArmed ? "On" : "Off")
+            .accessibilityAddTraits(store.cropState.levelArmed ? .isSelected : [])
             .accessibilityIdentifier("crop-level-tool")
 
-            Button {
+            Button("Flip horizontally", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") {
                 store.flipCropHorizontal()
-            } label: {
-                Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
             }
+            .labelStyle(.iconOnly)
             .buttonStyle(CropRowButtonStyle(isActive: store.cropState.flipH))
             .help("Flip horizontally")
+            .accessibilityValue(store.cropState.flipH ? "On" : "Off")
+            .accessibilityAddTraits(store.cropState.flipH ? .isSelected : [])
             .accessibilityIdentifier("crop-flip-horizontal")
         }
     }

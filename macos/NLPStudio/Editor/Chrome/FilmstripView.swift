@@ -5,6 +5,7 @@ import SwiftUI
 /// radius, and padding. Auto-scrolls to keep the active frame centered.
 struct FilmstripView: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let frames = self.frames
@@ -12,8 +13,9 @@ struct FilmstripView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     LazyVStack(spacing: Spacing.m) {
-                        ForEach(frames.indices, id: \.self) { index in
-                            cell(index: index, frame: frames[index])
+                        ForEach(Array(frames.enumerated()), id: \.element.id) { index, frame in
+                            cell(index: index, frame: frame)
+                                .id(frame.id)
                         }
                     }
                     .padding(.horizontal, Spacing.m)
@@ -39,32 +41,30 @@ struct FilmstripView: View {
 
     // MARK: - Frame cell
 
-    @ViewBuilder
     private func cell(index: Int, frame: WireFrameSummary) -> some View {
         let isSelected = index == store.activeIndex
-        FilmstripThumbnailView(
+        return FilmstripThumbnailView(
             store: store,
+            name: frame.name,
             thumbId: frame.thumb_id,
             flag: frame.flag,
             isSelected: isSelected,
             isDimmed: frame.flag == .reject,
+            onSelect: {
+                withAnimation(EditorAnimation.controlSpring) { store.selectFrame(index) }
+            },
             onToggleFlag: { flag in
                 store.flagFrames([index], flag: frame.flag == flag ? .none : flag)
             }
         )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            withAnimation(EditorAnimation.controlSpring) { store.selectFrame(index) }
-        }
-        .accessibilityLabel(frame.name)
-        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("filmstrip-frame-\(index)")
     }
 
     private func scrollToActive(proxy: ScrollViewProxy, animated: Bool, frames: [WireFrameSummary]) {
         guard let activeIndex = store.activeIndex, frames.indices.contains(activeIndex) else { return }
-        let scroll = { proxy.scrollTo(activeIndex, anchor: .center) }
-        if animated {
+        let target = frames[activeIndex].id
+        let scroll = { proxy.scrollTo(target, anchor: .center) }
+        if animated && !reduceMotion {
             withAnimation(EditorAnimation.panelSpring, scroll)
         } else {
             scroll()
@@ -76,10 +76,12 @@ struct FilmstripView: View {
 /// re-evaluates the image surface, not the filmstrip or its cells.
 private struct FilmstripThumbnailView: View {
     let store: EditorStore
+    let name: String
     let thumbId: UInt64?
     let flag: WireFlag
     let isSelected: Bool
     let isDimmed: Bool
+    let onSelect: () -> Void
     let onToggleFlag: (WireFlag) -> Void
 
     @State private var isHovered = false
@@ -87,53 +89,20 @@ private struct FilmstripThumbnailView: View {
     private let flagSlot: CGFloat = 20
 
     var body: some View {
-        ZStack {
-            if let thumbId, let nsImage = store.thumbnailImage(thumbId) {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.27), lineWidth: 0.75)
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if isHovered || flag != .none {
-                            flagBadge
-                                .padding(Spacing.xs + 2)
-                                .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                        }
-                    }
-                    .overlay {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: Radius.s + 2.5, style: .continuous)
-                                .strokeBorder(EditorColor.accent, lineWidth: 2.5)
-                                .padding(-3.5)
-                        }
-                    }
-            } else {
-                RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
-                    .fill(EditorColor.cardBackground)
-                    .aspectRatio(3 / 2, contentMode: .fit)
-                    .overlay {
-                        Image(systemName: "film")
-                            .appText(.panelSymbol)
-                            .foregroundStyle(EditorColor.foregroundTertiary)
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if isHovered || flag != .none {
-                            flagBadge
-                                .padding(Spacing.xs + 2)
-                                .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                        }
-                    }
-                    .overlay {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: Radius.s + 2.5, style: .continuous)
-                                .strokeBorder(EditorColor.accent, lineWidth: 2.5)
-                                .padding(-3.5)
-                        }
-                    }
+        ZStack(alignment: .topTrailing) {
+            Button(action: onSelect) {
+                thumbnail
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.plain)
+            .contentShape(Rectangle())
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+            if isHovered || flag != .none {
+                flagBadge
+                    .padding(Spacing.xs + 2)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
         }
         .frame(maxWidth: .infinity)
@@ -143,9 +112,47 @@ private struct FilmstripThumbnailView: View {
         .onHover { isHovered = $0 }
         .animation(EditorAnimation.controlSpring, value: isHovered)
         .animation(EditorAnimation.controlSpring, value: flag)
-        .accessibilityHidden(true)
         .task(id: thumbId) {
             if let id = thumbId { store.requestThumbnail(id) }
+        }
+    }
+
+    @ViewBuilder
+    private var thumbnail: some View {
+        if let thumbId, let nsImage = store.thumbnailImage(thumbId) {
+            Image(nsImage: nsImage)
+                .resizable()
+                .scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
+                        .strokeBorder(EditorColor.thumbnailHairline, lineWidth: 0.75)
+                }
+                .overlay {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: Radius.s + 2.5, style: .continuous)
+                            .strokeBorder(EditorColor.accent, lineWidth: 2.5)
+                            .padding(-3.5)
+                    }
+                }
+                .accessibilityHidden(true)
+        } else {
+            RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
+                .fill(EditorColor.cardBackground)
+                .aspectRatio(3 / 2, contentMode: .fit)
+                .overlay {
+                    Image(systemName: "film")
+                        .appText(.panelSymbol)
+                        .foregroundStyle(EditorColor.foregroundTertiary)
+                        .accessibilityHidden(true)
+                }
+                .overlay {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: Radius.s + 2.5, style: .continuous)
+                            .strokeBorder(EditorColor.accent, lineWidth: 2.5)
+                            .padding(-3.5)
+                    }
+                }
         }
     }
 
@@ -162,11 +169,11 @@ private struct FilmstripThumbnailView: View {
         }
         .padding(.horizontal, Spacing.xs)
         .padding(.vertical, Spacing.xxs)
-        .background(
+        .background {
             Capsule()
-                .fill(Color.black.opacity(0.62))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
-        )
+                .fill(EditorColor.flagBadgeBackground)
+                .overlay { Capsule().strokeBorder(EditorColor.flagBadgeHairline, lineWidth: 0.5) }
+        }
     }
 
     @ViewBuilder

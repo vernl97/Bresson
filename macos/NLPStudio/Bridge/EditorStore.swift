@@ -6,6 +6,7 @@ import SwiftUI
 /// Observable box for one thumbnail so views observe only the image they
 /// display instead of the whole thumbnail dictionary.
 @Observable
+@MainActor
 final class ThumbnailBox {
     var image: NSImage? = nil
 }
@@ -305,7 +306,7 @@ final class EditorStore {
     }
 
     static func normalizeSection(_ section: String) -> String {
-        switch section.lowercased().replacingOccurrences(of: " ", with: "") {
+        switch section.lowercased().replacing(" ", with: "") {
         case "basic": "basic"
         case "tone": "tone"
         case "whitebalance": "white_balance"

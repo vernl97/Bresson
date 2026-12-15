@@ -286,7 +286,7 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
     private func overlayParamsBuffer(uv: SIMD4<Float>) -> MTLBuffer? {
         guard let device else { return nil }
         let length = MemoryLayout<OverlayParams>.size
-        if overlayParamsBuffers.count < 3 {
+        while overlayParamsBuffers.count < 3 {
             guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else { return nil }
             buffer.label = "preview overlay params"
             overlayParamsBuffers.append(buffer)

@@ -43,8 +43,16 @@ struct ConvertSheetView: View {
 
     @ViewBuilder private var scanSection: some View {
         sectionHeader("Scan")
-        formRow("Image type") { PixelmatorPicker(selection: $draft.settings.image_type, options: Self.imageTypes) }
-        formRow("Scan source") { PixelmatorPicker(selection: sourceBinding, options: Self.sources) }
+        formRow("Image type") {
+            PixelmatorPicker(
+                selection: $draft.settings.image_type,
+                options: Self.imageTypes,
+                accessibilityLabel: "Image type"
+            )
+        }
+        formRow("Scan source") {
+            PixelmatorPicker(selection: $draft.scanSource, options: Self.sources, accessibilityLabel: "Scan source")
+        }
         Text(Self.sourceInstructions(draft.settings.source)).appText(.caption)
             .foregroundStyle(EditorColor.foregroundTertiary)
             .fixedSize(horizontal: false, vertical: true)
@@ -53,9 +61,15 @@ struct ConvertSheetView: View {
 
     @ViewBuilder private var printSection: some View {
         sectionHeader("Print")
-        formRow("White balance") { PixelmatorPicker(selection: $draft.settings.wb_mode, options: Self.wbModes) }
+        formRow("White balance") {
+            PixelmatorPicker(selection: $draft.settings.wb_mode, options: Self.wbModes, accessibilityLabel: "White balance")
+        }
         formRow("Colour model") {
-            PixelmatorPicker(selection: $draft.settings.color_model, options: Self.colorModels)
+            PixelmatorPicker(
+                selection: $draft.settings.color_model,
+                options: Self.colorModels,
+                accessibilityLabel: "Colour model"
+            )
                 .help("Basic: neutral · Frontier: teal-blues, golden yellows, warm skin · Noritsu: cleaner and cooler · B+W: monochrome · None: no calibration")
         }
         PixelmatorToggle("Auto-crop frames", isOn: $draft.settings.auto_crop)
@@ -67,14 +81,22 @@ struct ConvertSheetView: View {
             VStack(alignment: .leading, spacing: Spacing.m) {
                 if showsCrosstalk {
                     formRow("Crosstalk") {
-                        PixelmatorPicker(selection: $draft.settings.crosstalk, options: crosstalkOptions)
+                        PixelmatorPicker(
+                            selection: $draft.settings.crosstalk,
+                            options: crosstalkOptions,
+                            accessibilityLabel: "Crosstalk"
+                        )
                             .help("Unmixes the dyes' leakage into each other's channels. Film matrices are read off spec sheets for a narrowband scanner (approx); Generic is the engine's own.")
                     }
-                    PrecisionSlider(title: "Crosstalk strength", value: crosstalkStrengthBinding, in: 0...150, defaultValue: 100, unit: "%")
+                    PrecisionSlider(title: "Crosstalk strength", value: $draft.settings.crosstalkStrengthPercent, in: 0...150, defaultValue: 100, unit: "%")
                         .help("Percent of the crosstalk correction: 0 is off, more separates colours further")
                 }
                 formRow("Film base") {
-                    PixelmatorPicker(selection: $draft.settings.film_base, options: Self.filmBases)
+                    PixelmatorPicker(
+                        selection: $draft.settings.film_base,
+                        options: Self.filmBases,
+                        accessibilityLabel: "Film base"
+                    )
                         .help("Neutralises the orange mask before analysis. Sampled uses each frame's own border sample.")
                 }
                 flatFieldRow
@@ -93,7 +115,11 @@ struct ConvertSheetView: View {
         }
         if draft.as_roll {
             formRow("Roll process") {
-                PixelmatorPicker(selection: $draft.settings.roll_mode, options: Self.rollModes)
+                PixelmatorPicker(
+                    selection: $draft.settings.roll_mode,
+                    options: Self.rollModes,
+                    accessibilityLabel: "Roll process"
+                )
                     .help("Both use the film's channel slopes from the roll. Lab: each frame's own colour and density, like a lab scanner · Darkroom: the whole roll at one colour balance and one exposure")
             }
         }
@@ -137,23 +163,8 @@ struct ConvertSheetView: View {
         }
     }
 
-    /// Changing the scan source also resets the film base (egui behaviour).
-    private var sourceBinding: Binding<String> {
-        Binding(get: { draft.settings.source }, set: { newSource in
-            draft.settings.source = newSource
-            draft.settings.film_base = Self.defaultFilmBase(newSource)
-        })
-    }
-
     private var showsCrosstalk: Bool {
         draft.settings.image_type == "Negative" && draft.settings.color_model != "BlackAndWhite"
-    }
-
-    /// `WireSettings.crosstalk_strength` is a `Float`; the slider is `Double`.
-    private var crosstalkStrengthBinding: Binding<Double> {
-        Binding(
-            get: { Double(draft.settings.crosstalk_strength) },
-            set: { draft.settings.crosstalk_strength = Float($0) })
     }
 
     private var crosstalkOptions: [(value: String, label: String)] {
@@ -192,10 +203,6 @@ struct ConvertSheetView: View {
         ("Auto", "Auto (brightest area)"), ("Sampled", "Sampled border"), ("AsShot", "As shot"), ("Off", "Off")]
     private static let rollModes: [(value: String, label: String)] = [
         ("Lab", "Lab (per frame)"), ("Darkroom", "Darkroom (one setting)")]
-
-    private static func defaultFilmBase(_ source: String) -> String {
-        (source == "TifScan" || source == "LinearScan") ? "Off" : "Auto"
-    }
 
     private static func sourceInstructions(_ source: String) -> String {
         switch source {

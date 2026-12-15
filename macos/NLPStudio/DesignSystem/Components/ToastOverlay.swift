@@ -64,8 +64,16 @@ struct ToastOverlay: View {
         self.accessibilityIdentifier = accessibilityIdentifier
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var alignment: Alignment {
         placement == .bottomRight ? .bottomTrailing : .top
+    }
+
+    private var toastTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .move(edge: placement == .bottomRight ? .trailing : .top).combined(with: .opacity)
     }
 
     var body: some View {
@@ -73,12 +81,15 @@ struct ToastOverlay: View {
             VStack(spacing: Spacing.s) {
                 ForEach(toasts) { toast in
                     toastView(toast)
-                        .transition(.move(edge: placement == .bottomRight ? .trailing : .top).combined(with: .opacity))
+                        .transition(toastTransition)
                 }
             }
             .padding(Spacing.l)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
-            .animation(EditorAnimation.toastSpring, value: toasts.map(\.id))
+            .animation(
+                reduceMotion ? .easeInOut(duration: 0.15) : EditorAnimation.toastSpring,
+                value: toasts.map(\.id)
+            )
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier ?? "toast-overlay")

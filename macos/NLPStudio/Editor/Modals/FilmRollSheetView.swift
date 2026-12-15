@@ -86,38 +86,38 @@ struct FilmRollSheetView: View {
     @ViewBuilder
     private var filmFields: some View {
         formRow("Film stock") {
-            textField($metadata.film_stock, placeholder: "Portra 400")
+            textField($metadata.film_stock, label: "Film stock", placeholder: "Portra 400")
         }
         formRow("ISO") {
-            textField($metadata.film_iso, placeholder: "400")
+            textField($metadata.film_iso, label: "ISO", placeholder: "400")
         }
         formRow("Shot at ISO") {
-            textField($metadata.shot_at_iso, placeholder: "800 push")
+            textField($metadata.shot_at_iso, label: "Shot at ISO", placeholder: "800 push")
         }
         formRow("Developer") {
-            textField($metadata.developer, placeholder: "C-41")
+            textField($metadata.developer, label: "Developer", placeholder: "C-41")
         }
         Text("Camera")
             .appText(.cardTitle)
             .foregroundStyle(EditorColor.foregroundSecondary)
             .padding(.top, Spacing.xs)
         formRow("Camera Make") {
-            textField($metadata.camera_make, placeholder: "Nikon")
+            textField($metadata.camera_make, label: "Camera make", placeholder: "Nikon")
         }
         formRow("Model") {
-            textField($metadata.camera_model, placeholder: "FM2")
+            textField($metadata.camera_model, label: "Camera model", placeholder: "FM2")
         }
         formRow("Lens") {
-            textField($metadata.lens, placeholder: "50mm f/1.8")
+            textField($metadata.lens, label: "Lens", placeholder: "50mm f/1.8")
         }
         formRow("Shutter") {
-            textField($metadata.shutter_speed, placeholder: "1/125")
+            textField($metadata.shutter_speed, label: "Shutter speed", placeholder: "1/125")
         }
         formRow("Aperture") {
-            textField($metadata.aperture, placeholder: "f/8")
+            textField($metadata.aperture, label: "Aperture", placeholder: "f/8")
         }
         formRow("Notes") {
-            textField($metadata.development_notes, placeholder: "")
+            textField($metadata.development_notes, label: "Notes")
         }
     }
 
@@ -130,11 +130,14 @@ struct FilmRollSheetView: View {
                 .appText(.cardTitle)
                 .foregroundStyle(EditorColor.foregroundSecondary)
                 .padding(.top, Spacing.xs)
-            PixelmatorToggle("Use roll analysis", isOn: useRollBinding)
+            PixelmatorToggle("Use roll analysis", isOn: $store.rollAnalysisEnabled)
             if store.settings.use_roll {
                 formRow("Roll process") {
                     PixelmatorPicker(
-                        selection: rollModeBinding, options: Self.rollModes)
+                        selection: $store.rollAnalysisMode,
+                        options: Self.rollModes,
+                        accessibilityLabel: "Roll process"
+                    )
                 }
             }
         }
@@ -142,22 +145,12 @@ struct FilmRollSheetView: View {
 
     // MARK: - Helpers
 
-    /// Roll settings commit through the edit transaction (as in the inspector).
-    private var useRollBinding: Binding<Bool> {
-        Binding(
-            get: { store.settings.use_roll },
-            set: { value in store.commitSettings { $0.use_roll = value } })
-    }
-
-    private var rollModeBinding: Binding<String> {
-        Binding(
-            get: { store.settings.roll_mode },
-            set: { value in store.commitSettings { $0.roll_mode = value } })
-    }
-
-    private func textField(_ binding: Binding<String>, placeholder: String) -> some View {
-        TextField(placeholder, text: binding)
+    private func textField(
+        _ binding: Binding<String>, label: String, placeholder: String = ""
+    ) -> some View {
+        TextField(label, text: binding, prompt: placeholder.isEmpty ? nil : Text(placeholder))
             .textFieldStyle(.roundedBorder)
+            .accessibilityLabel(label)
     }
 
     private func formRow<Content: View>(

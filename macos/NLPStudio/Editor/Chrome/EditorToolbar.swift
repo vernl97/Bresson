@@ -31,7 +31,7 @@ struct EditorToolbarContent: ToolbarContent {
                 // overlay does not affect item layout.
                 .overlay(alignment: .leading) {
                     Rectangle()
-                        .fill(Color.white.opacity(0.25))
+                        .fill(EditorColor.toolbarSeparator)
                         .frame(width: EditorMetrics.hairlineWidth, height: Spacing.l + Spacing.xs)
                         .accessibilityHidden(true)
                 }
@@ -98,33 +98,31 @@ struct EditorToolbarContent: ToolbarContent {
 /// Leaf so zoom ticks only rebuild the pill, not the whole toolbar.
 private struct EditorZoomPill: View {
     @Bindable var store: EditorStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: Spacing.m) {
             Button {
-                store.setZoom(store.zoom / 1.25, animated: true)
+                store.setZoom(store.zoom / 1.25, animated: !reduceMotion)
             } label: {
-                Image(systemName: "minus")
+                Label("Zoom Out", systemImage: "minus")
+                    .labelStyle(.iconOnly)
                     .appText(.zoomStepSymbol)
                     .opacity(0.5)
             }
             .buttonStyle(.plain)
 
-            Slider(
-                value: Binding(
-                    get: { store.zoom },
-                    set: { store.setZoom($0) }
-                ),
-                in: 0.25...8.0
-            )
-            .controlSize(.small)
-            .tint(EditorColor.accent)
-            .frame(width: EditorMetrics.zoomSliderWidth)
+            Slider(value: $store.zoomValue, in: 0.25...8.0)
+                .controlSize(.small)
+                .tint(EditorColor.accent)
+                .frame(width: EditorMetrics.zoomSliderWidth)
+                .accessibilityLabel("Zoom")
 
             Button {
-                store.setZoom(store.zoom * 1.25, animated: true)
+                store.setZoom(store.zoom * 1.25, animated: !reduceMotion)
             } label: {
-                Image(systemName: "plus")
+                Label("Zoom In", systemImage: "plus")
+                    .labelStyle(.iconOnly)
                     .appText(.zoomStepSymbol)
                     .opacity(0.5)
             }
@@ -145,17 +143,19 @@ private struct EditorToolRail: View {
 
     var body: some View {
         HStack(spacing: Spacing.xs) {
-            ForEach(Array(Self.tools.enumerated()), id: \.offset) { _, tool in
+            ForEach(Self.tools) { tool in
                 Button {
                     selectTool(tool)
                 } label: {
-                    Image(systemName: Self.symbol(for: tool))
+                    Label(Self.title(for: tool), systemImage: Self.symbol(for: tool))
+                        .labelStyle(.iconOnly)
                 }
                 .buttonStyle(PixelmatorToolButtonStyle(
                     isActive: isActive(tool),
                     diameter: EditorMetrics.compactToolButtonDiameter
                 ))
                 .help("\(Self.title(for: tool)) (\(Self.shortcut(for: tool)))")
+                .accessibilityAddTraits(isActive(tool) ? .isSelected : [])
             }
         }
         .padding(.horizontal, Spacing.xs)
@@ -314,10 +314,7 @@ private struct RollTrailingItems: View {
                 .disabled(!hasExportTargets)
             Divider()
             Button("Film & Roll…") { store.showFilmSheet = true }
-            Toggle("Show Negatives (N)", isOn: Binding(
-                get: { store.showNegatives },
-                set: { _ in store.toggleShowNegatives() }
-            ))
+            Toggle("Show Negatives (N)", isOn: $store.showNegativesValue)
             Button("Keyboard Shortcuts (?)") { store.showShortcuts = true }
             Divider()
             Button("Open Photos/Folder… (⌘O)") { store.openPanel() }

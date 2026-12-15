@@ -116,6 +116,7 @@ enum EditorColor {
     // the gray behind them shows through.
     static let canvasHex: UInt32 = 0x1E1E1E
     static let canvas = Color(hex: canvasHex)
+    static let scrim = Color.black.opacity(0.78)
     static let panelBackground = Color(hex: 0x303030)
     static let panelSpecularStroke = Color.white.opacity(0.10)
     static let cardBackground = Color.white.opacity(0.07)
@@ -128,6 +129,7 @@ enum EditorColor {
     static let controlSurfaceHover = Color.white.opacity(0.33)
     static let controlSurfacePressed = Color.white.opacity(0.41)
     static let controlHairline = Color.white.opacity(0.15)
+    static let toolbarSeparator = Color.white.opacity(0.25)
 
     // Focused welcome window keeps a slight translucency over its editor palette.
     static let welcomePanelOpacity: Double = 0.92
@@ -145,6 +147,12 @@ enum EditorColor {
     // Thumbs & tools
     static let thumbBackground = Color.white
     static let thumbShadow = Color.black.opacity(0.48)
+    static let thumbnailHairline = Color.white.opacity(0.27)
+    static let flagBadgeBackground = Color.black.opacity(0.62)
+    static let flagBadgeHairline = Color.white.opacity(0.14)
+    static let frameTileHoverRim = Color.white.opacity(0.22)
+    static let frameTileRestRim = Color.white.opacity(0.10)
+    static let frameTileShadow = Color.black.opacity(0.45)
     static let activeToolBackground = Color.white
     static let activeToolForeground = Color(hex: 0x1A1A1C)
     static let toolHoverBackground = Color.white.opacity(0.10)

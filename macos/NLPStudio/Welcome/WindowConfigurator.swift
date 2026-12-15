@@ -35,11 +35,9 @@ struct WindowConfigurator: NSViewRepresentable {
 
             // Window geometry changes re-enter SwiftUI's layout pass; apply
             // them on the next main-loop turn instead of mid-update.
-            DispatchQueue.main.async { [weak self, weak window] in
-                MainActor.assumeIsolated {
-                    guard let self, let window else { return }
-                    self.apply(window: window, isWelcome: isWelcome)
-                }
+            Task { @MainActor [weak self, weak window] in
+                guard let self, let window else { return }
+                self.apply(window: window, isWelcome: isWelcome)
             }
         }
 
