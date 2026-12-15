@@ -73,8 +73,9 @@ pub(super) unsafe fn wrap4(h: float32x4_t) -> float32x4_t {
     vfmsq_f32(h, turns, vdupq_n_f32(360.0))
 }
 
-/// `rgb_to_hsv` in four lanes: the three sector candidates are all
-/// computed and selected, so no pixel takes a branch.
+/// `rgb_to_hsv` in four lanes: the sector numerator is selected first, so
+/// each quad does two divisions (saturation and one hue sector) instead of
+/// four, and no pixel takes a branch.
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 pub(super) unsafe fn rgb_to_hsv4(
@@ -83,18 +84,31 @@ pub(super) unsafe fn rgb_to_hsv4(
     b: float32x4_t,
 ) -> (float32x4_t, float32x4_t, float32x4_t) {
     let zero = vdupq_n_f32(0.0);
+    let one = vdupq_n_f32(1.0);
     let mx = vmaxq_f32(vmaxq_f32(r, g), b);
     let mn = vminq_f32(vminq_f32(r, g), b);
     let d = vsubq_f32(mx, mn);
     let s = vbslq_f32(vcgtq_f32(mx, zero), vdivq_f32(d, mx), zero);
-    let x = vdivq_f32(vsubq_f32(g, b), d);
-    let hr = vmulq_n_f32(vbslq_f32(vcltq_f32(x, zero), add_n(x, 6.0), x), 60.0);
-    let hg = vmulq_n_f32(add_n(vdivq_f32(vsubq_f32(b, r), d), 2.0), 60.0);
-    let hb = vmulq_n_f32(add_n(vdivq_f32(vsubq_f32(r, g), d), 4.0), 60.0);
+    // Where the range is (near) zero the hue is masked to zero below; divide
+    // by 1 there so the division never sees zero. The compare is false for
+    // NaN, which keeps a NaN range propagating as before.
+    let d_safe = vbslq_f32(vcleq_f32(d, vdupq_n_f32(1e-9)), one, d);
     // Ties resolve like the scalar `else if`: red, then green, then blue.
     let mr = vceqq_f32(mx, r);
     let mg = vandq_u32(vmvnq_u32(mr), vceqq_f32(mx, g));
-    let h = vbslq_f32(mr, hr, vbslq_f32(mg, hg, hb));
+    let n = vbslq_f32(
+        mr,
+        vsubq_f32(g, b),
+        vbslq_f32(mg, vsubq_f32(b, r), vsubq_f32(r, g)),
+    );
+    let x = vdivq_f32(n, d_safe);
+    let hr_off = vbslq_f32(vcltq_f32(x, zero), vdupq_n_f32(6.0), zero);
+    let off = vbslq_f32(
+        mr,
+        hr_off,
+        vbslq_f32(mg, vdupq_n_f32(2.0), vdupq_n_f32(4.0)),
+    );
+    let h = vmulq_n_f32(vaddq_f32(x, off), 60.0);
     let h = vbslq_f32(vcleq_f32(d, vdupq_n_f32(1e-9)), zero, h);
     (h, s, mx)
 }
@@ -110,7 +124,7 @@ pub(super) unsafe fn hsv_to_rgb4(
 ) -> (float32x4_t, float32x4_t, float32x4_t) {
     let zero = vdupq_n_f32(0.0);
     let one = vdupq_n_f32(1.0);
-    let h6 = vdivq_f32(wrap4(h), vdupq_n_f32(60.0));
+    let h6 = vmulq_n_f32(wrap4(h), 1.0 / 60.0);
     let i_f = vrndmq_f32(h6);
     let f = vsubq_f32(h6, i_f);
     let p = vmulq_f32(v, vsubq_f32(one, s));
@@ -166,15 +180,12 @@ unsafe fn skin_kept4(h: float32x4_t, s: float32x4_t, sat: f32) -> float32x4_t {
     let one = vdupq_n_f32(1.0);
     let dh = vabsq_f32(sub_n(wrap4(add_n(sub_n(h, 25.0), 180.0)), 180.0));
     let hue = vminq_f32(
-        vmaxq_f32(
-            vsubq_f32(one, vdivq_f32(dh, vdupq_n_f32(20.0))),
-            vdupq_n_f32(0.0),
-        ),
+        vmaxq_f32(vsubq_f32(one, vmulq_n_f32(dh, 0.05)), vdupq_n_f32(0.0)),
         one,
     );
     let chroma = vminq_f32(
         vmaxq_f32(
-            vdivq_f32(vsubq_f32(vdupq_n_f32(0.75), s), vdupq_n_f32(0.25)),
+            vmulq_n_f32(vsubq_f32(vdupq_n_f32(0.75), s), 4.0),
             vdupq_n_f32(0.0),
         ),
         one,

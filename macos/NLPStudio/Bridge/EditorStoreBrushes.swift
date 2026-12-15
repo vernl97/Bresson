@@ -142,8 +142,7 @@ extension EditorStore {
         let key = readoutKey(u: u, v: v)
         let stamp = bridge.snapshotStamp()
         if key == lastReadoutKey && stamp == lastReadoutStamp { return }
-        if let readout = bridge.readout(u: u, v: v) {
-            let next = readout.text
+        if let next = bridge.readoutText(u: u, v: v) {
             if readoutText != next { readoutText = next }
             lastReadoutKey = key
             lastReadoutStamp = stamp

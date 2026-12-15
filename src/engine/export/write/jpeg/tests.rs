@@ -1,4 +1,5 @@
 use super::*;
+use image::ImageEncoder;
 use std::time::Instant;
 
 /// APPn payloads, in order, with the marker number (0 = APP0).
@@ -159,6 +160,60 @@ fn icc_is_split_into_chunks_and_exif_is_embedded() {
     assert!(find_segment(&jpeg, 0xC0).is_some(), "baseline SOF0");
     let img = image::load_from_memory(&jpeg).unwrap();
     assert_eq!((img.width(), img.height()), (w as u32, h as u32));
+}
+
+/// The integer divider reproduces the reference float rounding for every
+/// divisor and the whole DCT coefficient range.
+#[test]
+fn quantizer_matches_f32_rounding() {
+    for q in 1..=255u8 {
+        let quant = sample::Quant::new(q);
+        for a in -2048..=2048i32 {
+            let want = (a as f32 / f32::from(q)).round() as i32;
+            assert_eq!(sample::quantize_one(a, quant), want, "q={q} a={a}");
+        }
+    }
+}
+
+/// Parallel grey strips decode exactly like one grey stream.
+#[test]
+fn grey_strips_decode_like_one_stream() {
+    let (w, h) = (400, 300);
+    let gray: Vec<u8> = (0..w * h).map(|i| ((i * 37) % 251) as u8).collect();
+    let one = encoder::encode_gray(&gray, w, h, 90);
+    let split = encode_gray(w, h, &gray, 90).unwrap();
+    assert!(find_segment(&split, 0xDD).is_some(), "DRI segment");
+    let a = image::load_from_memory(&one).unwrap().to_luma8();
+    let b = image::load_from_memory(&split).unwrap().to_luma8();
+    assert_eq!((b.width(), b.height()), (w as u32, h as u32));
+    assert_eq!(a.as_raw(), b.as_raw());
+}
+
+/// Each stream our encoder writes is byte for byte the reference encoder's.
+#[test]
+fn streams_match_the_image_encoder() {
+    let (w, h) = (400, 300);
+    let data = gradient(w, h);
+    let meta = test_meta();
+    let icc = vec![7u8; 5_000];
+    let exif = build_exif(&meta);
+    let old = image_jpeg(&data, w, h, 90, &icc, &meta);
+    let new = encoder::encode_rgb(&data, w, h, 90, Some(&exif), Some(&icc)).unwrap();
+    assert_eq!(old, new, "RGB stream");
+
+    // Odd dimensions exercise both edge-padded blocks.
+    let odd = gradient(37, 29);
+    let old = image_jpeg(&odd, 37, 29, 95, &icc, &meta);
+    let new = encoder::encode_rgb(&odd, 37, 29, 95, Some(&exif), Some(&icc)).unwrap();
+    assert_eq!(old, new, "odd-sized RGB stream");
+
+    let gray: Vec<u8> = (0..w * h).map(|i| (i * 37 % 251) as u8).collect();
+    let mut old_gray = Vec::new();
+    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut old_gray, 90);
+    enc.write_image(&gray, w as u32, h as u32, image::ExtendedColorType::L8)
+        .unwrap();
+    let new_gray = encoder::encode_gray(&gray, w, h, 90);
+    assert_eq!(old_gray, new_gray, "grey stream");
 }
 
 /// Encode time alone, old vs new, on a 12 MP frame.

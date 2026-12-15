@@ -108,23 +108,25 @@ pub(super) fn build_exif(meta: &FilmMetadata) -> Vec<u8> {
     if !meta.lens.is_empty() {
         exif.push((0xA434, Val::Ascii(meta.lens.clone())));
     }
-    if !exif.is_empty() {
+    let has_exif = !exif.is_empty();
+    if has_exif {
         ifd0.push((0x8769, Val::Long(0))); // patched below
     }
     // Layout: header(8) + IFD0 + Exif IFD.
     let mut first = ifd(&ifd0, 8);
-    if !exif.is_empty() {
+    let mut out = b"II*\0".to_vec();
+    out.extend_from_slice(&8u32.to_le_bytes());
+    if has_exif {
         let exif_off = 8 + first.len() as u32;
-        ifd0.last_mut().unwrap().1 = Val::Long(exif_off);
-        first = ifd(&ifd0, 8);
-        let mut out = b"II*\0".to_vec();
-        out.extend_from_slice(&8u32.to_le_bytes());
+        // 0x8769 is the last entry and its Long value is inline: patch it in
+        // place instead of serialising IFD0 a second time.
+        let n = ifd0.len();
+        let val_at = 2 + (n - 1) * 12 + 8;
+        first[val_at..val_at + 4].copy_from_slice(&exif_off.to_le_bytes());
         out.extend_from_slice(&first);
         out.extend_from_slice(&ifd(&exif, exif_off));
         return out;
     }
-    let mut out = b"II*\0".to_vec();
-    out.extend_from_slice(&8u32.to_le_bytes());
     out.extend_from_slice(&first);
     out
 }

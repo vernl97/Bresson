@@ -89,6 +89,7 @@ pub(super) unsafe fn load_rgb3(p: &[[f32; 3]; 4]) -> (float32x4_t, float32x4_t, 
 }
 
 /// Three four-lane channels → four interleaved RGB pixels.
+#[cfg(test)]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 pub(super) unsafe fn store_rgb3(
@@ -98,5 +99,22 @@ pub(super) unsafe fn store_rgb3(
     b: float32x4_t,
 ) {
     // SAFETY: `o` has four pixels, 12 contiguous f32, the shape vst3q writes.
-    unsafe { vst3q_f32(o.as_mut_ptr() as *mut f32, float32x4x3_t(r, g, b)) };
+    unsafe {
+        store_rgb3_ptr(o.as_mut_ptr(), r, g, b);
+    }
+}
+
+/// [`store_rgb3`] to a possibly uninitialised four-pixel destination: the
+/// frame loop writes into `MaybeUninit` slots instead of zero-filling the
+/// whole output buffer first.
+#[inline(always)]
+#[allow(unsafe_op_in_unsafe_fn)]
+pub(super) unsafe fn store_rgb3_ptr(
+    o: *mut [f32; 3],
+    r: float32x4_t,
+    g: float32x4_t,
+    b: float32x4_t,
+) {
+    // SAFETY: caller guarantees `o` points to four writable pixels.
+    unsafe { vst3q_f32(o as *mut f32, float32x4x3_t(r, g, b)) };
 }

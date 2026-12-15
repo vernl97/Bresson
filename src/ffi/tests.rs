@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::dispatch::*;
+use super::lease::*;
 use super::preview::*;
 use super::tools::*;
 use super::*;
@@ -407,6 +408,16 @@ fn preview_cpu_gpu_views_readout_and_cpu_reference() {
     assert!(ro["text"].as_str().unwrap().starts_with("RGB "), "{ro}");
     assert_eq!(ro["rgb"].as_array().unwrap().len(), 3);
     assert_eq!(ro["density"].as_array().unwrap().len(), 3);
+    let mut compact = NlpReadout::default();
+    assert!(unsafe { nlp_readout(th.h.cast_const(), 0.5, 0.5, &mut compact) });
+    assert_eq!(compact.valid, 1);
+    assert_eq!(compact.r as u64, ro["rgb"][0].as_u64().unwrap());
+    assert_eq!(compact.g as u64, ro["rgb"][1].as_u64().unwrap());
+    assert_eq!(compact.b as u64, ro["rgb"][2].as_u64().unwrap());
+    assert_eq!(compact.has_density, 1);
+    assert!((compact.d0 - ro["density"][0].as_f64().unwrap() as f32).abs() < 1e-5);
+    assert!(!unsafe { nlp_readout(th.h.cast_const(), 0.5, 0.5, std::ptr::null_mut(),) });
+
     let mut ref_view = rgb_view();
     assert!(unsafe { nlp_render_cpu_reference_rgb(th.h, 0, &mut ref_view) });
     assert_eq!(
@@ -609,10 +620,16 @@ fn burn_and_visualize_overlays_are_cached() {
         "burn stroke has no alpha"
     );
     let first_id = burn.id;
+    assert_eq!(
+        unsafe { nlp_burn_overlay_id(th.h.cast_const()) },
+        first_id,
+        "burn overlay id query matches cached image"
+    );
     let mut again = rgba_view();
     assert!(unsafe { nlp_get_burn_overlay_image(th.h, &mut again) });
     assert_eq!(again.id, first_id, "burn overlay cached");
     assert!(unsafe { nlp_release_image(th.h, first_id) });
+    assert_eq!(unsafe { nlp_burn_overlay_id(th.h.cast_const()) }, 0);
     let mut regen = rgba_view();
     assert!(unsafe { nlp_get_burn_overlay_image(th.h, &mut regen) });
     assert_ne!(regen.id, first_id);
@@ -634,12 +651,79 @@ fn burn_and_visualize_overlays_are_cached() {
         (64, 48, 64 * 48 * 4)
     );
     let spot_id = spots.id;
+    assert_eq!(
+        unsafe { nlp_visualize_spots_id(th.h.cast_const(), 0.5) },
+        spot_id
+    );
+    assert_eq!(unsafe { nlp_visualize_spots_id(th.h.cast_const(), 0.9) }, 0);
     let mut spots2 = rgba_view();
     assert!(unsafe { nlp_get_visualize_spots_image(th.h, 0.5, &mut spots2) });
     assert_eq!(spots2.id, spot_id, "spot map cached at same level");
     let mut spots3 = rgba_view();
     assert!(unsafe { nlp_get_visualize_spots_image(th.h, 0.9, &mut spots3) });
     assert_ne!(spots3.id, spot_id, "new level re-renders the overlay");
+}
+
+#[test]
+fn leased_views_pin_buffers_until_freed() {
+    let th = setup("lease", solid([0.45, 0.30, 0.20], 64, 48), true, true);
+    unsafe { nlp_invalidate_preview(th.h) };
+    let out = update_until(&th, json!({ "index": 0, "gpu": true }), "gpu_local_id");
+    let neg_id = out["gpu_neg_id"].as_u64().unwrap();
+    let view_id = out["gpu_view_id"].as_u64().unwrap();
+    let local_id = out["gpu_local_id"].as_u64().unwrap();
+
+    let mut neg = neg_view();
+    let neg_lease = unsafe { nlp_acquire_gpu_neg(th.h.cast_const(), &mut neg) };
+    assert!(!neg_lease.is_null());
+    assert_eq!((neg.id, neg.width, neg.height), (neg_id, 64, 48));
+    let first = unsafe { *neg.ptr };
+    // Drop the preview's own reference; the lease must keep the data alive.
+    unsafe { (&mut *th.h).preview.gpu_neg = None };
+    assert_eq!(unsafe { *neg.ptr }, first);
+    unsafe { nlp_lease_free(neg_lease) };
+    assert!(unsafe { nlp_acquire_gpu_neg(th.h.cast_const(), &mut neg) }.is_null());
+
+    let mut gv = gpu_view_data();
+    let view_lease = unsafe { nlp_acquire_gpu_view(th.h.cast_const(), false, &mut gv) };
+    assert!(!view_lease.is_null());
+    assert_eq!(gv.id, view_id);
+    assert_eq!(gv.local_id, local_id);
+    assert!(!gv.tables_ptr.is_null());
+    let table_ptr = gv.tables_ptr;
+
+    let mut local = local_view();
+    let local_lease = unsafe { nlp_acquire_gpu_local(th.h.cast_const(), false, &mut local) };
+    assert!(!local_lease.is_null());
+    assert_eq!(local.id, local_id);
+    let local_ptr = local.ptr;
+
+    // Drop the preview's own views; both leases keep the data alive.
+    unsafe { (&mut *th.h).preview.gpu_view = None };
+    let _ = unsafe { *table_ptr };
+    let _ = unsafe { *local_ptr };
+    unsafe { nlp_lease_free(view_lease) };
+    unsafe { nlp_lease_free(local_lease) };
+    assert!(unsafe { nlp_acquire_gpu_local(th.h.cast_const(), false, &mut local) }.is_null());
+
+    let mut burn = rgba_view();
+    assert!(unsafe { nlp_get_burn_overlay_image(th.h, &mut burn) });
+    let mut rgba = rgba_view();
+    let rgba_lease = unsafe { nlp_acquire_image_rgba(th.h.cast_const(), burn.id, &mut rgba) };
+    assert!(!rgba_lease.is_null());
+    assert_eq!((rgba.id, rgba.width, rgba.height), (burn.id, 64, 48));
+    assert!(unsafe { nlp_release_image(th.h, burn.id) });
+    let _ = unsafe { *rgba.ptr };
+    unsafe { nlp_lease_free(rgba_lease) };
+
+    unsafe {
+        nlp_lease_free(std::ptr::null_mut());
+        assert!(nlp_acquire_gpu_neg(std::ptr::null(), &mut neg).is_null());
+        assert!(nlp_acquire_gpu_local(std::ptr::null(), false, &mut local).is_null());
+        assert!(nlp_acquire_image_rgba(std::ptr::null(), 1, &mut rgba).is_null());
+        assert_eq!(nlp_burn_overlay_id(std::ptr::null()), 0);
+        assert_eq!(nlp_visualize_spots_id(std::ptr::null(), 0.5), 0);
+    }
 }
 
 #[test]

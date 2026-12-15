@@ -4,6 +4,7 @@
 //! image views borrow handle memory until freed/replaced/released.
 
 pub mod dispatch;
+pub mod lease;
 pub mod preview;
 pub mod tools;
 
@@ -101,12 +102,47 @@ pub struct NlpGpuViewData {
     pub lut_size: u32,
 }
 
+/// Compact cursor readout; `valid == 0` when nothing is rendered.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NlpReadout {
+    pub valid: u8,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub has_density: u8,
+    pub d0: f32,
+    pub d1: f32,
+    pub d2: f32,
+}
+
 /// Owned Rust string → heap C string for the caller (free once with
 /// `nlp_string_free`); interior NULs → empty.
 pub fn to_c_string(s: String) -> *mut c_char {
     CString::new(s)
         .unwrap_or_else(|_| CString::new("").unwrap())
         .into_raw()
+}
+
+/// Serialize `value` straight into the caller-owned C string, avoiding the
+/// intermediate `String` allocation and copy of `to_c_string(value.to_string())`.
+/// JSON output escapes NUL/control bytes, so appending a single NUL terminator
+/// is safe.
+pub fn to_c_string_json<T: serde::Serialize>(value: &T) -> *mut c_char {
+    to_c_string_json_or(value, "")
+}
+
+/// [`to_c_string_json`] with a fallback JSON literal on serialization error.
+pub fn to_c_string_json_or<T: serde::Serialize>(value: &T, fallback: &str) -> *mut c_char {
+    match serde_json::to_vec(value) {
+        Ok(mut bytes) => {
+            bytes.push(0);
+            // SAFETY: serde_json never emits a raw NUL byte in its output, and
+            // the explicit terminator above is the only NUL in `bytes`.
+            unsafe { CString::from_vec_unchecked(bytes) }.into_raw()
+        }
+        Err(_) => to_c_string(fallback.to_string()),
+    }
 }
 
 /// Borrow a C string as UTF-8, or `None` for null / invalid UTF-8. Callers

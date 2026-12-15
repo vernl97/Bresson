@@ -11,8 +11,12 @@ use crate::session::gpu_data::{LocalData, NegData, ViewData};
 use crate::session::types::{Frame, RenderedImage, RgbaImage};
 
 mod cache;
+mod poll;
+mod render;
 #[cfg(test)]
 mod tests;
+
+use render::RenderCache;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct NegCacheKey {
@@ -172,6 +176,9 @@ pub struct PreviewEngine {
     /// Bumped whenever the preview state exposed in `EditorSnapshot`
     /// (histogram, curves, size, GPU ids, frozen flag) may have changed.
     pub epoch: u64,
+    /// Reusable prepared renderers (curve tables + look) keyed on the
+    /// settings that feed them.
+    render_cache: RenderCache,
 }
 
 impl Default for PreviewEngine {
@@ -204,6 +211,7 @@ impl Default for PreviewEngine {
             hist_job: None,
             hist_again: false,
             epoch: 0,
+            render_cache: RenderCache::default(),
         }
     }
 }

@@ -7,6 +7,13 @@ use rayon::prelude::*;
 /// running sums in L1 for the whole tap walk.
 const STRIP: usize = 512;
 
+thread_local! {
+    /// Reused row buffer for the band-product horizontal pass, one per worker
+    /// thread, so each rayon task/band does not allocate its own.
+    static PROD_ROW: std::cell::RefCell<Vec<f32>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// One channel of the picture, flat: rows of `w` from image row `base`. `data`
 /// may hold only part of the image, which is `h` rows tall.
 pub(super) struct Plane<'a> {
@@ -202,16 +209,20 @@ impl Kernel {
     /// stay in cache and need no full-band buffer.
     pub(super) fn row_pass_prod_into(&self, a: &[f32], b: &[f32], w: usize, tmp: &mut Vec<f32>) {
         tmp.resize(a.len(), 0.0);
-        tmp.par_chunks_mut(w).enumerate().for_each_init(
-            || vec![0.0f32; w],
-            |prod, (i, row)| {
+        tmp.par_chunks_mut(w).enumerate().for_each(|(i, row)| {
+            PROD_ROW.with(|cell| {
+                let mut prod = cell.borrow_mut();
+                if prod.len() < w {
+                    prod.resize(w, 0.0);
+                }
+                let buf = &mut prod[..w];
                 let off = i * w;
-                for ((p, &x), &y) in prod.iter_mut().zip(&a[off..off + w]).zip(&b[off..off + w]) {
+                for ((p, &x), &y) in buf.iter_mut().zip(&a[off..off + w]).zip(&b[off..off + w]) {
                     *p = x * y;
                 }
-                self.row_into(prod, row);
-            },
-        );
+                self.row_into(buf, row);
+            });
+        });
     }
 
     /// Blur of `src` for image rows `y0..y1`, into `out` packed from `y0`.

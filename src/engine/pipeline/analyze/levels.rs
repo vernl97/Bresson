@@ -1,6 +1,6 @@
 use super::super::Negative;
 use super::axis::{NeutralAxis, bow_for, neutral_axis};
-use super::window::{opaque_density, quantile_index};
+use super::window::{opaque_from_minima, quantile_index};
 use crate::engine::curve::{ChannelLevels, Levels};
 use crate::engine::presets;
 use crate::engine::settings::ImageType;
@@ -35,23 +35,68 @@ fn quantiles3(v: &mut [f32], q_lo: f64, q_mid: f64, q_hi: f64) -> (f64, f64, f64
     (lo, mid, hi)
 }
 
-/// Density range of each channel: exact quantiles at the clip thresholds
-/// and the median, independently per channel.
-pub(crate) fn channel_quantiles(buf: &Negative, t: ImageType) -> Levels {
-    let (white_t, black_t) = presets::clip_thresholds(t);
-    // On a negative nothing in the image is thinner than the film base:
-    // such pixels are flare or light past the film, not shadows.
-    let film = |p: &[f32; 3]| t != ImageType::Negative || p.iter().all(|&d| d > -0.03);
-    // All three channels in one pass over the buffer.
+const SCAN_CHUNK: usize = 16384;
+type ChannelScan = ([Vec<f32>; 3], Vec<f32>);
+
+struct Scanned {
+    /// Film pixels' densities, one vector per channel, in buffer order.
+    ch: [Vec<f32>; 3],
+    /// Per-pixel minimum over the whole buffer (negative analysis only).
+    minima: Vec<f32>,
+}
+
+/// Scan the buffer in ordered chunks: the film-pixel channels and, for
+/// negatives, the per-pixel minima [`opaque_from_minima`] needs. Each chunk
+/// collects locally and chunks are joined in buffer order.
+fn scan_channels(buf: &Negative, t: ImageType) -> Scanned {
+    let negative = t == ImageType::Negative;
+    use rayon::prelude::*;
+    let parts: Vec<ChannelScan> = buf
+        .data
+        .par_chunks(SCAN_CHUNK)
+        .map(|chunk| {
+            let mut ch: [Vec<f32>; 3] = std::array::from_fn(|_| Vec::with_capacity(chunk.len()));
+            let mut minima = if negative {
+                Vec::with_capacity(chunk.len())
+            } else {
+                Vec::new()
+            };
+            for p in chunk {
+                if negative {
+                    minima.push(p[0].min(p[1]).min(p[2]));
+                    // On a negative nothing in the image is thinner than the
+                    // film base: such pixels are flare or light past the film,
+                    // not shadows.
+                    if !p.iter().all(|&d| d > -0.03) {
+                        continue;
+                    }
+                }
+                for (v, d) in ch.iter_mut().zip(p) {
+                    v.push(*d);
+                }
+            }
+            (ch, minima)
+        })
+        .collect();
     let mut ch: [Vec<f32>; 3] = std::array::from_fn(|_| Vec::with_capacity(buf.data.len()));
-    for p in &buf.data {
-        if !film(p) {
-            continue;
+    let mut minima = if negative {
+        Vec::with_capacity(buf.data.len())
+    } else {
+        Vec::new()
+    };
+    for (part, min) in parts {
+        for c in 0..3 {
+            ch[c].extend_from_slice(&part[c]);
         }
-        for (v, d) in ch.iter_mut().zip(p) {
-            v.push(*d);
-        }
+        minima.extend_from_slice(&min);
     }
+    Scanned { ch, minima }
+}
+
+/// Exact quantiles at the clip thresholds and the median, per channel, from
+/// the scanned channel vectors.
+fn quantiles_from(ch: &mut [Vec<f32>; 3], t: ImageType) -> Levels {
+    let (white_t, black_t) = presets::clip_thresholds(t);
     // Negatives print thin black, positives print thin white.
     let (lo_q, hi_q) = match t {
         ImageType::Positive => (white_t, 1.0 - black_t),
@@ -81,6 +126,14 @@ pub(crate) fn channel_quantiles(buf: &Negative, t: ImageType) -> Levels {
     levels
 }
 
+/// Density range of each channel: exact quantiles at the clip thresholds
+/// and the median, independently per channel.
+#[cfg(test)]
+pub(crate) fn channel_quantiles(buf: &Negative, t: ImageType) -> Levels {
+    let mut scan = scan_channels(buf, t);
+    quantiles_from(&mut scan.ch, t)
+}
+
 /// Median position (share of the uncapped range) below which a frame is
 /// mostly dark, as at night.
 pub(crate) const DARK_SHARE: f64 = 0.25;
@@ -104,7 +157,8 @@ pub(super) const SKIN_RANGE: f64 = 0.8;
 /// film's per-layer H&D slopes. Keeps each channel's own range when the
 /// image has too little near-neutral content.
 pub fn levels_from_buffer(buf: &Negative, t: ImageType) -> (Levels, Option<NeutralAxis>) {
-    let mut l = channel_quantiles(buf, t);
+    let mut scan = scan_channels(buf, t);
+    let mut l = quantiles_from(&mut scan.ch, t);
     if t == ImageType::Negative {
         // A light source or specular in the frame is far denser than the
         // scene around it and would print the whole scene dark: keep green's
@@ -117,13 +171,11 @@ pub fn levels_from_buffer(buf: &Negative, t: ImageType) -> (Levels, Option<Neutr
         // or mask left in the frame is left out, as dense as the scan reads.
         let g = l[1];
         let mut cap = (g.mid + 2.0 * (g.mid - g.lo)).max(g.mid + 0.1);
-        let opaque = opaque_density(&buf.data);
-        let mut v: Vec<f32> = buf
-            .data
-            .iter()
-            .filter(|p| p.iter().all(|&d| d > -0.03) && p[1] < opaque)
-            .map(|p| p[1])
-            .collect();
+        let opaque = opaque_from_minima(scan.minima);
+        // Green of the film pixels below the opaque density, reusing the
+        // already-scanned green vector instead of scanning the buffer again.
+        let v = &mut scan.ch[1];
+        v.retain(|&d| d < opaque);
         // The 99.95th percentile only has to be sought above the 97th.
         let (top, hi) = if v.is_empty() {
             (0.0, 0.0)

@@ -47,7 +47,8 @@ pub(super) struct LookData {
 /// flattened as `[hue][saturation][value]` (xyz = hue shift, saturation
 /// scale, value shift) and the grey curves.
 pub struct LookTables {
-    pub grid: Vec<[f32; 4]>,
+    /// Borrowed from the embedded static table: no allocation per view.
+    pub grid: &'static [[f32; 4]],
     pub grey: [[f32; 11]; 3],
 }
 
@@ -124,7 +125,7 @@ impl Look {
     pub fn tables(&self) -> Option<LookTables> {
         let d = self.data?;
         Some(LookTables {
-            grid: d.grid.to_vec(),
+            grid: &d.grid[..],
             grey: d.grey,
         })
     }

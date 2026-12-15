@@ -1,8 +1,6 @@
 //! Editor session plumbing: which frame is open, applying and tracking edits,
 //! leaving, and moving between frames.
 
-use std::sync::Arc;
-
 use super::Session;
 use super::events::SessionEvent;
 use super::jobs::{self, JobResult};
@@ -44,9 +42,7 @@ impl Session {
         self.editor_image = ProxyState::Loading;
         let p = self.frames[i].path.clone();
         self.jobs.spawn(move || {
-            let result = jobs::load_editor(&p)
-                .map(Arc::new)
-                .map_err(|e| format!("{e:#}"));
+            let result = jobs::load_editor(&p).map_err(|e| format!("{e:#}"));
             JobResult::Editor { path: p, result }
         });
     }
@@ -147,6 +143,9 @@ impl Session {
         if self.single_mode {
             self.save_all();
             self.frames.clear();
+            self.path_index.clear();
+            self.thumbs_requested.clear();
+            self.recompute_work();
             self.selected.clear();
             self.active = None;
             self.anchor = None;
@@ -184,19 +183,21 @@ impl Session {
     /// `resetSettings`: back to the positive, B+W or colour defaults,
     /// keeping the frame's source fields and engine preset.
     pub fn reset_edits(&self, i: usize, s: &mut Settings) {
-        let keep = s.clone();
-        *s = Settings::default();
-        s.keep_frame_fields(&keep);
+        *s = self.reset_edits_owned(i, std::mem::take(s));
+    }
+    pub(crate) fn reset_edits_owned(&self, i: usize, old: Settings) -> Settings {
+        let mut s = Settings::default();
+        s.keep_frame_fields(&old);
         if s.image_type == ImageType::Positive {
             s.apply_positive_defaults();
         } else if s.is_monochrome() {
             s.apply_mono_defaults();
         }
-        self.refresh_wb(i, s);
+        self.refresh_wb(i, &mut s);
+        s
     }
     pub fn baseline_settings(&self, i: usize, s: &Settings) -> Settings {
-        let mut reference = s.clone();
-        self.reset_edits(i, &mut reference);
+        let reference = self.reset_edits_owned(i, s.clone());
         let mut b = s.clone();
         for sec in [
             EditSection::Tone,
@@ -232,7 +233,7 @@ impl Session {
     /// The frame's film details changed: dirty it, and select the matched
     /// film's crosstalk matrix when one applies.
     pub fn on_frame_metadata_changed(&mut self, i: usize) {
-        self.frames[i].dirty_since = Some(self.time);
+        self.mark_frame_dirty(i);
         let id = presets::crosstalk_id_for_stock(&self.frames[i].sc.metadata.film_stock);
         if let Some(id) = id
             && self.frames[i].sc.settings.crosstalk != id
@@ -255,10 +256,10 @@ impl Session {
         let matched = presets::crosstalk_id_for_stock(&m.film_stock).is_some();
         for &k in &others {
             self.frames[k].sc.metadata = m.clone();
-            self.frames[k].dirty_since = Some(self.time);
+            self.mark_frame_dirty(k);
             if matched {
                 self.frames[k].sc.settings.crosstalk = crosstalk.clone();
-                self.frames[k].thumb_dirty = true;
+                self.set_thumb_dirty(k);
             }
         }
         self.toast(

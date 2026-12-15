@@ -242,6 +242,16 @@ final class EditorStore {
         requestProjectCoversIfNeeded()
     }
 
+    /// Slider ticks update the preview before refreshing snapshots, so the
+    /// editor snapshot is decoded once (with the new preview epoch) instead
+    /// of once before and once after `updatePreview`.
+    func settlePreviewEdit() {
+        processEvents(bridge.takeEvents())
+        refreshPreviewIfNeeded(force: true)
+        refreshSnapshots()
+        requestProjectCoversIfNeeded()
+    }
+
     func visibleFrameIndices() -> [Int] {
         if let editor { return [editor.index] }
         if let shown = roll?.shown, !shown.isEmpty { return shown }

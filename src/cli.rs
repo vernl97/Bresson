@@ -185,7 +185,7 @@ fn convert(args: Vec<String>) -> Result<()> {
     }
     // Keep film metadata already entered for each scan.
     let metas: Vec<_> = files
-        .iter()
+        .par_iter()
         .map(|f| sidecar::load(f).map(|sc| sc.metadata).unwrap_or_default())
         .collect();
     let items: Vec<_> = files.iter().map(PathBuf::as_path).zip(&metas).collect();
@@ -211,19 +211,25 @@ fn convert(args: Vec<String>) -> Result<()> {
                     if i >= n {
                         break;
                     }
-                    let af = slots[i]
+                    let batch::AnalyzedFrame {
+                        path,
+                        settings: mut fs,
+                        analysis,
+                        detected: _,
+                        edge_missing: _,
+                        src: _, // release the analysis proxy before full-res export
+                    } = slots[i]
                         .lock()
                         .expect("frame slot poisoned")
                         .take()
                         .expect("frame exported once");
-                    let mut fs = af.settings;
                     fs.use_roll = s.use_roll;
-                    batch::apply_auto_wb(&mut fs, &af.analysis, roll_data.as_ref());
-                    let src = af.path.clone();
+                    batch::apply_auto_wb(&mut fs, &analysis, roll_data.as_ref());
+                    let src = path.clone();
                     let result = export::export_frame(
-                        &af.path,
+                        &path,
                         &fs,
-                        Some(&af.analysis),
+                        Some(&analysis),
                         roll_data.as_ref(),
                         &metas[i],
                         &ex,
@@ -232,12 +238,12 @@ fn convert(args: Vec<String>) -> Result<()> {
                     .and_then(|target| {
                         let sc = Sidecar {
                             settings: fs,
-                            analysis: Some(af.analysis),
+                            analysis: Some(analysis),
                             roll: roll_data.clone(),
                             metadata: metas[i].clone(),
                             ..Default::default()
                         };
-                        sidecar::save(&af.path, &sc)?;
+                        sidecar::save(&path, &sc)?;
                         Ok(target)
                     });
                     *results[i].lock().expect("result slot poisoned") = Some((src, result));

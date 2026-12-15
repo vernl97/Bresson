@@ -32,8 +32,15 @@ impl Session {
 
     /// Picks, unflagged and rejected frames, for the filter tabs.
     pub fn filter_counts(&self) -> (usize, usize, usize) {
-        let count = |flag| self.frames.iter().filter(|f| f.sc.flag == flag).count();
-        (count(Flag::Pick), count(Flag::None), count(Flag::Reject))
+        let (mut pick, mut none, mut reject) = (0, 0, 0);
+        for f in &self.frames {
+            match f.sc.flag {
+                Flag::Pick => pick += 1,
+                Flag::None => none += 1,
+                Flag::Reject => reject += 1,
+            }
+        }
+        (pick, none, reject)
     }
 
     /// The frames Export and the contact sheet act on: the selection, or else
@@ -106,7 +113,7 @@ impl Session {
         for &i in idx {
             if self.frames[i].sc.flag != flag {
                 self.frames[i].sc.flag = flag;
-                self.frames[i].dirty_since = Some(self.time);
+                self.mark_frame_dirty(i);
             }
         }
     }
@@ -118,20 +125,21 @@ impl Session {
         let before = self.shown_frames();
         self.set_flag(&idx, flag);
         let after = self.shown_frames();
-        if idx.is_empty() || idx.iter().any(|i| after.contains(i)) {
+        let in_after = |i: usize| after.binary_search(&i).is_ok();
+        if idx.is_empty() || idx.iter().any(|&i| in_after(i)) {
             return;
         }
         let last = idx
             .iter()
-            .filter_map(|i| before.iter().position(|b| b == i))
+            .filter_map(|i| before.binary_search(i).ok())
             .max();
         let next = last.and_then(|k| {
-            let later = before[k + 1..].iter().find(|b| after.contains(b));
-            later.or(before[..k].iter().rev().find(|b| after.contains(b)))
+            let later = before[k + 1..].iter().copied().find(|&b| in_after(b));
+            later.or_else(|| before[..k].iter().rev().copied().find(|&b| in_after(b)))
         });
         self.selected.clear();
-        self.active = next.copied();
-        if let Some(&n) = next {
+        self.active = next;
+        if let Some(n) = next {
             self.selected.insert(n);
             self.anchor = Some(n);
             self.push_event(SessionEvent::ScrollGridTo { index: n });

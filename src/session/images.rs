@@ -26,10 +26,14 @@ impl RenderedImage {
     /// Quantise linear RGB pixels to 8-bit channels, clamping out-of-range
     /// values. `width * height` should match `px.len()`.
     pub fn from_linear_rgb(px: &[[f32; 3]], width: usize, height: usize) -> Self {
-        let rgb = px
-            .iter()
-            .flat_map(|p| p.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8))
-            .collect();
+        let mut rgb = Vec::with_capacity(px.len() * 3);
+        for p in px {
+            rgb.extend_from_slice(&[
+                (p[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+                (p[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+                (p[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+            ]);
+        }
         Self {
             id: next_image_id(),
             width,

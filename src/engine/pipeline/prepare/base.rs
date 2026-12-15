@@ -21,8 +21,10 @@ const BIN_HIGH: usize = BINS + 1;
 const BIN_NAN: usize = BINS + 2;
 /// Every bin, the negative end included.
 const HIST_BINS: usize = BIN_NAN + 1;
-/// Pixels per task in the histogram passes.
-const SCAN_CHUNK: usize = 16_384;
+/// Pixels per task in the histogram passes. Large enough to keep the
+/// per-chunk histogram/vec allocations negligible on 16 MP frames and for
+/// rayon's work stealing to balance the chunks.
+const SCAN_CHUNK: usize = 65_536;
 
 /// The bin a summed pixel falls in. Monotone in the sum, so a run of bins is a
 /// contiguous run of the sums in sorted order; sums that compare equal
@@ -200,13 +202,15 @@ pub fn auto_base(src: &SourceImage, _s: &Settings) -> [f32; 3] {
     let hi = ((n as f32 * 0.995) as usize).clamp(lo + 1, n);
     let (b_lo, b_hi, before) = band_bins(&hist, lo, hi);
     // Second pass: keep only the keys in those bins, a percent or two of the
-    // frame instead of every pixel, then select the band inside them.
-    let parts: Vec<Vec<u64>> = d
+    // frame instead of every pixel, then select the band inside them. The
+    // final band is sorted by its unique packed key, so the order chunks are
+    // merged in cannot affect the selection or the average.
+    let mut band: Vec<u64> = d
         .par_chunks(SCAN_CHUNK)
         .enumerate()
-        .map(|(chunk, pixels)| {
+        .fold(Vec::new, |mut keys, (chunk, pixels)| {
             let base = chunk * SCAN_CHUNK;
-            let mut keys = Vec::with_capacity(pixels.len() / 8);
+            keys.reserve(pixels.len() / 8);
             for (k, p) in pixels.iter().enumerate() {
                 if !keep_all && (p[0] >= BASE_CLIP || p[1] >= BASE_CLIP || p[2] >= BASE_CLIP) {
                     continue;
@@ -218,11 +222,10 @@ pub fn auto_base(src: &SourceImage, _s: &Settings) -> [f32; 3] {
             }
             keys
         })
-        .collect();
-    let mut band: Vec<u64> = Vec::with_capacity(parts.iter().map(Vec::len).sum());
-    for mut part in parts {
-        band.append(&mut part);
-    }
+        .reduce(Vec::new, |mut a, mut b| {
+            a.append(&mut b);
+            a
+        });
     let (off, end) = (lo - before, hi - before);
     band.select_nth_unstable(off);
     if end < band.len() {

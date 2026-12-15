@@ -83,6 +83,24 @@ pub struct ViewData {
 }
 
 impl ViewData {
+    /// Whether `other` carries the same shader inputs (ignoring the fresh
+    /// id), so a preview update can reuse an already-uploaded view.
+    pub fn same_parts(&self, other: &ViewData) -> bool {
+        self.tables == other.tables
+            && self.look == other.look
+            && self.out == other.out
+            && self.local_k == other.local_k
+            && self.local.as_ref().map(|l| l.id) == other.local.as_ref().map(|l| l.id)
+    }
+
+    /// Keep `prev` (same id, already uploaded) when its shader inputs match.
+    pub fn reuse(prev: Option<&Arc<Self>>, next: Arc<Self>) -> Arc<Self> {
+        match prev {
+            Some(prev) if prev.same_parts(&next) => prev.clone(),
+            _ => next,
+        }
+    }
+
     /// `local`: the negative's dodge & burn map, drawn when `r` converts.
     pub fn new(r: &Renderer, local: Option<Arc<LocalData>>) -> Arc<Self> {
         let (lut, look, out) = r.gpu_parts();
@@ -107,7 +125,7 @@ impl ViewData {
         };
         match look_tables {
             Some(t) => {
-                tables.extend(t.grid);
+                tables.extend_from_slice(t.grid);
                 tables.extend(
                     (0..GREY_KNOTS).map(|i| [t.grey[0][i], t.grey[1][i], t.grey[2][i], 0.0]),
                 );

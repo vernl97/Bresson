@@ -96,6 +96,41 @@ pub fn run(mut inputs: Vec<FrameInput>, opts: &BatchOptions) -> BatchOutcome {
         };
     }
 
+    // Exposure metadata is known before any pixel work: a roll that will
+    // pause on exposure variance can return without preparing or analysing
+    // a single frame.
+    let as_roll = opts.as_roll && inputs.len() > 1;
+    let evs: Vec<Option<f64>> = inputs
+        .iter()
+        .map(|it| pipeline::frame_ev(&it.src.info))
+        .collect();
+    let common_ev = if !as_roll || matches!(opts.exposure, ExposurePolicy::Ignore) {
+        None
+    } else {
+        match pipeline::common_ev_values(&evs) {
+            None => None,
+            Some(c) => {
+                let spread = pipeline::ev_spread_values(&evs, c);
+                match opts.exposure {
+                    ExposurePolicy::PromptIfSpreadExceeds(limit) if spread > limit => {
+                        return BatchOutcome::ExposureVariance {
+                            frames: inputs,
+                            spread,
+                        };
+                    }
+                    ExposurePolicy::WarnAndDrop if spread > 1.0 => {
+                        eprintln!(
+                            "warning: frames differ by {spread:.1} EV in their exposure metadata; \
+                             converting the roll without exposure data"
+                        );
+                        None
+                    }
+                    _ => Some(c),
+                }
+            }
+        }
+    };
+
     // The film base is the same before and after cropping (`auto_base` reads
     // the entire image), so estimate it once for detection, the roll and the
     // analyses alike.
@@ -142,7 +177,6 @@ pub fn run(mut inputs: Vec<FrameInput>, opts: &BatchOptions) -> BatchOutcome {
     }
 
     // Roll balance only runs for more than one frame.
-    let as_roll = opts.as_roll && inputs.len() > 1;
     let roll_base = as_roll.then(|| pipeline::roll_base(&bases));
     let analyses: Vec<Analysis> = inputs
         .par_iter()
@@ -157,33 +191,6 @@ pub fn run(mut inputs: Vec<FrameInput>, opts: &BatchOptions) -> BatchOutcome {
             pipeline::analyze(&neg, &it.settings, base, pipeline::frame_ev(&it.src.info))
         })
         .collect();
-
-    let common_ev = if !as_roll || matches!(opts.exposure, ExposurePolicy::Ignore) {
-        None
-    } else {
-        match pipeline::common_ev(&analyses) {
-            None => None,
-            Some(c) => {
-                let spread = pipeline::ev_spread(&analyses, c);
-                match opts.exposure {
-                    ExposurePolicy::PromptIfSpreadExceeds(limit) if spread > limit => {
-                        return BatchOutcome::ExposureVariance {
-                            frames: inputs,
-                            spread,
-                        };
-                    }
-                    ExposurePolicy::WarnAndDrop if spread > 1.0 => {
-                        eprintln!(
-                            "warning: frames differ by {spread:.1} EV in their exposure metadata; \
-                             converting the roll without exposure data"
-                        );
-                        None
-                    }
-                    _ => Some(c),
-                }
-            }
-        }
-    };
 
     let roll = as_roll.then(|| {
         let (agg, excluded) = pipeline::aggregate_roll(&analyses, common_ev);

@@ -9,6 +9,7 @@ mod stats;
 pub use aggregate::aggregate_roll;
 pub use balance::RollBalance;
 pub use exposure::{common_ev, ev_spread, frame_ev};
+pub(crate) use exposure::{common_ev_values, ev_spread_values};
 pub use select::{auto_wb_for, levels_for};
 
 #[cfg(test)]

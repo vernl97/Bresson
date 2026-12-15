@@ -6,7 +6,7 @@ use std::ffi::c_char;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{FfiHandle, from_c_str, handle_mut, handle_ref, to_c_string};
+use super::{FfiHandle, from_c_str, handle_mut, handle_ref, to_c_string, to_c_string_json_or};
 use crate::engine::export::{NameCtx, file_name, output_path};
 use crate::engine::presets::crosstalk_profiles;
 use crate::engine::settings::{
@@ -65,10 +65,6 @@ pub unsafe extern "C" fn nlp_tick(
     handle.session.tick(visible, negatives_shown);
 }
 
-fn json_or<T: Serialize>(value: &T, fallback: &str) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| fallback.to_string())
-}
-
 fn list_value<T: Serialize>(all: &[T]) -> Value {
     serde_json::to_value(all).unwrap_or(Value::Null)
 }
@@ -116,7 +112,7 @@ pub unsafe extern "C" fn nlp_take_events_json(h: *mut FfiHandle) -> *mut c_char 
             _ => {}
         }
     }
-    to_c_string(json_or(&events, "[]"))
+    to_c_string_json_or(&events, "[]")
 }
 
 /// The roll/projects snapshot as JSON.
@@ -128,7 +124,7 @@ pub unsafe extern "C" fn nlp_roll_snapshot_json(h: *mut FfiHandle) -> *mut c_cha
     let Some(handle) = (unsafe { handle_mut(h) }) else {
         return to_c_string("{}".into());
     };
-    to_c_string(json_or(&handle.session.roll_snapshot(), "{}"))
+    to_c_string_json_or(&handle.session.roll_snapshot(), "{}")
 }
 
 /// The editor snapshot as JSON, or NULL when no editor frame is open.
@@ -141,7 +137,7 @@ pub unsafe extern "C" fn nlp_editor_snapshot_json(h: *mut FfiHandle) -> *mut c_c
         return std::ptr::null_mut();
     };
     match handle.session.editor_snapshot(&handle.preview) {
-        Some(snapshot) => to_c_string(json_or(&snapshot, "{}")),
+        Some(snapshot) => to_c_string_json_or(&snapshot, "{}"),
         None => std::ptr::null_mut(),
     }
 }

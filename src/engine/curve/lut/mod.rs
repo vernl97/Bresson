@@ -5,16 +5,23 @@ mod hdr;
 #[cfg(test)]
 mod tests;
 
+use std::sync::{Arc, OnceLock};
+
 use crate::engine::color;
-use crate::engine::settings::{ImageType, Settings};
+use crate::engine::settings::{ImageType, Settings, ToneProfile};
 
 use super::levels::{
-    ChannelCurve, LUT_DMAX, LUT_DMIN, LUT_SIZE, Levels, PROFILE_XMAX, PROFILE_XMIN, rgb_tone,
-    tone_curve,
+    ChannelCurve, LUT_DMAX, LUT_DMIN, LUT_SIZE, Levels, PROFILE_XMAX, PROFILE_XMIN, ToneCurve,
+    rgb_tone,
 };
 use super::profiles::profile;
 
 pub use hdr::hdr_gain;
+
+/// One fixed-size table behind an `Arc`: cloning a [`CurveLut`] (one per
+/// preview update, Roll clone, before/after view) then only bumps refcounts
+/// instead of copying 128 KB of tables.
+pub type Table = Arc<[f32]>;
 
 /// Lookup tables of the print: per channel, density above base → print
 /// tone before the tone profile; then the profile, shared by the channels
@@ -22,14 +29,17 @@ pub use hdr::hdr_gain;
 #[derive(Clone)]
 pub struct CurveLut {
     /// Per channel: density → print tone, by [`lut_density`].
-    pub tone: [Vec<f32>; 3],
+    pub tone: [Table; 3],
     /// Print tone → encoded positive, by [`profile_x`]. Identity for
     /// already positive scans and the unconverted view.
-    pub profile: Vec<f32>,
+    pub profile: Table,
     /// Each channel through the profile alone (0..1): the neutral curves.
-    pub lut: [Vec<f32>; 3],
+    pub lut: [Table; 3],
     /// Density span shown by [`CurveLut::sample`].
     view: (f64, f64),
+    /// Which tone profile the table was built from, so the HDR gain table
+    /// can be served from the per-profile cache.
+    profile_key: Option<ToneProfile>,
 }
 
 /// Strong tone adjustments must never fold a table back.
@@ -118,7 +128,7 @@ impl CurveLutRef<'_> {
 
 impl CurveLut {
     pub fn new(l: &Levels, s: &Settings) -> Self {
-        let tone = std::array::from_fn(|c| {
+        let tone: [Vec<f32>; 3] = std::array::from_fn(|c| {
             let cc = ChannelCurve::new(l, s, c);
             let mut v: Vec<f32> = (0..LUT_SIZE)
                 .map(|i| cc.print_tone(lut_density(i)) as f32)
@@ -126,15 +136,10 @@ impl CurveLut {
             monotonic(&mut v);
             v
         });
-        let profile = if s.image_type == ImageType::EditOnly {
-            identity_profile()
+        let (profile, profile_key) = if s.image_type == ImageType::EditOnly {
+            (identity_profile(), None)
         } else {
-            let (_, knots) = profile(s.tone_profile);
-            let mut v: Vec<f32> = (0..LUT_SIZE)
-                .map(|i| tone_curve(&knots, profile_x(i)) as f32)
-                .collect();
-            monotonic(&mut v);
-            v
+            (profile_table(s.tone_profile), Some(s.tone_profile))
         };
         let view = if s.image_type == ImageType::EditOnly {
             (0.0, 2.5)
@@ -144,20 +149,34 @@ impl CurveLut {
             let pad = (hi - lo) * 0.1;
             (lo - pad, hi + pad)
         };
-        Self::with(tone, profile, view)
+        Self::with_key(tone, profile, view, profile_key)
     }
 
-    /// The unconverted negative as scanned: base at 0.97 linear.
+    /// The unconverted negative as scanned: base at 0.97 linear. The tables
+    /// depend on nothing but the constants, so build them once and reuse.
     pub fn negative_view() -> Self {
-        let tone = std::array::from_fn(|_| {
-            (0..LUT_SIZE)
-                .map(|i| color::srgb_encode(0.97 * 10f32.powf(-lut_density(i) as f32)))
-                .collect()
-        });
-        Self::with(tone, identity_profile(), (0.0, 2.5))
+        static VIEW: OnceLock<CurveLut> = OnceLock::new();
+        VIEW.get_or_init(|| {
+            let tone: [Vec<f32>; 3] = std::array::from_fn(|_| {
+                (0..LUT_SIZE)
+                    .map(|i| color::srgb_encode(0.97 * 10f32.powf(-lut_density(i) as f32)))
+                    .collect()
+            });
+            Self::with(tone, identity_profile(), (0.0, 2.5))
+        })
+        .clone()
     }
 
-    fn with(tone: [Vec<f32>; 3], profile: Vec<f32>, view: (f64, f64)) -> Self {
+    fn with(tone: [Vec<f32>; 3], profile: impl Into<Table>, view: (f64, f64)) -> Self {
+        Self::with_key(tone, profile.into(), view, None)
+    }
+
+    fn with_key(
+        tone: [Vec<f32>; 3],
+        profile: Table,
+        view: (f64, f64),
+        profile_key: Option<ToneProfile>,
+    ) -> Self {
         for (c, t) in tone.iter().enumerate() {
             assert_eq!(
                 t.len(),
@@ -178,16 +197,18 @@ impl CurveLut {
             view
         );
         let lut = std::array::from_fn(|c| {
-            tone[c]
+            let v: Vec<f32> = tone[c]
                 .iter()
                 .map(|&x| lerp_table(&profile, profile_index(x)).clamp(0.0, 1.0))
-                .collect()
+                .collect();
+            Table::from(v)
         });
         Self {
-            tone,
+            tone: tone.map(Table::from),
             profile,
             lut,
             view,
+            profile_key,
         }
     }
 
@@ -196,10 +217,9 @@ impl CurveLut {
     #[inline]
     pub fn tables(&self) -> CurveLutRef<'_> {
         let tone = std::array::from_fn(|c| {
-            <&[f32; LUT_SIZE]>::try_from(self.tone[c].as_slice()).expect("a LUT_SIZE table")
+            <&[f32; LUT_SIZE]>::try_from(&*self.tone[c]).expect("a LUT_SIZE table")
         });
-        let profile =
-            <&[f32; LUT_SIZE]>::try_from(self.profile.as_slice()).expect("a LUT_SIZE table");
+        let profile = <&[f32; LUT_SIZE]>::try_from(&*self.profile).expect("a LUT_SIZE table");
         CurveLutRef { tone, profile }
     }
 
@@ -240,7 +260,18 @@ impl CurveLut {
 
     /// The HDR gain table over the profile's print tones ([`hdr_gain`]).
     pub fn hdr_gain_table(&self) -> Vec<f32> {
-        hdr_gain(&self.profile)
+        let Some(p) = self.profile_key else {
+            return hdr_gain(&self.profile);
+        };
+        static GAINS: [OnceLock<Vec<f32>>; ToneProfile::ALL.len()] =
+            [const { OnceLock::new() }; ToneProfile::ALL.len()];
+        let idx = ToneProfile::ALL
+            .iter()
+            .position(|&q| q == p)
+            .expect("every ToneProfile is in ALL");
+        GAINS[idx]
+            .get_or_init(|| hdr_gain(&profile_table(p)))
+            .clone()
     }
 
     /// The linear-light gain of print tone `x` in a [`Self::hdr_gain_table`].
@@ -288,6 +319,35 @@ pub(super) const HDR_KNEE: f32 = 0.75;
 /// Stops above paper white an HDR rendition can reach.
 pub(super) const HDR_HEADROOM: f32 = 2.0;
 
-fn identity_profile() -> Vec<f32> {
-    (0..LUT_SIZE).map(|i| profile_x(i) as f32).collect()
+fn profile_table(p: ToneProfile) -> Table {
+    static TABLES: [OnceLock<Table>; ToneProfile::ALL.len()] =
+        [const { OnceLock::new() }; ToneProfile::ALL.len()];
+    let idx = ToneProfile::ALL
+        .iter()
+        .position(|&q| q == p)
+        .expect("every ToneProfile is in ALL");
+    TABLES[idx]
+        .get_or_init(|| {
+            let (_, knots) = profile(p);
+            let curve = ToneCurve::new(&knots);
+            let mut v: Vec<f32> = (0..LUT_SIZE)
+                .map(|i| curve.at(profile_x(i)) as f32)
+                .collect();
+            monotonic(&mut v);
+            Table::from(v)
+        })
+        .clone()
+}
+
+fn identity_profile() -> Table {
+    static IDENTITY: OnceLock<Table> = OnceLock::new();
+    IDENTITY
+        .get_or_init(|| {
+            Table::from(
+                (0..LUT_SIZE)
+                    .map(|i| profile_x(i) as f32)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .clone()
 }

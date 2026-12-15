@@ -56,25 +56,26 @@ fn morph(m: &[bool], w: usize, h: usize, grow: bool) -> Vec<bool> {
 
 /// [`morph`] for one operator (`|` grows, `&` erodes), monomorphised so the
 /// passes are inlined.
-fn separable(m: &[bool], w: usize, h: usize, op: impl Fn(bool, bool) -> bool) -> Vec<bool> {
+fn separable(m: &[bool], w: usize, h: usize, op: impl Fn(bool, bool) -> bool + Sync) -> Vec<bool> {
+    use rayon::prelude::*;
     if w == 0 || h == 0 {
         return Vec::new();
     }
-    // Horizontal pass, rows into `tmp`.
+    // Horizontal pass, rows into `tmp` (order-preserving parallel rows).
     let mut tmp = vec![false; m.len()];
-    for y in 0..h {
-        let row = &m[y * w..y * w + w];
-        let out = &mut tmp[y * w..y * w + w];
-        if w == 1 {
-            out[0] = op(false, op(row[0], false));
-            continue;
-        }
-        out[0] = op(false, op(row[0], row[1]));
-        for x in 1..w - 1 {
-            out[x] = op(op(row[x - 1], row[x]), row[x + 1]);
-        }
-        out[w - 1] = op(op(row[w - 2], row[w - 1]), false);
-    }
+    tmp.par_chunks_mut(w)
+        .zip(m.par_chunks(w))
+        .for_each(|(out, row)| {
+            if w == 1 {
+                out[0] = op(false, op(row[0], false));
+                return;
+            }
+            out[0] = op(false, op(row[0], row[1]));
+            for x in 1..w - 1 {
+                out[x] = op(op(row[x - 1], row[x]), row[x + 1]);
+            }
+            out[w - 1] = op(op(row[w - 2], row[w - 1]), false);
+        });
     // Vertical pass, rows of `tmp` into `out`.
     let mut out = vec![false; tmp.len()];
     if h == 1 {
@@ -84,8 +85,7 @@ fn separable(m: &[bool], w: usize, h: usize, op: impl Fn(bool, bool) -> bool) ->
         }
         return out;
     }
-    for y in 0..h {
-        let dst = &mut out[y * w..y * w + w];
+    out.par_chunks_mut(w).enumerate().for_each(|(y, dst)| {
         if y == 0 {
             let (a, b) = (&tmp[..w], &tmp[w..2 * w]);
             for x in 0..w {
@@ -103,7 +103,7 @@ fn separable(m: &[bool], w: usize, h: usize, op: impl Fn(bool, bool) -> bool) ->
                 dst[x] = op(op(a[x], b[x]), c[x]);
             }
         }
-    }
+    });
     out
 }
 
@@ -116,11 +116,15 @@ pub fn find(buf: &Negative, l: &Levels) -> Option<SkinTone> {
     }
     // Only the mask is kept per pixel; skin's green is read off the buffer
     // for the few pixels of accepted areas, so no 3-channel copy is stored.
-    let mut mask: Vec<bool> = Vec::with_capacity(buf.data.len());
-    for p in &buf.data {
-        let x: [f64; 3] = std::array::from_fn(|c| l[c].normalise(p[c] as f64));
-        mask.push(is_skin(x));
-    }
+    use rayon::prelude::*;
+    let mask: Vec<bool> = buf
+        .data
+        .par_iter()
+        .map(|p| {
+            let x: [f64; 3] = std::array::from_fn(|c| l[c].normalise(p[c] as f64));
+            is_skin(x)
+        })
+        .collect();
     let mask = morph(&morph(&mask, w, h, false), w, h, true);
     let mut seen = vec![false; mask.len()];
     let (mut tones, mut weight) = (Vec::new(), 0.0);

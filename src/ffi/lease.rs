@@ -1,0 +1,111 @@
+//! Leased image/GPU views: pin the Arc backing a borrowed pointer so a
+//! Metal buffer can copy it safely even after the preview replaces its data.
+
+use std::sync::Arc;
+
+use super::preview::{fill_gpu_view, gpu_view};
+use super::{
+    FfiHandle, NlpGpuViewData, NlpLocalDataView, NlpNegDataView, NlpRgbaImageView, handle_ref,
+    out_ref,
+};
+use crate::session::gpu_data::{LocalData, NegData, ViewData};
+use crate::session::types::RgbaImage;
+
+/// Opaque token returned by the `nlp_acquire_*` functions; frees with
+/// `nlp_lease_free`. Its only job is to keep the Arc alive until then.
+#[allow(dead_code)]
+pub struct NlpLease {
+    data: LeaseData,
+}
+
+#[allow(dead_code)]
+enum LeaseData {
+    Neg(Arc<NegData>),
+    View(Arc<ViewData>),
+    Local(Arc<LocalData>),
+    Rgba(Arc<RgbaImage>),
+}
+
+/// # Safety
+/// `lease` must be null or from an `nlp_acquire_*` call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nlp_lease_free(lease: *mut NlpLease) {
+    if !lease.is_null() {
+        drop(unsafe { Box::from_raw(lease) });
+    }
+}
+
+/// # Safety
+/// `h`/`out` must be null or valid/live.
+#[unsafe(no_mangle)]
+#[rustfmt::skip]
+pub unsafe extern "C" fn nlp_acquire_gpu_neg(h: *const FfiHandle, out: *mut NlpNegDataView) -> *mut NlpLease {
+    let Some(neg) = (unsafe { handle_ref(h) }).and_then(|h| h.preview.gpu_neg.clone()) else {
+        return std::ptr::null_mut();
+    };
+    let Some(out) = (unsafe { out_ref(out) }) else { return std::ptr::null_mut() };
+    out.id = neg.id;
+    out.width = neg.width;
+    out.height = neg.height;
+    out.ptr = neg.texels.as_ptr().cast::<f32>();
+    out.len = neg.texels.len() * 4;
+    Box::into_raw(Box::new(NlpLease { data: LeaseData::Neg(neg) }))
+}
+
+/// # Safety
+/// `h`/`out` must be null or valid/live.
+#[unsafe(no_mangle)]
+#[rustfmt::skip]
+pub unsafe extern "C" fn nlp_acquire_gpu_view(h: *const FfiHandle, before_slot: bool, out: *mut NlpGpuViewData) -> *mut NlpLease {
+    let Some(view) = (unsafe { handle_ref(h) }).and_then(|h| {
+        if before_slot {
+            h.preview.gpu_before.clone()
+        } else {
+            h.preview.gpu_view.clone()
+        }
+    }) else {
+        return std::ptr::null_mut();
+    };
+    let Some(out) = (unsafe { out_ref(out) }) else { return std::ptr::null_mut() };
+    fill_gpu_view(out, &view);
+    Box::into_raw(Box::new(NlpLease { data: LeaseData::View(view) }))
+}
+
+/// # Safety
+/// `h`/`out` must be null or valid/live.
+#[unsafe(no_mangle)]
+#[rustfmt::skip]
+pub unsafe extern "C" fn nlp_acquire_gpu_local(h: *const FfiHandle, before_slot: bool, out: *mut NlpLocalDataView) -> *mut NlpLease {
+    let Some(local) = (unsafe { handle_ref(h) })
+        .and_then(|h| gpu_view(h, before_slot))
+        .and_then(|v| v.local.clone())
+    else {
+        return std::ptr::null_mut();
+    };
+    let Some(out) = (unsafe { out_ref(out) }) else { return std::ptr::null_mut() };
+    out.id = local.id;
+    out.width = local.width;
+    out.height = local.height;
+    out.ptr = local.texels.as_ptr();
+    out.len = local.texels.len();
+    Box::into_raw(Box::new(NlpLease { data: LeaseData::Local(local) }))
+}
+
+/// # Safety
+/// `h`/`out` must be null or valid/live.
+#[unsafe(no_mangle)]
+#[rustfmt::skip]
+pub unsafe extern "C" fn nlp_acquire_image_rgba(h: *const FfiHandle, id: u64, out: *mut NlpRgbaImageView) -> *mut NlpLease {
+    let Some(img) = (unsafe { handle_ref(h) })
+        .and_then(|h| h.session.images.get_rgba(id))
+    else {
+        return std::ptr::null_mut();
+    };
+    let Some(out) = (unsafe { out_ref(out) }) else { return std::ptr::null_mut() };
+    out.id = img.id;
+    out.width = img.width as u32;
+    out.height = img.height as u32;
+    out.ptr = img.rgba.as_ptr();
+    out.len = img.rgba.len();
+    Box::into_raw(Box::new(NlpLease { data: LeaseData::Rgba(img) }))
+}

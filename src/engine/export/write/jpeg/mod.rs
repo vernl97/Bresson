@@ -9,8 +9,12 @@
 //! couple of bytes per strip, so the output stays the same quality, tables,
 //! subsampling and metadata as before.
 
-use image::ImageEncoder;
 use rayon::prelude::*;
+
+mod encoder;
+mod fdct;
+mod sample;
+mod tables;
 
 use super::*;
 
@@ -34,20 +38,7 @@ fn encode_strip(
     exif: Option<&[u8]>,
     icc: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
-    // A 4:4:4 scan of a photographic strip is under a byte per pixel; the
-    // slack covers the header, the metadata and the odd worst case, so the
-    // entropy coder does not grow the buffer strip after strip.
-    let mut out = Vec::with_capacity(w * rows / 2 + 4096);
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
-    // The encoder cannot reject these two, it only stores them.
-    if let Some(exif) = exif {
-        let _ = enc.set_exif_metadata(exif.to_vec());
-    }
-    if let Some(icc) = icc {
-        let _ = enc.set_icc_profile(icc.to_vec());
-    }
-    enc.write_image(data, w as u32, rows as u32, image::ExtendedColorType::Rgb8)?;
-    Ok(out)
+    encoder::encode_rgb(data, w, rows, quality, exif, icc)
 }
 
 /// The strip plan in MCU rows: how many MCU rows per strip and how many
@@ -182,14 +173,20 @@ pub(crate) fn encode_gray(w: usize, h: usize, data: &[u8], quality: u8) -> Resul
         w <= u16::MAX as usize && h <= u16::MAX as usize,
         "image too large for baseline JPEG"
     );
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).write_image(
-        data,
-        w as u32,
-        h as u32,
-        image::ExtendedColorType::L8,
-    )?;
-    Ok(out)
+    let Some((mcu_rows_per_strip, strips)) = strip_plan(w, h) else {
+        return Ok(encoder::encode_gray(data, w, h, quality));
+    };
+    let rows_per_strip = mcu_rows_per_strip * MCU;
+    let restart = (mcu_rows_per_strip * w.div_ceil(MCU)) as u16;
+    let parts: Vec<Vec<u8>> = (0..strips)
+        .into_par_iter()
+        .map(|i| {
+            let y0 = i * rows_per_strip;
+            let y1 = (y0 + rows_per_strip).min(h);
+            encoder::encode_gray(&data[y0 * w..y1 * w], w, y1 - y0, quality)
+        })
+        .collect();
+    join_strips(parts, h, restart)
 }
 
 /// Walk the leading markers of a JPEG to the segment with `wanted`.
@@ -233,29 +230,36 @@ fn set_sof_height(header: &mut [u8], h: u16) -> Result<()> {
 }
 
 /// Insert a DRI segment (restart interval in MCUs) before the SOS segment.
-fn insert_dri(header: &mut Vec<u8>, interval: u16) -> Result<()> {
-    let i = find_segment(header, 0xDA)
+fn insert_dri(jpeg: &mut Vec<u8>, interval: u16) -> Result<()> {
+    let i = find_segment(jpeg, 0xDA)
         .ok_or_else(|| anyhow::anyhow!("JPEG header has no SOS segment"))?;
+    let old_len = jpeg.len();
+    jpeg.resize(old_len + 6, 0);
+    jpeg.copy_within(i..old_len, i + 6);
     let [hi, lo] = interval.to_be_bytes();
-    header.splice(i..i, [0xFF, 0xDD, 0x00, 0x04, hi, lo]);
+    jpeg[i..i + 6].copy_from_slice(&[0xFF, 0xDD, 0x00, 0x04, hi, lo]);
     Ok(())
 }
 
 /// The header and scans of the strips as one JPEG: the first strip's header
 /// (with the full height and a restart interval) and every scan, separated by
-/// RST markers.
+/// RST markers. The first strip's buffer is reused and grown in place.
 fn join_strips(parts: Vec<Vec<u8>>, h: usize, interval: u16) -> Result<Vec<u8>> {
-    let first = &parts[0];
-    let at = scan_start(first).ok_or_else(|| anyhow::anyhow!("JPEG header has no SOS segment"))?;
-    anyhow::ensure!(first.len() >= at + 2, "truncated JPEG scan");
-    let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum::<usize>() + 16);
-    out.extend_from_slice(&first[..at]);
+    let extra = parts.iter().map(Vec::len).sum::<usize>() + 16;
+    let mut it = parts.into_iter();
+    let mut out = it
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("JPEG has no strips"))?;
+    out.reserve(extra.saturating_sub(out.len()));
+    let at = scan_start(&out).ok_or_else(|| anyhow::anyhow!("JPEG header has no SOS segment"))?;
+    anyhow::ensure!(out.len() >= at + 2, "truncated JPEG scan");
     set_sof_height(&mut out, h as u16)?;
     insert_dri(&mut out, interval)?;
-    out.extend_from_slice(&first[at..first.len() - 2]);
-    for (i, part) in parts.iter().enumerate().skip(1) {
+    out.truncate(out.len() - 2); // drop the first strip's EOI
+    for (i, part) in it.enumerate() {
+        let i = i + 1;
         let at =
-            scan_start(part).ok_or_else(|| anyhow::anyhow!("JPEG header has no SOS segment"))?;
+            scan_start(&part).ok_or_else(|| anyhow::anyhow!("JPEG header has no SOS segment"))?;
         anyhow::ensure!(part.len() >= at + 2, "truncated JPEG scan");
         out.extend_from_slice(&[0xFF, 0xD0 + (i as u8 & 7)]);
         out.extend_from_slice(&part[at..part.len() - 2]);

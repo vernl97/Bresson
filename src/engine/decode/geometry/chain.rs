@@ -43,9 +43,7 @@ pub(crate) fn geometry_cow<'a>(
     let src = &data[..];
     // Turned-space pixel (tx, ty) → flat source index, as one affine map.
     let (origin, step_x, step_y) = source_index_map(w, h, rotation, flip_h);
-    let at = |tx: usize, ty: usize| -> usize {
-        (origin + tx as isize * step_x + ty as isize * step_y) as usize
-    };
+    let base = origin + l as isize * step_x + t as isize * step_y;
     let mut out = vec![[0.0f32; 3]; ow * oh];
     use rayon::prelude::*;
     match angle {
@@ -53,6 +51,7 @@ pub(crate) fn geometry_cow<'a>(
             let (wf, hf) = (tw as f32, th as f32);
             let (cx, cy) = ((wf - 1.0) / 2.0, (hf - 1.0) / 2.0);
             let (ox, oy) = ((sw as f32 - 1.0) / 2.0, (sh as f32 - 1.0) / 2.0);
+            let dx0 = l as f32 - ox;
             // Walk 32-row bands in 32-column tiles. With `c ≈ 1` a step along
             // `x` moves the source by `step_x ≈ ±w`, i.e. a column stride, so
             // the tile keeps the rows it walks hot instead of thrashing.
@@ -62,20 +61,23 @@ pub(crate) fn geometry_cow<'a>(
                     let by0 = band * TILE;
                     let by1 = (by0 + TILE).min(oh);
                     let band_out = &mut part[..(by1 - by0) * ow];
+                    let mut axes = [(0.0f32, 0.0f32); TILE];
+                    for (yy, axis) in axes.iter_mut().enumerate().take(by1 - by0) {
+                        let y = by0 + yy;
+                        let ty = (t + y) as f32 - oy;
+                        *axis = (cx + dx0 * c + ty * s, cy - dx0 * s + ty * c);
+                    }
                     for x0 in (0..ow).step_by(TILE) {
                         let x1 = (x0 + TILE).min(ow);
                         for (yy, row) in band_out.chunks_mut(ow).enumerate() {
-                            let y = by0 + yy;
-                            let ty = (t + y) as f32 - oy;
-                            let sx0 = cx + (l as f32 - ox) * c + ty * s;
-                            let sy0 = cy - (l as f32 - ox) * s + ty * c;
+                            let (sx0, sy0) = axes[yy];
                             for (x, p) in row.iter_mut().enumerate().take(x1).skip(x0) {
                                 let xf = x as f32;
                                 let sx = (sx0 + xf * c).clamp(0.0, wf - 1.001);
                                 let sy = (sy0 - xf * s).clamp(0.0, hf - 1.001);
                                 let (ix, iy) = (sx as usize, sy as usize);
                                 let (fx, fy) = (sx - ix as f32, sy - iy as f32);
-                                let i00 = at(ix, iy) as isize;
+                                let i00 = origin + ix as isize * step_x + iy as isize * step_y;
                                 let a = src[i00 as usize];
                                 let b = src[(i00 + step_x) as usize];
                                 let cc = src[(i00 + step_y) as usize];
@@ -112,8 +114,11 @@ pub(crate) fn geometry_cow<'a>(
                         let x1 = (x0 + TILE).min(ow);
                         for (yy, row) in band_out.chunks_mut(ow).enumerate() {
                             let y = by0 + yy;
-                            for (x, p) in row.iter_mut().enumerate().take(x1).skip(x0) {
-                                *p = src[at(l + x, t + y)];
+                            let row_base = base + y as isize * step_y;
+                            let mut idx = row_base + x0 as isize * step_x;
+                            for p in row.iter_mut().take(x1).skip(x0) {
+                                *p = src[idx as usize];
+                                idx += step_x;
                             }
                         }
                     }
@@ -121,8 +126,10 @@ pub(crate) fn geometry_cow<'a>(
         }
         None => {
             out.par_chunks_mut(ow).enumerate().for_each(|(y, row)| {
-                for (x, p) in row.iter_mut().enumerate() {
-                    *p = src[at(l + x, t + y)];
+                let mut idx = base + y as isize * step_y;
+                for p in row.iter_mut() {
+                    *p = src[idx as usize];
+                    idx += step_x;
                 }
             });
         }

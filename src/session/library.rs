@@ -59,12 +59,20 @@ impl Session {
     /// A frame for `path` in the open roll: its sidecar, or new settings with
     /// the roll's film details.
     pub fn new_frame(&self, path: PathBuf) -> Frame {
-        let roll_meta = self.roll.info.as_ref().map(|r| r.metadata.clone());
         let loaded = sidecar::load(&path);
+        self.frame_from_loaded(path, loaded)
+    }
+
+    fn frame_from_loaded(&self, path: PathBuf, loaded: Option<Sidecar>) -> Frame {
         let source_auto = loaded.is_none();
         let mut sc = loaded.unwrap_or_else(|| Sidecar {
             settings: self.defaults.settings.clone(),
-            metadata: roll_meta.unwrap_or_default(),
+            metadata: self
+                .roll
+                .info
+                .as_ref()
+                .map(|r| r.metadata.clone())
+                .unwrap_or_default(),
             ..Default::default()
         });
         if decode::is_raw(&path) || sc.analysis.is_some() {
@@ -135,7 +143,23 @@ impl Session {
         self.roll.info = sidecar::load_roll_info(dir);
         self.roll.banner = None;
         self.roll.summaries.clear();
-        self.frames = files.into_iter().map(|path| self.new_frame(path)).collect();
+        // Load sidecars in parallel (preserving file order): rolls on network
+        // shares otherwise pay one round trip per frame before the grid shows.
+        use rayon::prelude::*;
+        let loaded: Vec<(PathBuf, Option<Sidecar>)> = files
+            .into_par_iter()
+            .map(|path| {
+                let sc = sidecar::load(&path);
+                (path, sc)
+            })
+            .collect();
+        self.frames = loaded
+            .into_iter()
+            .map(|(path, sc)| self.frame_from_loaded(path, sc))
+            .collect();
+        self.rebuild_path_index();
+        self.thumbs_requested.clear();
+        self.recompute_work();
         self.folder = Some(dir.to_path_buf());
         self.selected.clear();
         self.active = None;
@@ -154,9 +178,6 @@ impl Session {
         self.push_event(SessionEvent::ClearAllRollCovers);
         self.push_event(SessionEvent::ResetGridForRoll);
         self.push_event(SessionEvent::EditorClosed { reset: true });
-        for i in 0..self.frames.len() {
-            self.request_thumb(i);
-        }
         self.pump_proxies(&[]);
     }
 
@@ -177,6 +198,9 @@ impl Session {
             self.fail_share_sources(&paths, "Roll closed");
         }
         self.frames.clear();
+        self.path_index.clear();
+        self.thumbs_requested.clear();
+        self.recompute_work();
         self.selected.clear();
         self.active = None;
         self.anchor = None;
@@ -195,51 +219,115 @@ impl Session {
         self.show_projects();
     }
 
+    pub(crate) fn rebuild_path_index(&mut self) {
+        self.path_index.clear();
+        self.path_index.reserve(self.frames.len());
+        for (i, f) in self.frames.iter().enumerate() {
+            self.path_index.entry(f.path.clone()).or_insert(i);
+        }
+    }
+
     pub fn index_of(&self, p: &Path) -> Option<usize> {
+        if let Some(&i) = self.path_index.get(p)
+            && self.frames.get(i).is_some_and(|f| f.path == p)
+        {
+            return Some(i);
+        }
         self.frames.iter().position(|f| f.path == p)
     }
 
     pub fn mark_changed(&mut self, i: usize) {
-        let t = self.time;
-        let f = &mut self.frames[i];
-        f.dirty_since = Some(t);
-        f.thumb_dirty = true;
+        self.mark_frame_dirty(i);
+        self.set_thumb_dirty(i);
     }
 
     pub fn save_frame(&mut self, i: usize) {
-        let f = &mut self.frames[i];
-        let was_dirty = f.dirty_since.take().is_some();
-        if let Err(e) = sidecar::save_queued(&f.path, &f.sc) {
-            let msg = format!("Could not save settings for {}: {e:#}", f.name);
+        let was_dirty = self.frames[i].dirty_since.take().is_some();
+        let err = sidecar::save_queued(&self.frames[i].path, &self.frames[i].sc)
+            .err()
+            .map(|e| format!("Could not save settings for {}: {e:#}", self.frames[i].name));
+        if let Some(msg) = err {
             self.toast(msg, true);
         }
         // Clearing the dirty mark changes what a snapshot reports, and
         // autosave clears it without emitting an event. Saving a clean frame
         // changes nothing, so it must not bump again.
         if was_dirty {
+            self.work.dirty = self.work.dirty.saturating_sub(1);
+            self.bump_revision();
+        }
+    }
+
+    /// Save the given frames together: one queue lock, one revision bump.
+    pub fn save_indices(&mut self, idx: &[usize]) {
+        if idx.is_empty() {
+            return;
+        }
+        let mut err = None;
+        {
+            let mut entries: Vec<(&Path, &Sidecar)> = Vec::with_capacity(idx.len());
+            for &i in idx {
+                if let Some(f) = self.frames.get(i) {
+                    entries.push((f.path.as_path(), &f.sc));
+                }
+            }
+            if entries.is_empty() {
+                return;
+            }
+            if let Err(e) = sidecar::save_queued_many(&entries) {
+                let name = entries[0].0.display();
+                err = Some(format!("Could not save settings for {name}: {e:#}"));
+            }
+        }
+        if let Some(msg) = err {
+            self.toast(msg, true);
+        }
+        let mut cleared = 0;
+        for &i in idx {
+            if let Some(f) = self.frames.get_mut(i)
+                && f.dirty_since.take().is_some()
+            {
+                cleared += 1;
+            }
+        }
+        if cleared > 0 {
+            self.work.dirty = self.work.dirty.saturating_sub(cleared);
             self.bump_revision();
         }
     }
 
     pub fn save_all(&mut self) {
-        for i in 0..self.frames.len() {
-            if self.frames[i].dirty_since.is_some() {
-                self.save_frame(i);
-            }
+        self.ensure_work();
+        if self.work.dirty == 0 {
+            return;
         }
+        let idx: Vec<usize> = self
+            .frames
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.dirty_since.is_some())
+            .map(|(i, _)| i)
+            .collect();
+        self.save_indices(&idx);
     }
 
     pub fn autosave(&mut self) {
         for msg in sidecar::take_save_errors() {
             self.toast(msg, true);
         }
-        for i in 0..self.frames.len() {
-            if let Some(t) = self.frames[i].dirty_since
-                && self.time - t > 0.8
-            {
-                self.save_frame(i);
-            }
+        self.ensure_work();
+        if self.work.dirty == 0 {
+            return;
         }
+        let now = self.time;
+        let idx: Vec<usize> = self
+            .frames
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.dirty_since.is_some_and(|t| now - t > 0.8))
+            .map(|(i, _)| i)
+            .collect();
+        self.save_indices(&idx);
     }
 
     /// The source most of the roll's frames use.

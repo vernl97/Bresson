@@ -66,34 +66,24 @@ extension NlpBridge {
         guard let handle else { return nil }
         var out = NlpRgbaImageView()
         guard nlp_get_visualize_spots_image(handle, level, &out) else { return nil }
-        return rgbaInput(out)
+        return leasedRgbaInput(out.id)
+    }
+
+    func visualizeSpotsId(level: Float) -> UInt64 {
+        guard let handle else { return 0 }
+        return nlp_visualize_spots_id(handle, level)
     }
 
     func burnOverlayImage() -> MetalRgbaOverlayInput? {
         guard let handle else { return nil }
         var out = NlpRgbaImageView()
         guard nlp_get_burn_overlay_image(handle, &out) else { return nil }
-        return rgbaInput(out)
+        return leasedRgbaInput(out.id)
     }
 
-    func burnOverlayImage(changingFrom current: MetalRgbaOverlayInput?)
-        -> (image: MetalRgbaOverlayInput?, changed: Bool) {
-        guard let handle else { return (nil, current != nil) }
-        var out = NlpRgbaImageView()
-        guard nlp_get_burn_overlay_image(handle, &out),
-              out.ptr != nil, out.width > 0, out.height > 0 else { return (nil, current != nil) }
-        if out.id == current?.id { return (current, false) }
-        return (rgbaInput(out), true)
-    }
-
-    func visualizeSpotsImage(level: Float, changingFrom current: MetalRgbaOverlayInput?)
-        -> (image: MetalRgbaOverlayInput?, changed: Bool) {
-        guard let handle else { return (nil, current != nil) }
-        var out = NlpRgbaImageView()
-        guard nlp_get_visualize_spots_image(handle, level, &out),
-              out.ptr != nil, out.width > 0, out.height > 0 else { return (nil, current != nil) }
-        if out.id == current?.id { return (current, false) }
-        return (rgbaInput(out), true)
+    func burnOverlayId() -> UInt64 {
+        guard let handle else { return 0 }
+        return nlp_burn_overlay_id(handle)
     }
 
     @discardableResult
@@ -101,11 +91,18 @@ extension NlpBridge {
         path.withCString { nlp_write_synth_negative($0, ev) }
     }
 
-    func rgbaInput(_ out: NlpRgbaImageView) -> MetalRgbaOverlayInput? {
-        guard let ptr = out.ptr, out.width > 0, out.height > 0 else { return nil }
+    func leasedRgbaInput(_ id: UInt64) -> MetalRgbaOverlayInput? {
+        guard let handle else { return nil }
+        var out = NlpRgbaImageView()
+        guard let lease = nlp_acquire_image_rgba(handle, id, &out) else { return nil }
+        guard let ptr = out.ptr, out.width > 0, out.height > 0 else {
+            nlp_lease_free(lease)
+            return nil
+        }
         let count = min(Int(out.len), Int(out.width) * Int(out.height) * 4)
-        guard count > 0 else { return nil }
-        let texels = [UInt8](UnsafeBufferPointer(start: ptr, count: count))
+        guard count > 0 else { nlp_lease_free(lease); return nil }
+        let texels = MetalTexelBuffer<UInt8>(pointer: UnsafeRawPointer(ptr), count: count,
+                                             release: { nlp_lease_free(lease) })
         return MetalRgbaOverlayInput(id: out.id, width: out.width, height: out.height, texels: texels)
     }
 }

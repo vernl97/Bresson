@@ -80,17 +80,14 @@ impl Session {
                 self.spawn_auto_convert(queued, false);
             }
         }
-        if self.auto.roll_pass != RollPass::Waiting
-            || self.auto_busy()
-            || self.defaults.manual_convert
-        {
+        if self.auto.roll_pass != RollPass::Waiting || self.defaults.manual_convert {
             return;
         }
-        let loading = self
-            .frames
-            .iter()
-            .any(|f| matches!(f.proxy, ProxyState::NotLoaded | ProxyState::Loading));
-        if loading {
+        self.ensure_work();
+        if self.work.proxy_unloaded > 0 || self.work.proxy_loading > 0 {
+            return;
+        }
+        if self.auto_busy() {
             return;
         }
         let roll: Vec<usize> = (0..self.frames.len())

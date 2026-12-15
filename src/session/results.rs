@@ -26,7 +26,9 @@ impl Session {
         if !(frames.is_empty() && errors.is_empty()) && paths.all(|p| self.index_of(p).is_none()) {
             return;
         }
-        self.auto.progress.finish(frames.len() + errors.len());
+        if self.auto.progress.total > 0 {
+            self.auto.progress.finish(frames.len() + errors.len());
+        }
         if auto && roll.is_some() && self.auto.roll_pass == RollPass::Running {
             self.auto.roll_pass = RollPass::Done;
         }
@@ -45,6 +47,7 @@ impl Session {
             self.toast(e.message, true);
         }
         let mut n = 0;
+        let mut to_save = Vec::with_capacity(frames.len());
         for cf in frames {
             let Some(i) = self.index_of(&cf.path) else {
                 continue;
@@ -77,9 +80,11 @@ impl Session {
                 f.apply_wb_mode();
             }
             self.mark_changed(i);
-            self.save_frame(i);
+            to_save.push(i);
             n += 1;
         }
+        self.save_indices(&to_save);
+        self.recompute_work();
         if let Some(r) = &roll
             && !r.excluded.is_empty()
         {
@@ -252,6 +257,7 @@ impl Session {
             }
         }
         if processed {
+            self.recompute_work();
             self.bump_revision();
         }
     }

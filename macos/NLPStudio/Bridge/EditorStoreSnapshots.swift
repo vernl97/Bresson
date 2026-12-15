@@ -12,7 +12,8 @@ extension EditorStore {
         var rollChanged = false
         var editorChanged = false
         let rollRevision = bridge.sessionRevision()
-        if roll == nil || rollRevision == nil || rollRevision != lastRollSnapshotRevision {
+        let deferRollDuringDrag = isDraggingEdit && roll?.view == "editor"
+        if roll == nil || rollRevision == nil || (rollRevision != lastRollSnapshotRevision && !deferRollDuringDrag) {
             if let snap = bridge.rollSnapshot() {
                 if snap != roll {
                     roll = snap
@@ -243,14 +244,14 @@ extension EditorStore {
     func refreshPreviewIfNeeded(force: Bool) {
         cancelDirtyPreviewRetry()
         guard let ed = editor else {
-            metalNeg = nil
-            metalView = nil
-            metalLocal = nil
-            metalBeforeView = nil
-            metalBeforeLocal = nil
-            metalOverlay = nil
-            cpuPreviewImage = nil
-            cpuPreviewImageId = nil
+            if metalNeg != nil { metalNeg = nil }
+            if metalView != nil { metalView = nil }
+            if metalLocal != nil { metalLocal = nil }
+            if metalBeforeView != nil { metalBeforeView = nil }
+            if metalBeforeLocal != nil { metalBeforeLocal = nil }
+            if metalOverlay != nil { metalOverlay = nil }
+            if cpuPreviewImage != nil { cpuPreviewImage = nil }
+            if cpuPreviewImageId != nil { cpuPreviewImageId = nil }
             return
         }
         guard let reply = bridge.updatePreview(
@@ -278,7 +279,7 @@ extension EditorStore {
                 if metalLocal?.id != localId {
                     metalLocal = bridge.getGpuLocal(before: false)
                 }
-            } else {
+            } else if metalLocal != nil {
                 metalLocal = nil
             }
             if (showSplit || showBefore), reply.gpu_before_id != nil {
@@ -287,8 +288,8 @@ extension EditorStore {
                     metalBeforeLocal = bridge.getGpuLocal(before: true)
                 }
             } else {
-                metalBeforeView = nil
-                metalBeforeLocal = nil
+                if metalBeforeView != nil { metalBeforeView = nil }
+                if metalBeforeLocal != nil { metalBeforeLocal = nil }
             }
         } else if let cpuId = reply.cpu_preview_id, cpuPreviewImageId != cpuId {
             cpuPreviewImageId = cpuId
@@ -300,12 +301,16 @@ extension EditorStore {
                 metalOverlay = bridge.getImageRgba(id: clipId)
             }
         } else if activeTool == .burn, burnState.showOverlay {
-            let result = bridge.burnOverlayImage(changingFrom: metalOverlay)
-            if result.changed { metalOverlay = result.image }
+            let overlayId = bridge.burnOverlayId()
+            if metalOverlay == nil || overlayId == 0 || metalOverlay?.id != overlayId {
+                metalOverlay = bridge.burnOverlayImage()
+            }
         } else if activeTool == .heal, healState.visualizeSpots {
-            let result = bridge.visualizeSpotsImage(level: healState.visualizeLevel, changingFrom: metalOverlay)
-            if result.changed { metalOverlay = result.image }
-        } else {
+            let overlayId = bridge.visualizeSpotsId(level: healState.visualizeLevel)
+            if metalOverlay == nil || overlayId == 0 || metalOverlay?.id != overlayId {
+                metalOverlay = bridge.visualizeSpotsImage(level: healState.visualizeLevel)
+            }
+        } else if metalOverlay != nil {
             metalOverlay = nil
         }
 

@@ -214,3 +214,47 @@ fn legacy_sidecar_migrates_to_nlp_folder() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn lightweight_summary_matches_full_load() {
+    use crate::engine::curve::ChannelLevels;
+    use crate::engine::pipeline::{Analysis, AutoWb};
+    use crate::engine::settings::Settings;
+
+    let tmp = std::env::temp_dir().join(format!("nlp_summary_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let img = tmp.join("s.tif");
+
+    let mut sc = Sidecar {
+        flag: Flag::Pick,
+        ..Default::default()
+    };
+    save(&img, &sc).unwrap();
+    let summary = load_summary(&img).unwrap();
+    assert_eq!(summary.flag, Flag::Pick);
+    assert!(!summary.converted);
+
+    sc.analysis = Some(Analysis {
+        levels: [ChannelLevels {
+            lo: 0.1,
+            hi: 1.2,
+            mid: 0.6,
+            bow: 0.0,
+        }; 3],
+        auto_wb: AutoWb::default(),
+        base: [0.85, 0.60, 0.40],
+        key: Settings::default().analysis_key(),
+        ev: None,
+        axis: None,
+        skin: None,
+    });
+    sc.flag = Flag::Reject;
+    save_queued(&img, &sc).unwrap();
+    let queued = load_summary(&img).unwrap();
+    assert_eq!((queued.flag, queued.converted), (Flag::Reject, true));
+    flush();
+    let summary = load_summary(&img).unwrap();
+    assert_eq!((summary.flag, summary.converted), (Flag::Reject, true));
+    let _ = std::fs::remove_dir_all(&tmp);
+}

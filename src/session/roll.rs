@@ -149,18 +149,24 @@ impl Session {
             } else {
                 Vec::new()
             };
-            let sidecars: Vec<_> = scans.iter().map(|p| sidecar::load(p)).collect();
-            let edited = scans
-                .iter()
-                .filter_map(|p| {
-                    let t = std::fs::metadata(sidecar::sidecar_path(p)).ok()?;
-                    t.modified()
-                        .ok()?
-                        .duration_since(std::time::UNIX_EPOCH)
+            use rayon::prelude::*;
+            let summaries: Vec<(Flag, bool, Option<u64>)> = scans
+                .par_iter()
+                .map(|p| {
+                    let summary = sidecar::load_summary(p);
+                    let edited = std::fs::metadata(sidecar::sidecar_path(p))
                         .ok()
+                        .and_then(|t| t.modified().ok())
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs());
+                    let flag = summary.map_or(Flag::None, |s| s.flag);
+                    let usable = summary.is_some_and(|s| {
+                        s.converted && sidecar::thumb_path(p).is_some_and(|t| t.exists())
+                    });
+                    (flag, usable, edited)
                 })
-                .max()
-                .map(|d| d.as_secs());
+                .collect();
+            let edited = summaries.iter().filter_map(|(_, _, e)| *e).max();
             let _ = tx.send(JobResult::RollSummary {
                 dir: dir.clone(),
                 exists,
@@ -169,23 +175,19 @@ impl Session {
                 edited,
             });
             (wake)();
-            let candidates: Vec<(Flag, bool)> = scans
+            let candidates: Vec<(Flag, bool)> = summaries
                 .iter()
-                .zip(&sidecars)
-                .map(|(p, sc)| match sc {
-                    Some(sc) => (
-                        sc.flag,
-                        sc.is_converted() && sidecar::thumb_path(p).is_some_and(|t| t.exists()),
-                    ),
-                    None => (Flag::None, false),
-                })
+                .map(|&(flag, usable, _)| (flag, usable))
                 .collect();
             let mut picked = pick_cover(&candidates, COVER_FRAMES);
             pick_leads(&mut picked, &candidates);
             let frames = picked
-                .into_iter()
+                .into_par_iter()
                 .enumerate()
-                .filter_map(|(k, i)| render_cover_frame(&scans[i], sidecars[i].as_ref()?, k == 0))
+                .filter_map(|(k, i)| {
+                    let sc = sidecar::load(&scans[i])?;
+                    render_cover_frame(&scans[i], &sc, k == 0)
+                })
                 .collect();
             JobResult::RollCover { dir, frames }
         });
@@ -254,13 +256,16 @@ impl Session {
         let crosstalk = (info.metadata.film_stock != old.film_stock)
             .then(|| crate::engine::presets::crosstalk_id_for_stock(&info.metadata.film_stock))
             .flatten();
-        for f in &mut self.frames {
+        for i in 0..self.frames.len() {
+            let f = &mut self.frames[i];
             if f.sc.metadata == FilmMetadata::default() || f.sc.metadata == old {
                 f.sc.metadata = info.metadata.clone();
-                f.dirty_since = Some(self.time);
                 if let Some(id) = crosstalk {
                     f.sc.settings.crosstalk = id.to_string();
-                    f.thumb_dirty = true;
+                }
+                self.mark_frame_dirty(i);
+                if crosstalk.is_some() {
+                    self.set_thumb_dirty(i);
                 }
             }
         }

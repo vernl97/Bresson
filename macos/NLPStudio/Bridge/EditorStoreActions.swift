@@ -1,12 +1,6 @@
 import AppKit
 import Foundation
 
-private struct PreviewEditAction: Encodable {
-    var kind = "preview_edit"
-    var index: Int
-    var settings: WireSettings
-}
-
 private struct CommitEditAction: Encodable {
     var kind = "commit_edit"
     var index: Int
@@ -166,7 +160,8 @@ extension EditorStore {
         guard s != settings else { return }
         settings = s
         isDraggingEdit = true
-        sendAction(PreviewEditAction(index: idx, settings: s))
+        guard bridge.dispatch(PreviewEditAction(index: idx, settings: s)) else { return }
+        settlePreviewEdit()
         noteEdited()
     }
 
@@ -191,9 +186,9 @@ extension EditorStore {
     }
 
     func cancelEdit() {
-        send("cancel_edit")
         isEditTransactionActive = false
         isDraggingEdit = false
+        send("cancel_edit")
     }
 
     // MARK: Resets, clipboard, defaults
