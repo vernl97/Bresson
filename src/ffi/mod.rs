@@ -184,6 +184,19 @@ pub(crate) unsafe fn out_ref<'a, T>(out: *mut T) -> Option<&'a mut T> {
 }
 
 pub(crate) fn fill_rgb(out: &mut NlpRgbImageView, img: &RenderedImage) {
+    let expected = img
+        .width
+        .checked_mul(img.height)
+        .and_then(|n| n.checked_mul(3))
+        .expect("ffi image view: RGB width * height * 3 overflows usize");
+    assert_eq!(
+        img.rgb.len(),
+        expected,
+        "ffi image view: {width}x{height} RGB image needs {expected} bytes, got {}",
+        img.rgb.len(),
+        width = img.width,
+        height = img.height,
+    );
     out.id = img.id;
     out.width = img.width as u32;
     out.height = img.height as u32;
@@ -192,6 +205,19 @@ pub(crate) fn fill_rgb(out: &mut NlpRgbImageView, img: &RenderedImage) {
 }
 
 pub(crate) fn fill_rgba(out: &mut NlpRgbaImageView, img: &RgbaImage) {
+    let expected = img
+        .width
+        .checked_mul(img.height)
+        .and_then(|n| n.checked_mul(4))
+        .expect("ffi image view: RGBA width * height * 4 overflows usize");
+    assert_eq!(
+        img.rgba.len(),
+        expected,
+        "ffi image view: {width}x{height} RGBA image needs {expected} bytes, got {}",
+        img.rgba.len(),
+        width = img.width,
+        height = img.height,
+    );
     out.id = img.id;
     out.width = img.width as u32;
     out.height = img.height as u32;

@@ -17,19 +17,11 @@ use crate::engine::frame::Detected;
 use crate::engine::pipeline::{Analysis, AutoWb};
 use crate::engine::settings::{ExportSettings, FilmMetadata, Settings, Source};
 use crate::engine::sidecar::{Flag, RollInfo};
+use crate::test_support::TempDir;
 
-fn fake_dir(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("nlp-session-{tag}-{}", std::process::id()))
-}
-fn make_dir(tag: &str) -> PathBuf {
-    let dir = fake_dir(tag);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-fn cleanup(dir: &Path) {
+fn cleanup(dir: TempDir) {
     crate::engine::sidecar::flush();
-    let _ = std::fs::remove_dir_all(dir);
+    drop(dir);
 }
 fn frame(dir: &Path, name: &str) -> Frame {
     Session::headless().new_frame(dir.join(name))
@@ -95,13 +87,13 @@ fn converted_frame(path: &Path, ticket_id: u64, width: usize) -> jobs::Converted
 
 #[test]
 fn screen_routing_and_modal_state() {
-    let dir = fake_dir("screen");
+    let dir = TempDir::new("screen");
     let mut s = Session::headless();
     assert!(s.screen() == Screen::Welcome && !s.has_modal());
     s.defaults.projects.push(dir.join("roll-a"));
     s.show_projects();
     assert_eq!(s.screen(), Screen::Projects);
-    s.folder = Some(dir.clone());
+    s.folder = Some(dir.to_path_buf());
     s.roll.projects_open = false;
     assert_eq!(s.screen(), Screen::Roll); // open empty roll grid
     s.frames.push(frame(&dir, "a.tif"));
@@ -124,7 +116,7 @@ fn screen_routing_and_modal_state() {
     assert!(s.has_modal());
     s.exposure_prompt = None;
     s.roll.dialog = Some(RollDialog {
-        dir: dir.clone(),
+        dir: dir.to_path_buf(),
         info: RollInfo::default(),
         new: false,
         source: None,
@@ -136,7 +128,7 @@ fn screen_routing_and_modal_state() {
 
 #[test]
 fn filter_counts_export_scope_and_flag_selection() {
-    let dir = fake_dir("filter");
+    let dir = TempDir::new("filter");
     let mut s = session(&dir, &["a.tif", "b.tif", "c.tif", "d.tif"]);
     for (f, flag) in s
         .frames
@@ -199,7 +191,7 @@ fn filter_counts_export_scope_and_flag_selection() {
 
 #[test]
 fn batch_copy_paste_rotate_and_undo_redo_dispatch() {
-    let dir = fake_dir("batch");
+    let dir = TempDir::new("batch");
     let mut s = session(&dir, &["a.tif", "b.tif", "c.tif"]);
     s.frames[0].sc.settings.brightness = 12.0;
     s.frames[1].sc.settings.crop = [1.0, 2.0, 3.0, 4.0];
@@ -267,7 +259,7 @@ fn batch_copy_paste_rotate_and_undo_redo_dispatch() {
 
 #[test]
 fn editor_lifecycle_navigation_and_per_frame_history() {
-    let dir = make_dir("editor");
+    let dir = TempDir::new("editor");
     let mut s = session(&dir, &["a.tif", "b.tif", "c.tif"]);
     let paths: Vec<PathBuf> = s.frames.iter().map(|f| f.path.clone()).collect();
     let before0 = s.frames[0].sc.settings.clone();
@@ -352,14 +344,14 @@ fn editor_lifecycle_navigation_and_per_frame_history() {
         ev.iter()
             .any(|e| matches!(e, SessionEvent::EditorClosed { reset: true }))
     );
-    cleanup(&dir);
+    cleanup(dir);
 }
 
 #[test]
 fn roll_info_propagates_metadata_and_crosstalk() {
-    let dir = make_dir("roll-info");
+    let dir = TempDir::new("roll-info");
     let mut s = session(&dir, &["a.tif", "b.tif", "c.tif"]);
-    s.folder = Some(dir.clone());
+    s.folder = Some(dir.to_path_buf());
     s.frames[2].sc.metadata.film_stock = "Ilford HP5".to_string();
     let metadata = FilmMetadata {
         film_stock: "Kodak Gold 200".into(),
@@ -377,7 +369,7 @@ fn roll_info_propagates_metadata_and_crosstalk() {
     assert_eq!(xt, "kodak_gold_200");
     let _ = s.take_events();
     s.dispatch(Action::SaveRollInfo {
-        dir: dir.clone(),
+        dir: dir.to_path_buf(),
         info,
     });
     let saved = crate::engine::sidecar::load_roll_info(&dir).expect("roll.json persisted");
@@ -392,16 +384,15 @@ fn roll_info_propagates_metadata_and_crosstalk() {
     assert_eq!(s.frames[2].sc.settings.crosstalk, "");
     let ev = s.take_events();
     assert!(has_invalidate(&ev));
-    assert!(
-        ev.iter()
-            .any(|e| matches!(e, SessionEvent::ClearRollCover { dir: d } if d == &dir))
-    );
-    cleanup(&dir);
+    assert!(ev.iter().any(
+        |e| matches!(e, SessionEvent::ClearRollCover { dir: d } if d.as_path() == dir.path())
+    ));
+    cleanup(dir);
 }
 
 #[test]
 fn converted_frame_base_is_fixed_on_crop() {
-    let mut f = frame(&fake_dir("base"), "a.tif");
+    let mut f = frame(&TempDir::new("base"), "a.tif");
     f.sc.analysis = Some(synthetic_analysis()); // base [0.85, 0.60, 0.40]
     assert_eq!(f.base_for(&src_image(4)), [0.85, 0.60, 0.40]);
     f.sc.settings.crop = [10.0, 10.0, 10.0, 10.0];
@@ -414,13 +405,13 @@ fn converted_frame_base_is_fixed_on_crop() {
 
 #[test]
 fn conversion_tickets_and_source_change_headless() {
-    let dir = make_dir("convert");
+    let dir = TempDir::new("convert");
     let path_a = dir.join("a.tif");
     let path_b = dir.join("b.tif");
     crate::engine::testchart::write_synth_negative(&path_a, 0.0).unwrap();
     crate::engine::testchart::write_synth_negative(&path_b, 0.0).unwrap();
     let mut s = Session::headless();
-    s.folder = Some(dir.clone());
+    s.folder = Some(dir.to_path_buf());
     let mut fa = s.new_frame(path_a.clone());
     fa.proxy = ProxyState::Ready(Arc::new(jobs::load_proxy(&path_a).unwrap()));
     assert_eq!(fa.auto, AutoConvert::On);
@@ -531,7 +522,7 @@ fn conversion_tickets_and_source_change_headless() {
     assert_eq!(s.frames[0].sc.settings.source, Source::VueScanRaw);
     assert_eq!(s.frames[0].auto, AutoConvert::Queued);
     assert!(s.frames[0].convert_ticket.is_none());
-    cleanup(&dir);
+    cleanup(dir);
 }
 
 #[test]
@@ -603,7 +594,7 @@ fn pick_cover_and_row_meta() {
 
 #[test]
 fn edit_transactions_preview_commit_and_cancel() {
-    let dir = fake_dir("edit-tx");
+    let dir = TempDir::new("edit-tx");
     let mut s = session(&dir, &["a.tif"]);
     let path = s.frames[0].path.clone();
     s.open_editor(0, false);
@@ -648,7 +639,7 @@ fn edit_transactions_preview_commit_and_cancel() {
 
 #[test]
 fn history_limit_evicts_oldest_and_empty_stacks_are_noops() {
-    let dir = fake_dir("history-limit");
+    let dir = TempDir::new("history-limit");
     let mut s = session(&dir, &["a.tif"]);
     let path_a = s.frames[0].path.clone();
     // Empty stacks: every step is a quiet no-op returning false.
@@ -684,7 +675,7 @@ fn history_limit_evicts_oldest_and_empty_stacks_are_noops() {
 
 #[test]
 fn history_steps_for_gone_frames_are_clean_noops() {
-    let dir = fake_dir("history-gone");
+    let dir = TempDir::new("history-gone");
     // Per-frame step whose frame left: entry consumed, no inverse pushed.
     let mut s = session(&dir, &["a.tif"]);
     let path = s.frames[0].path.clone();
@@ -704,8 +695,8 @@ fn history_steps_for_gone_frames_are_clean_noops() {
 
 #[test]
 fn load_frames_and_close_to_projects_reset_frame_bound_state() {
-    let dir = make_dir("load-reset");
-    let dir2 = make_dir("load-reset-2");
+    let dir = TempDir::new("load-reset");
+    let dir2 = TempDir::new("load-reset-2");
     let mut s = session(&dir, &["a.tif", "b.tif"]);
     let paths: Vec<PathBuf> = s.frames.iter().map(|f| f.path.clone()).collect();
     s.selected.insert(0);
@@ -724,7 +715,7 @@ fn load_frames_and_close_to_projects_reset_frame_bound_state() {
     s.exposure_prompt = Some((Vec::new(), 1.5));
     s.export_targets = Some(vec![0]);
     s.roll.dialog = Some(RollDialog {
-        dir: dir.clone(),
+        dir: dir.to_path_buf(),
         info: RollInfo::default(),
         new: false,
         source: None,
@@ -787,7 +778,7 @@ fn load_frames_and_close_to_projects_reset_frame_bound_state() {
         .export_waiting
         .push((path_x, dir2.join("out.jpg"), ExportSettings::default()));
     s.export_progress.start(1);
-    s.defaults.projects.push(dir2.clone());
+    s.defaults.projects.push(dir2.to_path_buf());
     s.single_mode = true;
     let _ = s.take_events();
     s.dispatch(Action::CloseToProjects);
@@ -809,13 +800,13 @@ fn load_frames_and_close_to_projects_reset_frame_bound_state() {
         ev.iter()
             .any(|e| matches!(e, SessionEvent::EditorClosed { reset: true }))
     );
-    cleanup(&dir);
-    cleanup(&dir2);
+    cleanup(dir);
+    cleanup(dir2);
 }
 
 #[test]
 fn leave_editor_single_mode_clears_anchor() {
-    let dir = make_dir("leave-single");
+    let dir = TempDir::new("leave-single");
     let mut s = session(&dir, &["a.tif", "b.tif"]);
     s.single_mode = true;
     s.selected.insert(0);
@@ -836,12 +827,12 @@ fn leave_editor_single_mode_clears_anchor() {
         ev.iter()
             .any(|e| matches!(e, SessionEvent::EditorClosed { reset: true }))
     );
-    cleanup(&dir);
+    cleanup(dir);
 }
 
 #[test]
 fn open_editor_retry_reloads_only_when_asked() {
-    let dir = fake_dir("editor-retry");
+    let dir = TempDir::new("editor-retry");
     let mut s = session(&dir, &["a.tif", "b.tif"]);
     let paths: Vec<PathBuf> = s.frames.iter().map(|f| f.path.clone()).collect();
     let committed0 = s.frames[0].sc.settings.clone();
@@ -886,7 +877,7 @@ fn goto_frame_with_fewer_than_two_frames_is_a_noop() {
     });
     assert!(empty.frames.is_empty() && empty.editor_path.is_none());
     empty.debug_assert_invariants();
-    let dir2 = make_dir("goto-one");
+    let dir2 = TempDir::new("goto-one");
     let mut s = session(&dir2, &["a.tif"]);
     let path = s.frames[0].path.clone();
     s.view = View::Editor;
@@ -910,12 +901,12 @@ fn goto_frame_with_fewer_than_two_frames_is_a_noop() {
     });
     assert_eq!(s.editor_path.as_deref(), Some(s.frames[1].path.as_path()));
     assert_eq!(s.sel_vec(), vec![1]);
-    cleanup(&dir2);
+    cleanup(dir2);
 }
 
 #[test]
 fn export_dialog_empty_is_noop_and_duplicate_exporting_is_skipped() {
-    let dir = make_dir("export-dup");
+    let dir = TempDir::new("export-dup");
     let mut s = session(&dir, &["a.tif", "b.tif"]);
     for f in &mut s.frames {
         f.sc.analysis = Some(synthetic_analysis());
@@ -945,12 +936,12 @@ fn export_dialog_empty_is_noop_and_duplicate_exporting_is_skipped() {
     }); // already exporting: skipped, not counted again
     assert_eq!((s.export_progress.total, s.export_progress.done), (1, 0));
     assert_eq!(s.exports_running, 1);
-    cleanup(&dir);
+    cleanup(dir);
 }
 
 #[test]
 fn share_export_reports_files_and_suppresses_export_toast() {
-    let dir = make_dir("share");
+    let dir = TempDir::new("share");
     let mut s = session(&dir, &["a.tif"]);
     s.frames[0].sc.analysis = Some(synthetic_analysis());
     let src = s.frames[0].path.clone();
@@ -981,12 +972,12 @@ fn share_export_reports_files_and_suppresses_export_toast() {
         SessionEvent::ShareExported { paths, error: None } if paths == &vec![out.clone()]
     )));
     assert!(s.toasts.iter().all(|t| !t.text.starts_with("Exported")));
-    cleanup(&dir);
+    cleanup(dir);
 }
 
 #[test]
 fn share_export_refuses_when_nothing_starts() {
-    let dir = make_dir("share-busy");
+    let dir = TempDir::new("share-busy");
     let mut s = session(&dir, &["a.tif"]);
     s.frames[0].exporting = true;
     s.dispatch(Action::ShareExport {
@@ -1004,12 +995,12 @@ fn share_export_refuses_when_nothing_starts() {
             .iter()
             .any(|t| t.error && t.text.contains("Export failed"))
     );
-    cleanup(&dir);
+    cleanup(dir);
 }
 
 #[test]
 fn pump_exports_counts_out_gone_frames() {
-    let dir = fake_dir("export-pump");
+    let dir = TempDir::new("export-pump");
     let mut s = session(&dir, &["a.tif"]);
     let present = s.frames[0].path.clone();
     s.export_progress.start(2);
@@ -1041,7 +1032,7 @@ fn pump_exports_counts_out_gone_frames() {
 
 #[test]
 fn flush_waiting_exports_routes_by_frame_state() {
-    let dir = fake_dir("export-flush");
+    let dir = TempDir::new("export-flush");
     let mut s = session(&dir, &["conv.tif", "failed.tif", "pending.tif"]);
     let paths: Vec<PathBuf> = s.frames.iter().map(|f| f.path.clone()).collect();
     s.frames[0].sc.analysis = Some(synthetic_analysis());
@@ -1079,7 +1070,7 @@ fn flush_waiting_exports_routes_by_frame_state() {
 
 #[test]
 fn stale_conversion_cancels_waiting_exports_unless_requeued() {
-    let dir = fake_dir("export-stale");
+    let dir = TempDir::new("export-stale");
     let mut s = session(&dir, &["a.tif"]);
     let path = s.frames[0].path.clone();
     s.frames[0].auto = AutoConvert::Off;
@@ -1122,7 +1113,7 @@ fn stale_conversion_cancels_waiting_exports_unless_requeued() {
 
 #[test]
 fn on_converted_mixed_valid_stale_and_error_tickets() {
-    let dir = make_dir("converted-mixed");
+    let dir = TempDir::new("converted-mixed");
     let mut s = session(&dir, &["a.tif", "b.tif", "c.tif", "d.tif", "e.tif"]);
     let paths: Vec<PathBuf> = s.frames.iter().map(|f| f.path.clone()).collect();
     s.frames[0].convert_ticket = Some(ticket(101)); // valid
@@ -1180,14 +1171,14 @@ fn on_converted_mixed_valid_stale_and_error_tickets() {
             .iter()
             .any(|t| !t.error && t.text == "Converted 2 frame(s)")
     );
-    cleanup(&dir);
+    cleanup(dir);
 }
 
 #[test]
 fn projects_snapshot_carries_summaries_and_covers() {
     let mut session = Session::headless();
-    let a = PathBuf::from("/tmp/wire/projects/a");
-    let b = PathBuf::from("/tmp/wire/projects/b");
+    let a = PathBuf::from("wire/projects/a");
+    let b = PathBuf::from("wire/projects/b");
     session.defaults.projects = vec![a.clone(), b.clone()];
     session
         .roll
@@ -1220,7 +1211,7 @@ fn projects_snapshot_carries_summaries_and_covers() {
 #[test]
 fn replaced_thumbnails_release_their_predecessors() {
     let mut session = Session::headless();
-    let path = PathBuf::from("/tmp/wire/roll/thumb.tif");
+    let path = PathBuf::from("wire/roll/thumb.tif");
     let frame = session.new_frame(path.clone());
     session.frames.push(frame);
     let tx = session.jobs.sender();
@@ -1269,7 +1260,8 @@ fn replaced_thumbnails_release_their_predecessors() {
 #[test]
 fn cover_sets_release_their_predecessors() {
     let mut session = Session::headless();
-    let dir = PathBuf::from("/tmp/wire/covers");
+    let tmp = TempDir::new("covers");
+    let dir = tmp.path().to_path_buf();
     let a = session
         .images
         .insert_rgb(RenderedImage::from_linear_rgb(&[[1.0, 0.0, 0.0]], 1, 1));
@@ -1326,11 +1318,23 @@ fn session_is_send_and_static() {
 #[test]
 fn quicklook_renders_only_from_a_loaded_proxy() {
     let mut session = Session::headless();
-    let path = fake_dir("quicklook").join("a.tif");
+    let path = TempDir::new("quicklook").join("a.tif");
     session.frames.push(session.new_frame(path));
     assert!(session.quicklook_image(0).is_none(), "no proxy yet");
     session.frames[0].proxy = ProxyState::Ready(Arc::new(src_image(4)));
     let img = session.quicklook_image(0).expect("proxy loaded");
     assert_eq!((img.width, img.height, img.rgb.len()), (4, 1, 12));
     assert!(session.quicklook_image(9).is_none(), "no such frame");
+}
+
+#[test]
+#[should_panic(expected = "RenderedImage::from_linear_rgb: 2x2 image needs 4 pixels")]
+fn rendered_image_rejects_dimension_mismatch() {
+    let _ = RenderedImage::from_linear_rgb(&[[0.0; 3]; 3], 2, 2);
+}
+
+#[test]
+#[should_panic(expected = "RgbaImage::new: 2x2 RGBA image needs 16 bytes")]
+fn rgba_image_rejects_buffer_mismatch() {
+    let _ = super::RgbaImage::new(2, 2, vec![0; 15]);
 }

@@ -110,8 +110,8 @@ fn event_kind(event: &SessionEvent) -> &'static str {
 // One representative per variant, kept one-per-line so the table stays scannable.
 #[rustfmt::skip]
 fn all_actions() -> Vec<Action> {
-    let dir = PathBuf::from("/tmp/wire/roll");
-    let file = PathBuf::from("/tmp/wire/roll/a.tif");
+    let dir = PathBuf::from("wire/roll");
+    let file = PathBuf::from("wire/roll/a.tif");
     let dialog = ConvertDialog { targets: vec![0], as_roll: false, settings: Settings::default() };
     vec![
         Action::OpenFolder { dir: dir.clone() },
@@ -155,7 +155,7 @@ fn all_actions() -> Vec<Action> {
         Action::DismissNewRollDialog { dir: dir.clone() },
         Action::SaveRollInfo { dir: dir.clone(), info: RollInfo::default() },
         Action::RemoveProject { dir: dir.clone() },
-        Action::RelocateProject { old: dir.clone(), new: PathBuf::from("/tmp/wire/roll2") },
+        Action::RelocateProject { old: dir.clone(), new: PathBuf::from("wire/roll2") },
         Action::RequestRollCover { dir: dir.clone() },
         Action::OpenEditor { index: 2, retry_if_failed: true },
         Action::LeaveEditor,
@@ -183,8 +183,8 @@ fn all_actions() -> Vec<Action> {
 
 #[rustfmt::skip]
 fn all_events() -> Vec<SessionEvent> {
-    let dir = PathBuf::from("/tmp/wire/roll");
-    let file = PathBuf::from("/tmp/wire/roll/a.tif");
+    let dir = PathBuf::from("wire/roll");
+    let file = PathBuf::from("wire/roll/a.tif");
     vec![
         SessionEvent::ThumbRendered { path: file.clone(), negative: false, image_id: 7, width: 2, height: 3 },
         SessionEvent::ClearNegativeThumb { path: file.clone() },
@@ -218,7 +218,7 @@ fn action_wire_round_trip_exhaustive() {
             .expect("kind tag is a string");
         assert_eq!(kind, action_kind(action), "{json}");
     }
-    let bogus = r#"{"kind":"open_folder","dir":"/tmp","bogus":1}"#;
+    let bogus = r#"{"kind":"open_folder","dir":"/x","bogus":1}"#;
     assert!(serde_json::from_str::<Action>(bogus).is_err());
 }
 
@@ -253,7 +253,7 @@ fn snapshot_and_image_registry_round_trip() {
         serde_json::from_str(&serde_json::to_string(&roll).unwrap()).unwrap();
     assert_eq!(roll_back, roll);
 
-    let frame = session.new_frame(PathBuf::from("/tmp/wire/roll/a.tif"));
+    let frame = session.new_frame(PathBuf::from("wire/roll/a.tif"));
     session.frames.push(frame);
     session.open_editor(0, false);
     let editor = session
@@ -282,8 +282,7 @@ fn snapshot_and_image_registry_round_trip() {
 
 #[test]
 fn json_replay_open_convert_export() {
-    let base = std::env::temp_dir().join(format!("nlp-wire-replay-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+    let base = crate::test_support::TempDir::new("nlp-wire-replay");
     let roll_dir = base.join("roll");
     let config_dir = base.join("config");
     let export_dir = base.join("export");
@@ -374,14 +373,13 @@ fn json_replay_open_convert_export() {
     assert!(export_dir.join("synth-positive.jpg").is_file());
     assert!(config_dir.join("defaults.json").is_file());
     session.flush_on_close();
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
 #[rustfmt::skip]
 fn set_selection_json_updates_session() {
     let mut session = Session::headless();
-    for _ in 0..3 { session.frames.push(session.new_frame(PathBuf::from("/tmp/x.tif"))); }
+    for _ in 0..3 { session.frames.push(session.new_frame(PathBuf::from("wire/x.tif"))); }
     dispatch_json(&mut session, r#"{"kind":"set_selection","indices":[0,2],"active":2,"anchor":0}"#);
     assert_eq!(session.selected, [0, 2].into_iter().collect());
     assert_eq!((session.active, session.anchor), (Some(2), Some(0)));

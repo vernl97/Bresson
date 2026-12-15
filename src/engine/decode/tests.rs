@@ -1,32 +1,11 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::*;
 use crate::engine::color;
 use crate::engine::export;
 use crate::engine::settings::OutputSpace;
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("nlp_decode_{}_{n}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn join(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use crate::test_support::TempDir;
 
 fn noisy_pixels(w: usize, h: usize) -> Vec<[f32; 3]> {
     (0..w * h)
@@ -67,7 +46,7 @@ fn assert_proxy_matches(path: &Path, max: usize) {
 #[ignore]
 fn decode_proxy_profile() {
     use std::time::Instant;
-    let dir = TempDir::new();
+    let dir = TempDir::new("nlp_decode");
     let (w, h) = (4800, 3200);
     let px: Vec<[f32; 3]> = (0..w * h)
         .map(|i| {
@@ -142,7 +121,7 @@ fn decode_proxy_profile() {
 
 #[test]
 fn tiff_proxy_matches_full_load_and_downscale() {
-    let dir = TempDir::new();
+    let dir = TempDir::new("nlp_decode");
     let (w, h) = (67, 43);
     let px = noisy_pixels(w, h);
     for (sixteen, zip) in [(true, false), (true, true), (false, false), (false, true)] {
@@ -179,7 +158,7 @@ fn tiff_proxy_matches_full_load_and_downscale() {
 #[test]
 fn tiff_strips_and_predictor_proxy_match_full_load_and_downscale() {
     use ::tiff::encoder::{Compression, DeflateLevel, Predictor, TiffEncoder, colortype};
-    let dir = TempDir::new();
+    let dir = TempDir::new("nlp_decode");
     let (w, h) = (31, 19);
     let samples: Vec<u16> = (0..w * h * 3)
         .map(|i| ((i * 7919 + 12345) % 65536) as u16)
@@ -214,7 +193,7 @@ fn tiff_strips_and_predictor_proxy_match_full_load_and_downscale() {
 
 #[test]
 fn image_crate_proxy_matches_full_load_and_downscale() {
-    let dir = TempDir::new();
+    let dir = TempDir::new("nlp_decode");
     let (w, h) = (67, 43);
     let px = noisy_pixels(w, h);
     let rgb8: Vec<u8> = px

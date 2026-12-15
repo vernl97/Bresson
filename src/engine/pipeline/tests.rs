@@ -9,31 +9,7 @@ use crate::engine::presets;
 use crate::engine::settings::{ImageType, OutputSpace, RollMode, Settings, WbMode};
 use crate::engine::sidecar::RollData;
 
-/// A uniquely named temp directory (tag + PID + atomic counter) removed
-/// on drop, so parallel or repeated tests never share a path and a
-/// failure still leaves zero temp files behind.
-struct TempDir(std::path::PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("{tag}_{}_{n}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use crate::test_support::TempDir;
 
 #[test]
 fn crosstalk_strength_blends_towards_identity() {

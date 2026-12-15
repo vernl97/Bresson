@@ -24,8 +24,17 @@ pub struct RenderedImage {
 
 impl RenderedImage {
     /// Quantise linear RGB pixels to 8-bit channels, clamping out-of-range
-    /// values. `width * height` should match `px.len()`.
+    /// values. `width * height` must match `px.len()`.
     pub fn from_linear_rgb(px: &[[f32; 3]], width: usize, height: usize) -> Self {
+        let expected = width
+            .checked_mul(height)
+            .expect("RenderedImage::from_linear_rgb: width * height overflows usize");
+        assert_eq!(
+            px.len(),
+            expected,
+            "RenderedImage::from_linear_rgb: {width}x{height} image needs {expected} pixels, got {}",
+            px.len()
+        );
         let mut rgb = Vec::with_capacity(px.len() * 3);
         for p in px {
             rgb.extend_from_slice(&[
@@ -54,6 +63,16 @@ pub struct RgbaImage {
 
 impl RgbaImage {
     pub fn new(width: usize, height: usize, rgba: Vec<u8>) -> Self {
+        let expected = width
+            .checked_mul(height)
+            .and_then(|n| n.checked_mul(4))
+            .expect("RgbaImage::new: width * height * 4 overflows usize");
+        assert_eq!(
+            rgba.len(),
+            expected,
+            "RgbaImage::new: {width}x{height} RGBA image needs {expected} bytes, got {}",
+            rgba.len()
+        );
         Self {
             id: next_image_id(),
             width,

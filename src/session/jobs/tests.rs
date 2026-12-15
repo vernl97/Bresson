@@ -1,5 +1,6 @@
 use super::cache::trim_cache;
 use super::*;
+use crate::test_support::TempDir;
 use std::time::{Duration, SystemTime};
 
 fn file(dir: &Path, name: &str, len: usize, age_secs: u64) -> PathBuf {
@@ -13,9 +14,7 @@ fn file(dir: &Path, name: &str, len: usize, age_secs: u64) -> PathBuf {
 
 #[test]
 fn cache_trim_drops_least_recently_used_and_legacy_files() {
-    let dir = std::env::temp_dir().join(format!("nlp-cache-trim-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir::new("nlp-cache-trim");
     let oldest = file(&dir, "a.prx", 100, 400);
     let old = file(&dir, "b.prx", 100, 300);
     let used = file(&dir, "c.prx", 100, 500);
@@ -41,5 +40,4 @@ fn cache_trim_drops_least_recently_used_and_legacy_files() {
     assert!(editor.exists(), "other kinds are trimmed by their own cap");
     assert!(!legacy.exists() && !thumb.exists() && !stale_tmp.exists());
     assert!(fresh_tmp.exists(), "a write in progress is left alone");
-    let _ = std::fs::remove_dir_all(&dir);
 }

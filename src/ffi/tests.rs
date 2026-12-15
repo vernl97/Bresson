@@ -3,9 +3,9 @@
 //! canvas mapping, overlays and the synth-negative writer.
 
 use std::ffi::{CString, c_char, c_void};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -20,20 +20,12 @@ use crate::engine::decode::{SourceImage, SourceInfo};
 use crate::engine::pipeline::{Analysis, AutoWb};
 use crate::engine::settings::{BurnStroke, ExportSettings, FilmBase, Settings, WbMode};
 use crate::session::{ProxyState, View};
+use crate::test_support::TempDir;
 
-static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 static WAKE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 extern "C" fn wake_cb(_ctx: *mut c_void) {
     WAKE_COUNT.fetch_add(1, Ordering::SeqCst);
-}
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("nlp-ffi-{tag}-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
 }
 
 fn cpath(path: &Path) -> CString {
@@ -43,18 +35,17 @@ fn cpath(path: &Path) -> CString {
 /// Owns a handle and its temp dir; frees both on drop.
 struct TestHandle {
     h: *mut FfiHandle,
-    dir: PathBuf,
+    dir: TempDir,
 }
 
 impl Drop for TestHandle {
     fn drop(&mut self) {
         unsafe { nlp_session_free(self.h) };
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 fn bare(tag: &str) -> TestHandle {
-    let dir = temp_dir(tag);
+    let dir = TempDir::new(tag);
     let config = dir.join("config");
     std::fs::create_dir_all(&config).unwrap();
     let c = cpath(&config);
@@ -316,7 +307,7 @@ fn create_dispatch_tick_snapshots_presets_and_null_safety() {
 #[test]
 fn wake_callback_is_wired_to_session_jobs() {
     WAKE_COUNT.store(0, Ordering::SeqCst);
-    let dir = temp_dir("wake");
+    let dir = TempDir::new("wake");
     let config = dir.join("config");
     std::fs::create_dir_all(&config).unwrap();
     let c = cpath(&config);

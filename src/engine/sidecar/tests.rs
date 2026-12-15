@@ -8,6 +8,7 @@ fn stored_point_sliders_load_as_whites_and_blacks() {
 }
 
 use super::*;
+use crate::test_support::TempDir;
 
 #[test]
 fn forgetting_a_project_clears_last_folder() {
@@ -52,9 +53,7 @@ fn relocating_a_project_keeps_its_place() {
 
 #[test]
 fn roll_info_round_trip() {
-    let tmp = std::env::temp_dir().join(format!("nlp_roll_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
+    let tmp = TempDir::new("nlp_roll");
     assert!(load_roll_info(&tmp).is_none());
     let mut info = RollInfo {
         name: "Roll 7".into(),
@@ -63,7 +62,6 @@ fn roll_info_round_trip() {
     info.metadata.film_stock = "Portra 400".into();
     save_roll_info(&tmp, &info).unwrap();
     assert_eq!(load_roll_info(&tmp), Some(info));
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -102,9 +100,7 @@ fn defaults_without_projects_load() {
 
 #[test]
 fn queued_saves_land_in_order_after_flush() {
-    let tmp = std::env::temp_dir().join(format!("nlp_queue_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
+    let tmp = TempDir::new("nlp_queue");
     let img = tmp.join("q.tif");
     let mut sc = Sidecar::default();
     for c in [1.0, 2.0, 3.0] {
@@ -115,14 +111,11 @@ fn queued_saves_land_in_order_after_flush() {
     assert!(take_save_errors().is_empty());
     assert_eq!(load(&img).unwrap().settings.contrast, 3.0);
     assert!(!sidecar_path(&img).with_extension("json.tmp").exists());
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn queued_save_is_visible_to_load_before_flush() {
-    let tmp = std::env::temp_dir().join(format!("nlp_queue_read_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
+    let tmp = TempDir::new("nlp_queue_read");
     let img = tmp.join("q.tif");
     let mut sc = Sidecar::default();
     sc.settings.contrast = 12.0;
@@ -134,7 +127,6 @@ fn queued_save_is_visible_to_load_before_flush() {
     flush();
     assert_eq!(load(&img).unwrap().settings.contrast, 34.0);
     assert!(take_save_errors().is_empty());
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -158,9 +150,7 @@ fn sidecar_paths_use_nlp_subfolder() {
 
 #[test]
 fn save_and_load_in_nlp_folder() {
-    let tmp = std::env::temp_dir().join(format!("nlp_test_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
+    let tmp = TempDir::new("nlp_test");
 
     let img = tmp.join("test.tif");
     std::fs::write(&img, b"fake_image_bytes").unwrap();
@@ -176,15 +166,11 @@ fn save_and_load_in_nlp_folder() {
 
     let loaded = load(&img).expect("load sidecar");
     assert_eq!(loaded.version, VERSION);
-
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
 fn legacy_sidecar_migrates_to_nlp_folder() {
-    let tmp = std::env::temp_dir().join(format!("nlp_migrate_test_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
+    let tmp = TempDir::new("nlp_migrate_test");
 
     let img = tmp.join("test.tif");
     std::fs::write(&img, b"fake_image_bytes").unwrap();
@@ -211,8 +197,6 @@ fn legacy_sidecar_migrates_to_nlp_folder() {
         !legacy_path.exists(),
         "Legacy sidecar in root should be removed"
     );
-
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -221,9 +205,7 @@ fn lightweight_summary_matches_full_load() {
     use crate::engine::pipeline::{Analysis, AutoWb};
     use crate::engine::settings::Settings;
 
-    let tmp = std::env::temp_dir().join(format!("nlp_summary_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
+    let tmp = TempDir::new("nlp_summary");
     let img = tmp.join("s.tif");
 
     let mut sc = Sidecar {
@@ -256,5 +238,4 @@ fn lightweight_summary_matches_full_load() {
     flush();
     let summary = load_summary(&img).unwrap();
     assert_eq!((summary.flag, summary.converted), (Flag::Reject, true));
-    let _ = std::fs::remove_dir_all(&tmp);
 }

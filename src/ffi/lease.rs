@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use super::preview::{fill_gpu_view, gpu_view};
 use super::{
-    FfiHandle, NlpGpuViewData, NlpLocalDataView, NlpNegDataView, NlpRgbaImageView, handle_ref,
-    out_ref,
+    FfiHandle, NlpGpuViewData, NlpLocalDataView, NlpNegDataView, NlpRgbaImageView, fill_rgba,
+    handle_ref, out_ref,
 };
 use crate::session::gpu_data::{LocalData, NegData, ViewData};
 use crate::session::types::RgbaImage;
@@ -104,10 +104,6 @@ pub unsafe extern "C" fn nlp_acquire_image_rgba(h: *const FfiHandle, id: u64, ou
         return std::ptr::null_mut();
     };
     let Some(out) = (unsafe { out_ref(out) }) else { return std::ptr::null_mut() };
-    out.id = img.id;
-    out.width = img.width as u32;
-    out.height = img.height as u32;
-    out.ptr = img.rgba.as_ptr();
-    out.len = img.rgba.len();
+    fill_rgba(out, &img);
     Box::into_raw(Box::new(NlpLease { data: LeaseData::Rgba(img) }))
 }

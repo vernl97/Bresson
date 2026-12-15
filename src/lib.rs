@@ -12,3 +12,6 @@ pub mod engine;
 #[cfg(feature = "ffi")]
 pub mod ffi;
 pub mod session;
+
+#[cfg(test)]
+pub(crate) mod test_support;

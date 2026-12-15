@@ -31,6 +31,14 @@ impl Session {
                 self.frames.len()
             );
         }
+        if let Some(path) = &self.editor_path {
+            debug_assert!(
+                self.index_of(path).is_some(),
+                "editor_path {} is not among the {} live frames",
+                path.display(),
+                self.frames.len()
+            );
+        }
     }
 
     pub fn set_time(&mut self, time: f64) {
