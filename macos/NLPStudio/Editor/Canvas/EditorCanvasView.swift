@@ -56,18 +56,8 @@ struct EditorCanvasView: View {
                     onPrimaryAction: { store.openPanel() },
                     onRetry: { retryLoad() }
                 ) { _ in
-                    MetalPreviewView(
-                        neg: store.metalNeg,
-                        view: store.metalView,
-                        local: store.metalLocal,
-                        beforeView: store.showSplit ? store.metalBeforeView : nil,
-                        beforeLocal: store.showSplit ? store.metalBeforeLocal : nil,
-                        splitPosition: store.showSplit ? Float(store.splitPosition) : nil,
-                        overlay: store.metalOverlay,
-                        imageRect: rect,
-                        straightenDegrees: store.activeTool == .crop ? store.cropState.angle : 0
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    EditorPreviewSurface(store: store, imageRect: rect)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if store.hasOpenFrame {
                     CanvasGestureOverlay(
@@ -312,8 +302,13 @@ struct EditorCanvasView: View {
         let u = Float((point.x - rect.minX) / rect.width)
         let v = Float((point.y - rect.minY) / rect.height)
         let uv = CGPoint(x: CGFloat(u), y: CGFloat(v))
-        guard store.cursorUV != uv || store.readoutText == nil else { return }
-        store.cursorUV = uv
+        let cursorChanged = store.cursorUV != uv
+        if cursorChanged { store.cursorUV = uv }
+        if store.activeTool == .crop {
+            if store.readoutText != nil { store.clearReadout() }
+            return
+        }
+        guard cursorChanged || store.readoutText == nil else { return }
         store.updateReadout(u: u, v: v)
     }
 
@@ -403,5 +398,26 @@ struct EditorCanvasView: View {
         }
         Divider()
         Button("Reset edits") { store.resetAllEdits() }
+    }
+}
+
+/// Leaf so hot preview/Metal inputs only re-evaluate this surface instead of
+/// the whole canvas while dragging sliders.
+private struct EditorPreviewSurface: View {
+    @Bindable var store: EditorStore
+    let imageRect: CGRect
+
+    var body: some View {
+        MetalPreviewView(
+            neg: store.metalNeg,
+            view: store.metalView,
+            local: store.metalLocal,
+            beforeView: store.showSplit ? store.metalBeforeView : nil,
+            beforeLocal: store.showSplit ? store.metalBeforeLocal : nil,
+            splitPosition: store.showSplit ? Float(store.splitPosition) : nil,
+            overlay: store.metalOverlay,
+            imageRect: imageRect,
+            straightenDegrees: store.activeTool == .crop ? store.cropState.angle : 0
+        )
     }
 }

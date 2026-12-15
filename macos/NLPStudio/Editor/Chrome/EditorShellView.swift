@@ -22,7 +22,7 @@ struct EditorShellView: View {
                     EditorCanvasView(store: store)
                         .ignoresSafeArea(.container, edges: store.isTabbedDocuments ? [] : .top)
 
-                    if store.showFilmstrip && !(store.roll?.frames.isEmpty ?? true) {
+                    if store.showFilmstrip && store.hasRollFrames {
                         FilmstripView(store: store)
                             .padding(.top, Spacing.s)
                             .padding(.bottom, Spacing.s)
@@ -149,9 +149,9 @@ private struct EditorSheetHost: View {
     @Bindable var store: EditorStore
 
     var body: some View {
-        let convertOpen = store.roll?.convert_dialog != nil
-        let exportOpen = store.roll?.export_targets != nil
-        let exposurePrompt = store.roll?.exposure_prompt
+        let convertOpen = store.convertDialogOpen
+        let exportOpen = store.exportDialogOpen
+        let exposurePrompt = store.exposurePrompt
         let filmSheetOpen = store.showFilmSheet
         let shortcutsOpen = store.showShortcutsSheet
 

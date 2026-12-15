@@ -14,6 +14,39 @@ struct HealOverlayView: View {
     private enum Grab { case spot, source, rim }
     private enum DragMode { case painting, moving(index: Int, grab: Grab, offset: CGPoint), resizing(index: Int) }
 
+    /// Affine UV-to-screen map sampled from the Rust canvas map.
+    private struct AffineMap: Equatable {
+        let origin: CGPoint
+        let xAxis: CGPoint
+        let yAxis: CGPoint
+
+        static let identity = AffineMap(
+            origin: .zero,
+            xAxis: CGPoint(x: 1, y: 0),
+            yAxis: CGPoint(x: 0, y: 1)
+        )
+
+        func point(_ uv: CGPoint) -> CGPoint {
+            CGPoint(
+                x: origin.x + uv.x * xAxis.x + uv.y * yAxis.x,
+                y: origin.y + uv.x * xAxis.y + uv.y * yAxis.y
+            )
+        }
+    }
+
+    private struct GeometryKey: Equatable {
+        let imageRect: CGRect
+        let frameIndex: Int
+        let framePath: String
+        let sourceSize: [Int]?
+        let crop: [Float]
+        let straighten: Float
+        let rotation: UInt8
+        let flipH: Bool
+    }
+
+    @State private var affine = AffineMap.identity
+    @State private var affineKey: GeometryKey?
     @State private var hoverPoint: CGPoint?
     @State private var dragMode: DragMode?
     @State private var workingSpot: WireHealSpot?
@@ -27,6 +60,18 @@ struct HealOverlayView: View {
     private static let rimGrab: CGFloat = 5 // Rust RIM_GRAB
     private static let clickSlop: CGFloat = 4 // Rust CLICK_SLOP
     private var spots: [WireHealSpot] { store.settings.heal }
+    private var geometryKey: GeometryKey {
+        GeometryKey(
+            imageRect: imageRect,
+            frameIndex: store.editor?.index ?? -1,
+            framePath: store.editor?.frame.path ?? "",
+            sourceSize: store.editor?.source_size,
+            crop: store.settings.crop,
+            straighten: store.settings.straighten,
+            rotation: store.settings.rotation,
+            flipH: store.settings.flip_h
+        )
+    }
     private var brushScreenRadius: CGFloat {
         store.screenRadius(store.healState.radius, imageRect: imageRect)
     }
@@ -54,6 +99,9 @@ struct HealOverlayView: View {
                 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: geometryKey, initial: true) { _, key in
+            refreshAffine(for: key)
+        }
         .onAppear {
             spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
                 if event.keyCode == 49 {
@@ -76,7 +124,27 @@ struct HealOverlayView: View {
         guard pair.count >= 2 else { return .zero }
         return CGPoint(x: Double(pair[0]), y: Double(pair[1]))
     }
-    private func screen(_ uv: CGPoint) -> CGPoint { store.canvasToScreen(uv: uv, imageRect: imageRect) }
+    private func makeAffine() -> AffineMap {
+        guard let p00 = store.canvasToScreen(uv: [0, 0], imageRect: imageRect),
+              let p10 = store.canvasToScreen(uv: [1, 0], imageRect: imageRect),
+              let p01 = store.canvasToScreen(uv: [0, 1], imageRect: imageRect) else {
+            return .identity
+        }
+        return AffineMap(
+            origin: p00,
+            xAxis: CGPoint(x: p10.x - p00.x, y: p10.y - p00.y),
+            yAxis: CGPoint(x: p01.x - p00.x, y: p01.y - p00.y)
+        )
+    }
+    private func refreshAffine(for key: GeometryKey) {
+        let next = makeAffine()
+        if affineKey != key { affineKey = key }
+        if affine != next { affine = next }
+    }
+    private func resolvedAffine() -> AffineMap {
+        affineKey == geometryKey ? affine : makeAffine()
+    }
+    private func screen(_ uv: CGPoint, map: AffineMap) -> CGPoint { map.point(uv) }
     /// Spots are stored in source-image UV, not display UV: with a crop,
     /// straighten or turn the two differ, so placing and moving must go
     /// through the session's canvas map.
@@ -93,11 +161,13 @@ struct HealOverlayView: View {
         return spot.path.isEmpty ? [spot.at]
             : spot.path.compactMap { $0.count >= 2 ? [$0[0] + spot.at[0], $0[1] + spot.at[1]] : nil }
     }
-    private func spotPoints(_ spot: WireHealSpot) -> [CGPoint] { spotUVs(spot).map { screen(point($0)) } }
-    private func sourcePoints(_ spot: WireHealSpot) -> [CGPoint] {
+    private func spotPoints(_ spot: WireHealSpot, map: AffineMap) -> [CGPoint] {
+        spotUVs(spot).map { screen(point($0), map: map) }
+    }
+    private func sourcePoints(_ spot: WireHealSpot, map: AffineMap) -> [CGPoint] {
         guard spot.at.count >= 2, spot.from.count >= 2 else { return [] }
         let d = [spot.from[0] - spot.at[0], spot.from[1] - spot.at[1]]
-        return spotUVs(spot).map { screen(point([ $0[0] + d[0], $0[1] + d[1] ])) }
+        return spotUVs(spot).map { screen(point([ $0[0] + d[0], $0[1] + d[1] ]), map: map) }
     }
     private func drawnSpot(at index: Int) -> WireHealSpot {
         if let workingSpot, dragIndex == index { return workingSpot }
@@ -120,12 +190,13 @@ struct HealOverlayView: View {
     }
     private func draw(in ctx: inout GraphicsContext) {
         let selected = store.healState.selectedIndex
+        let map = resolvedAffine()
         var geos = [SpotGeo?](repeating: nil, count: spots.count)
         for index in spots.indices where spotShown(index: index) {
             let spot = drawnSpot(at: index)
             geos[index] = SpotGeo(
-                points: spotPoints(spot),
-                source: index == selected ? sourcePoints(spot) : [],
+                points: spotPoints(spot, map: map),
+                source: index == selected ? sourcePoints(spot, map: map) : [],
                 radius: store.screenRadius(spot.radius, imageRect: imageRect)
             )
         }
@@ -136,7 +207,7 @@ struct HealOverlayView: View {
             drawSpot(index: index, geo: geo, hoveredIndex: hovered?.index, in: &ctx)
         }
         if !paintPoints.isEmpty {
-            outline(paintPoints.map(screen), radius: brushScreenRadius, color: EditorColor.thumbBackground, width: 1.5, in: &ctx)
+            outline(paintPoints.map { map.point($0) }, radius: brushScreenRadius, color: EditorColor.thumbBackground, width: 1.5, in: &ctx)
         }
         drawHoverRing(hovered: hovered, in: &ctx)
     }
@@ -195,9 +266,9 @@ struct HealOverlayView: View {
         tri.closeSubpath()
         ctx.fill(tri, with: .color(EditorColor.thumbBackground))
     }
-    private var hoveredSpot: (index: Int, grab: Grab)? {
-        guard dragMode == nil, !spacePanning, let hoverPoint, imageRect.contains(hoverPoint) else { return nil }
-        return hitSpot(at: hoverPoint)
+    private func hoveredSpot(at point: CGPoint, map: AffineMap) -> (index: Int, grab: Grab)? {
+        guard dragMode == nil, !spacePanning, imageRect.contains(point) else { return nil }
+        return hitSpot(at: point, map: map)
     }
     private func hoveredSpot(geos: [SpotGeo?]) -> (index: Int, grab: Grab)? {
         guard dragMode == nil, !spacePanning, let hoverPoint, imageRect.contains(hoverPoint) else { return nil }
@@ -210,7 +281,8 @@ struct HealOverlayView: View {
     private func updateCursor(at point: CGPoint) {
         if dragMode != nil { NSCursor.openHand.set(); return }
         guard imageRect.contains(point) else { NSCursor.arrow.set(); return }
-        switch hoveredSpot?.grab {
+        let map = resolvedAffine()
+        switch hoveredSpot(at: point, map: map)?.grab {
         case .rim: NSCursor.frameResize(position: .topRight, directions: .all).set()
         case .spot, .source: NSCursor.openHand.set()
         case nil: NSCursor.crosshair.set()
@@ -234,18 +306,18 @@ struct HealOverlayView: View {
         let t: CGFloat = lenSq > 0 ? min(max(((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq, 0), 1) : 0
         return hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t))
     }
-    private func hitSpot(at pos: CGPoint) -> (index: Int, grab: Grab)? {
+    private func hitSpot(at pos: CGPoint, map: AffineMap) -> (index: Int, grab: Grab)? {
         if let selected = store.healState.selectedIndex, spots.indices.contains(selected), spotShown(index: selected) {
             let r = store.screenRadius(spots[selected].radius, imageRect: imageRect)
-            if shapeDistance(sourcePoints(spots[selected]), to: pos) <= max(r, 6) { return (selected, .source) }
+            if shapeDistance(sourcePoints(spots[selected], map: map), to: pos) <= max(r, 6) { return (selected, .source) }
         }
         for index in spots.indices.reversed() where spotShown(index: index) {
             let spot = spots[index]
             let r = store.screenRadius(spot.radius, imageRect: imageRect)
             if spot.path.count > 1 {
-                if shapeDistance(spotPoints(spot), to: pos) < max(r, 4) { return (index, .spot) }
+                if shapeDistance(spotPoints(spot, map: map), to: pos) < max(r, 4) { return (index, .spot) }
             } else {
-                let center = screen(point(spot.at))
+                let center = screen(point(spot.at), map: map)
                 let d = hypot(pos.x - center.x, pos.y - center.y)
                 if abs(d - r) <= Self.rimGrab { return (index, .rim) }
                 if d < r { return (index, .spot) }
@@ -264,7 +336,7 @@ struct HealOverlayView: View {
             if spot.path.count > 1 {
                 if shapeDistance(geo.points, to: pos) < max(r, 4) { return (index, .spot) }
             } else {
-                let center = screen(point(spot.at))
+                let center = geo.points.first ?? .zero
                 let d = hypot(pos.x - center.x, pos.y - center.y)
                 if abs(d - r) <= Self.rimGrab { return (index, .rim) }
                 if d < r { return (index, .spot) }
@@ -284,13 +356,14 @@ struct HealOverlayView: View {
     private func beginDrag(at start: CGPoint) {
         dragStartScreen = start
         dragMoved = false
-        if let hit = hitSpot(at: start) {
+        let map = resolvedAffine()
+        if let hit = hitSpot(at: start, map: map) {
             store.healSelectSpot(at: hit.index)
             workingSpot = spots[hit.index]
             switch hit.grab {
             case .rim: dragMode = .resizing(index: hit.index)
             case .spot, .source:
-                let center = screen(point(hit.grab == .spot ? spots[hit.index].at : spots[hit.index].from))
+                let center = screen(point(hit.grab == .spot ? spots[hit.index].at : spots[hit.index].from), map: map)
                 dragMode = .moving(index: hit.index, grab: hit.grab, offset: CGPoint(x: center.x - start.x, y: center.y - start.y))
             }
             return
@@ -326,7 +399,7 @@ struct HealOverlayView: View {
             workingSpot = spot
         case .resizing(let index):
             guard var spot = workingSpot, spots.indices.contains(index), radiusScale > 0 else { return }
-            let center = screen(point(spot.at))
+            let center = screen(point(spot.at), map: resolvedAffine())
             let d = hypot(location.x - center.x, location.y - center.y)
             spot.radius = Float(min(max(CGFloat(d / radiusScale), CGFloat(HealToolState.minRadius)), CGFloat(HealToolState.maxRadius)))
             workingSpot = spot

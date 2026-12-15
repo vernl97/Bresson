@@ -160,6 +160,6 @@ private struct QuickLookPreviewImage: View {
 
     private var thumbImage: NSImage? {
         guard let id = thumbId else { return nil }
-        return store.thumbImages[id]
+        return store.thumbnailImage(id)
     }
 }

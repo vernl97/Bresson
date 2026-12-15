@@ -19,11 +19,9 @@ struct WelcomeRecentRollsView: View {
                             .padding(.horizontal, Spacing.s)
                             .padding(.bottom, Spacing.xs)
 
-                        ForEach(projects, id: \.dir) { project in
+                        ForEach(Array(projects.enumerated()), id: \.element.dir) { index, project in
                             WelcomeRecentRollRow(store: store, project: project)
-                                .accessibilityIdentifier(
-                                    "welcome-recent-roll-\(projects.firstIndex { $0.dir == project.dir } ?? 0)"
-                                )
+                                .accessibilityIdentifier("welcome-recent-roll-\(index)")
                         }
                     }
                     .padding(Spacing.l + Spacing.xs)
@@ -143,7 +141,7 @@ private struct WelcomeRecentRollCover: View {
 
     var body: some View {
         Group {
-            if let coverId, let image = store.thumbImages[coverId] {
+            if let coverId, let image = store.thumbnailImage(coverId) {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()

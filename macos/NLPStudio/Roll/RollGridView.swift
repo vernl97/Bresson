@@ -106,7 +106,7 @@ struct RollGridView: View {
         GeometryReader { geo in
             let cols = columnCount(for: geo.size.width)
             let allFrames = frames
-            let shownIndices = shown
+            let visibleIndices = shown.filter(allFrames.indices.contains)
             let selected = store.rollSelectedSet
             let activeIndex = store.roll?.active
             let filter = store.roll?.filter ?? "all"
@@ -115,18 +115,16 @@ struct RollGridView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     LazyVGrid(columns: gridColumns, spacing: tileSpacing) {
-                        ForEach(shownIndices, id: \.self) { index in
-                            if allFrames.indices.contains(index) {
-                                RollFrameTileView(
-                                    store: store,
-                                    index: index,
-                                    frame: allFrames[index],
-                                    isSelected: selected.contains(index),
-                                    isActive: activeIndex == index,
-                                    rollFrameCount: allFrames.count,
-                                    filter: filter
-                                )
-                            }
+                        ForEach(visibleIndices, id: \.self) { index in
+                            RollFrameTileView(
+                                store: store,
+                                index: index,
+                                frame: allFrames[index],
+                                isSelected: selected.contains(index),
+                                isActive: activeIndex == index,
+                                rollFrameCount: allFrames.count,
+                                filter: filter
+                            )
                         }
                     }
                     .padding(gridPadding)

@@ -101,7 +101,7 @@ struct InspectorContainerView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PixelmatorPillButtonStyle())
-                .disabled(!(store.editor?.can_paste_prev ?? false))
+                .disabled(!store.canPastePrev)
                 .help("Apply the settings of the frame you edited before this one")
                 .accessibilityIdentifier("inspector-copy-from-last")
                 hairline
@@ -299,7 +299,7 @@ struct InspectorContainerView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(PixelmatorPillButtonStyle())
-            .disabled(!(store.editor?.can_reset ?? false))
+            .disabled(!store.canReset)
             .help("Reset all edits to the defaults (Undo brings them back)")
             .accessibilityIdentifier("inspector-reset-all")
         }

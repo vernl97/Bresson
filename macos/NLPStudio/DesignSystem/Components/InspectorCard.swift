@@ -12,7 +12,7 @@ struct InspectorCard<Content: View>: View {
     var verticalPadding: CGFloat = Spacing.m
 
     @State private var internalCollapsed = false
-    private let contentBuilder: () -> Content
+    private let content: Content
 
     init(
         title: String,
@@ -25,7 +25,7 @@ struct InspectorCard<Content: View>: View {
         accessibilityIdentifier: String? = nil,
         horizontalPadding: CGFloat = Spacing.m,
         verticalPadding: CGFloat = Spacing.m,
-        @ViewBuilder content: @escaping () -> Content
+        @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.isModified = isModified
@@ -37,7 +37,7 @@ struct InspectorCard<Content: View>: View {
         self.horizontalPadding = horizontalPadding
         self.verticalPadding = verticalPadding
         _internalCollapsed = State(initialValue: startsCollapsed)
-        contentBuilder = content
+        self.content = content()
     }
 
     private var effectiveCollapsed: Binding<Bool> {
@@ -55,7 +55,7 @@ struct InspectorCard<Content: View>: View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             header
             if isBodyVisible {
-                contentBuilder()
+                content
                     .transition(.opacity)
             }
         }

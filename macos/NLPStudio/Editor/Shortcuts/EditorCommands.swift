@@ -23,9 +23,8 @@ struct EditorCommands: Commands {
 private extension EditorStore {
     var anyModalOpen: Bool {
         showFilmSheet || showShortcutsSheet
-            || roll?.convert_dialog != nil
-            || roll?.export_targets != nil
-            || roll?.exposure_prompt != nil
+            || convertDialogOpen || exportDialogOpen
+            || exposurePrompt != nil
     }
 }
 
@@ -38,7 +37,7 @@ private struct EditorFileCommands: Commands {
                 .keyboardShortcut("o", modifiers: .command)
             Button("Export…") { store.openExportDialog() }
                 .keyboardShortcut("e", modifiers: .command)
-                .disabled(store.editor == nil && (store.roll?.frames.isEmpty ?? true))
+                .disabled(!store.hasOpenFrame && !store.hasRollFrames)
         }
     }
 }
@@ -89,22 +88,23 @@ private struct EditorToolbarCommands: Commands {
     @Bindable var store: EditorStore
 
     var body: some Commands {
+        let selectedInRoll = !(store.roll?.selected.isEmpty ?? true)
         CommandGroup(after: .toolbar) {
             Button("Rotate Left") {
                 if store.hasOpenFrame { store.rotate(clockwise: false) }
                 else { store.rotateSelection(clockwise: false) }
             }
             .keyboardShortcut("[", modifiers: .command)
-            .disabled((!store.hasOpenFrame && (store.roll?.selected.isEmpty ?? true)) || store.anyModalOpen)
+            .disabled((!store.hasOpenFrame && !selectedInRoll) || store.anyModalOpen)
             Button("Rotate Right") {
                 if store.hasOpenFrame { store.rotate(clockwise: true) }
                 else { store.rotateSelection(clockwise: true) }
             }
             .keyboardShortcut("]", modifiers: .command)
-            .disabled((!store.hasOpenFrame && (store.roll?.selected.isEmpty ?? true)) || store.anyModalOpen)
+            .disabled((!store.hasOpenFrame && !selectedInRoll) || store.anyModalOpen)
             Button("Flip Horizontally") { store.flipHorizontal() }
                 .keyboardShortcut("h", modifiers: [])
-                .disabled(store.editor == nil || store.anyModalOpen)
+                .disabled(!store.hasOpenFrame || store.anyModalOpen)
             Divider()
             Button("Before / After") { store.toggleBefore() }
                 .keyboardShortcut("b", modifiers: [])
@@ -204,9 +204,8 @@ final class EditorKeyHandler {
     private func isModalOpen(store: EditorStore) -> Bool {
         NSApp.keyWindow?.isSheet == true
             || store.showFilmSheet || store.showShortcutsSheet
-            || store.roll?.convert_dialog != nil
-            || store.roll?.export_targets != nil
-            || store.roll?.exposure_prompt != nil
+            || store.convertDialogOpen || store.exportDialogOpen
+            || store.exposurePrompt != nil
     }
 
     private func handle(_ event: NSEvent, store: EditorStore) -> NSEvent? {

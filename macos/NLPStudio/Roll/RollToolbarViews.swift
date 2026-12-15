@@ -55,13 +55,7 @@ struct RollSizeSliderPill: View {
             }
             .buttonStyle(.plain)
 
-            Slider(
-                value: Binding(
-                    get: { store.thumbSize },
-                    set: { store.setThumbSize($0) }
-                ),
-                in: 110...340
-            )
+            Slider(value: $store.thumbSize, in: 110...340)
             .controlSize(.small)
             .tint(EditorColor.accent)
             .frame(width: EditorMetrics.zoomSliderWidth)

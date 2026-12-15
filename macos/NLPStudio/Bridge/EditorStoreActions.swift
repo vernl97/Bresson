@@ -1,6 +1,47 @@
 import AppKit
 import Foundation
 
+private struct PreviewEditAction: Encodable {
+    var kind = "preview_edit"
+    var index: Int
+    var settings: WireSettings
+}
+
+private struct CommitEditAction: Encodable {
+    var kind = "commit_edit"
+    var index: Int
+    var settings: WireSettings
+}
+
+private struct PasteEditToAction: Encodable {
+    var kind = "paste_edit_to"
+    var indices: [Int]
+    var settings: WireSettings
+}
+
+private struct ConfirmConvertDialogAction: Encodable {
+    var kind = "confirm_convert_dialog"
+    var dialog: WireConvertDialog
+}
+
+private struct ConfirmExportAction: Encodable {
+    var kind = "confirm_export"
+    var targets: [Int]
+    var settings: WireExportSettings
+}
+
+private struct UpdateExportDefaultsAction: Encodable {
+    var kind = "update_export_defaults"
+    var settings: WireExportSettings
+    var presets: [WireExportPreset]
+}
+
+private struct UpdateFrameMetadataAction: Encodable {
+    var kind = "update_frame_metadata"
+    var index: Int
+    var metadata: WireFilmMetadata
+}
+
 extension EditorStore {
     // MARK: Open / navigation
 
@@ -125,7 +166,7 @@ extension EditorStore {
         guard s != settings else { return }
         settings = s
         isDraggingEdit = true
-        send("preview_edit", ["index": idx, "settings": settingsDict(s)])
+        sendAction(PreviewEditAction(index: idx, settings: s))
         noteEdited()
     }
 
@@ -135,7 +176,7 @@ extension EditorStore {
         mutate(&s)
         guard s != settings else { return }
         settings = s
-        send("commit_edit", ["index": idx, "settings": settingsDict(s)])
+        sendAction(CommitEditAction(index: idx, settings: s))
         isEditTransactionActive = false
         isDraggingEdit = false
         noteEdited()
@@ -143,7 +184,7 @@ extension EditorStore {
 
     func commitCurrentSettings() {
         guard let idx = activeIndex else { return }
-        send("commit_edit", ["index": idx, "settings": settingsDict(settings)])
+        sendAction(CommitEditAction(index: idx, settings: settings))
         isEditTransactionActive = false
         isDraggingEdit = false
         noteEdited()
@@ -173,7 +214,7 @@ extension EditorStore {
         let candidate = previousEditSettings
             ?? (lastEditedPath != frame.path ? lastEditedSettings : nil)
         guard let candidate else { return }
-        send("paste_edit_to", ["indices": [idx], "settings": settingsDict(candidate)])
+        sendAction(PasteEditToAction(indices: [idx], settings: candidate))
     }
 
     func copySettings() {
@@ -279,8 +320,7 @@ extension EditorStore {
     }
 
     func confirmConvertDialog(_ dialog: WireConvertDialog) {
-        guard let dict = bridge.jsonObject(dialog) else { return }
-        send("confirm_convert_dialog", ["dialog": dict])
+        sendAction(ConfirmConvertDialogAction(dialog: dialog))
     }
 
     func dismissConvertDialog() {
@@ -306,6 +346,17 @@ extension EditorStore {
 
     // MARK: Export
 
+    /// Non-allocating emptiness check matching `exportTargets()`.
+    var hasExportTargets: Bool {
+        if let targets = roll?.export_targets { return !targets.isEmpty }
+        if editor?.index != nil { return true }
+        if let selected = roll?.selected, !selected.isEmpty { return true }
+        guard let roll else { return false }
+        return roll.shown.contains { idx in
+            !roll.frames.indices.contains(idx) || roll.frames[idx].flag != .reject
+        }
+    }
+
     func exportTargets() -> [Int] {
         if let targets = roll?.export_targets { return targets }
         if let idx = editor?.index { return [idx] }
@@ -322,8 +373,7 @@ extension EditorStore {
     }
 
     func confirmExport(_ settings: WireExportSettings) {
-        guard let dict = bridge.jsonObject(settings) else { return }
-        send("confirm_export", ["targets": exportTargets(), "settings": dict])
+        sendAction(ConfirmExportAction(targets: exportTargets(), settings: settings))
     }
 
     func dismissExportDialog() {
@@ -331,11 +381,7 @@ extension EditorStore {
     }
 
     func updateExportDefaults(_ settings: WireExportSettings, presets: [WireExportPreset]) {
-        guard let dict = bridge.jsonObject(settings) else { return }
-        send("update_export_defaults", [
-            "settings": dict,
-            "presets": presets.map { ["name": $0.name, "export": bridge.jsonObject($0.export) ?? [:]] },
-        ])
+        sendAction(UpdateExportDefaultsAction(settings: settings, presets: presets))
     }
 
     func exportPreviewName(for settings: WireExportSettings) -> (fileName: String, outputDir: String)? {
@@ -346,8 +392,8 @@ extension EditorStore {
     // MARK: Film metadata / roll
 
     func updateMetadata(_ meta: WireFilmMetadata) {
-        guard let idx = activeIndex, let dict = bridge.jsonObject(meta) else { return }
-        send("update_frame_metadata", ["index": idx, "metadata": dict])
+        guard let idx = activeIndex else { return }
+        sendAction(UpdateFrameMetadataAction(index: idx, metadata: meta))
     }
 
     func applyMetadataToRoll() {

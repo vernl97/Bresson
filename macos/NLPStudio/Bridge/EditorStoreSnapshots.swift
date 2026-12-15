@@ -9,10 +9,15 @@ extension EditorStore {
     func refreshSnapshots() {
         let previousIndex = editor?.index
         let previousFrame = editor?.frame
+        var rollChanged = false
+        var editorChanged = false
         let rollRevision = bridge.sessionRevision()
         if roll == nil || rollRevision == nil || rollRevision != lastRollSnapshotRevision {
             if let snap = bridge.rollSnapshot() {
-                if snap != roll { roll = snap }
+                if snap != roll {
+                    roll = snap
+                    rollChanged = true
+                }
                 lastRollSnapshotRevision = rollRevision ?? snap.revision
             }
         }
@@ -22,7 +27,10 @@ extension EditorStore {
                 && editorStamp == lastEditorSnapshotStamp
             if !canReuseEditor {
                 let snap = bridge.editorSnapshot()
-                if snap != editor { editor = snap }
+                if snap != editor {
+                    editor = snap
+                    editorChanged = true
+                }
                 if let snap {
                     lastEditorSnapshotStamp = editorStamp
                         ?? SessionSnapshotStamp(revision: snap.revision, previewEpoch: 0)
@@ -35,12 +43,89 @@ extension EditorStore {
                 }
             }
         } else {
-            if editor != nil { editor = nil }
+            if editor != nil {
+                editor = nil
+                editorChanged = true
+            }
             lastEditorSnapshotStamp = nil
         }
+        if rollChanged || editorChanged { refreshDerivedState() }
         syncToastsFromRoll()
         loadThumbnailImages()
         clampHealSelection()
+    }
+
+    /// Recompute stored derived snapshot state. Only assigns properties whose
+    /// value actually changed so equal snapshot refreshes do not invalidate
+    /// observers.
+    func refreshDerivedState() {
+        let currentRoll = roll
+        let currentEditor = editor
+        let newHasRollFrames = !(currentRoll?.frames.isEmpty ?? true)
+        let newHasOpenRoll = currentRoll?.folder != nil || newHasRollFrames
+        let newHasOpenFrame = currentEditor != nil
+        let newIsConverted = currentEditor?.frame.converted ?? false
+        let newAnalysisStale = currentEditor?.analysis_stale ?? false
+        var newModifiedSections = Set<String>()
+        if let sections = currentEditor?.sections {
+            for section in sections where section.modified {
+                newModifiedSections.insert(Self.normalizeSection(section.section))
+            }
+        }
+        let newCanPastePrev = currentEditor?.can_paste_prev ?? false
+        let newCanReset = currentEditor?.can_reset ?? false
+        let newIsLoading = currentEditor?.editor_loading ?? false
+        let newLoadError = currentEditor?.editor_error
+        let newConvertDialogOpen = currentRoll?.convert_dialog != nil
+        let newExportDialogOpen = currentRoll?.export_targets != nil
+        let newExposurePrompt = currentRoll?.exposure_prompt
+        let newFullSize = currentEditor?.full_size
+
+        let newFrameTitle: String
+        if let currentEditor {
+            newFrameTitle = currentEditor.frame.name
+        } else if newHasOpenRoll {
+            newFrameTitle = currentRoll?.roll_name ?? "Roll"
+        } else if let currentRoll, let idx = currentRoll.active,
+                  currentRoll.frames.indices.contains(idx) {
+            newFrameTitle = currentRoll.frames[idx].name
+        } else {
+            newFrameTitle = "No image"
+        }
+
+        let newFrameSubtitle: String
+        if currentEditor == nil, newHasOpenRoll {
+            let count = currentRoll?.frames.count ?? 0
+            let frames = count == 1 ? "1 frame" : "\(count) frames"
+            let stock = (currentRoll?.roll_info?.metadata.film_stock ?? "")
+                .trimmingCharacters(in: .whitespaces)
+            newFrameSubtitle = stock.isEmpty ? frames : "\(stock) · \(frames)"
+        } else {
+            var parts: [String] = []
+            if let currentRoll, currentRoll.frames.count > 1,
+               let idx = currentEditor?.index ?? currentRoll.active {
+                parts.append(String(format: "%02d / %d", idx + 1, currentRoll.frames.count))
+            }
+            if let rollName = currentRoll?.roll_name { parts.append(rollName) }
+            newFrameSubtitle = parts.joined(separator: " · ")
+        }
+
+        if hasRollFrames != newHasRollFrames { hasRollFrames = newHasRollFrames }
+        if hasOpenRoll != newHasOpenRoll { hasOpenRoll = newHasOpenRoll }
+        if hasOpenFrame != newHasOpenFrame { hasOpenFrame = newHasOpenFrame }
+        if isConverted != newIsConverted { isConverted = newIsConverted }
+        if analysisStale != newAnalysisStale { analysisStale = newAnalysisStale }
+        if modifiedSections != newModifiedSections { modifiedSections = newModifiedSections }
+        if canPastePrev != newCanPastePrev { canPastePrev = newCanPastePrev }
+        if canReset != newCanReset { canReset = newCanReset }
+        if isLoading != newIsLoading { isLoading = newIsLoading }
+        if loadError != newLoadError { loadError = newLoadError }
+        if convertDialogOpen != newConvertDialogOpen { convertDialogOpen = newConvertDialogOpen }
+        if exportDialogOpen != newExportDialogOpen { exportDialogOpen = newExportDialogOpen }
+        if exposurePrompt != newExposurePrompt { exposurePrompt = newExposurePrompt }
+        if fullSize != newFullSize { fullSize = newFullSize }
+        if frameTitle != newFrameTitle { frameTitle = newFrameTitle }
+        if frameSubtitle != newFrameSubtitle { frameSubtitle = newFrameSubtitle }
     }
 
     func handleFrameChange(from previous: WireFrameSummary?, to snap: WireEditorSnapshot) {
@@ -52,9 +137,11 @@ extension EditorStore {
         cropState = cropStateFromSettings(snap.frame.settings)
         cropState.gridMode = grid
         healState.selectedIndex = nil
-        burnState.pendingStroke = nil
+        pendingBurnStroke = nil
         pickingFilmBase = false
         readoutText = nil
+        lastReadoutKey = nil
+        lastReadoutStamp = nil
         if activeTool == .crop || activeTool == .whiteBalance {
             activeTool = .adjust
         }
@@ -115,17 +202,16 @@ extension EditorStore {
         for project in roll?.projects ?? [] {
             live.formUnion(project.cover_ids)
         }
-        // Covers render into thumbImages too; keep everything the roll
+        // Covers render into thumbnail boxes too; keep everything the roll
         // snapshot still references and drop the rest. Thumbnails are
         // converted lazily by the views that need them (`requestThumbnail`),
-        // never eagerly for every frame in the roll. Only touch the
-        // observable dictionary when the live set actually changed.
-        let stale = thumbImages.keys.filter { !live.contains($0) }
+        // never eagerly for every frame in the roll. Create nil boxes for
+        // every live id before views read them so observation can track the
+        // individual box's `image`.
+        if live == lastThumbnailLiveIds { return }
+        lastThumbnailLiveIds = live
         requestedThumbnailIds.formIntersection(live)
-        guard !stale.isEmpty else { return }
-        var updated = thumbImages
-        for id in stale { updated.removeValue(forKey: id) }
-        thumbImages = updated
+        syncThumbnailBoxes(live: live)
     }
 
     // MARK: Preview
@@ -145,7 +231,7 @@ extension EditorStore {
             s.flip_h = cropState.flipH
             changed = true
         }
-        if let stroke = burnState.pendingStroke {
+        if let stroke = pendingBurnStroke {
             s.burn.append(stroke)
             changed = true
         }
@@ -214,9 +300,11 @@ extension EditorStore {
                 metalOverlay = bridge.getImageRgba(id: clipId)
             }
         } else if activeTool == .burn, burnState.showOverlay {
-            metalOverlay = bridge.burnOverlayImage()
+            let result = bridge.burnOverlayImage(changingFrom: metalOverlay)
+            if result.changed { metalOverlay = result.image }
         } else if activeTool == .heal, healState.visualizeSpots {
-            metalOverlay = bridge.visualizeSpotsImage(level: healState.visualizeLevel)
+            let result = bridge.visualizeSpotsImage(level: healState.visualizeLevel, changingFrom: metalOverlay)
+            if result.changed { metalOverlay = result.image }
         } else {
             metalOverlay = nil
         }
@@ -227,7 +315,10 @@ extension EditorStore {
         let stamp = bridge.snapshotStamp()
         if editor == nil || stamp == nil || stamp != lastEditorSnapshotStamp {
             if let updated = bridge.editorSnapshot() {
-                if updated != editor { editor = updated }
+                if updated != editor {
+                    editor = updated
+                    refreshDerivedState()
+                }
                 lastEditorSnapshotStamp = stamp
                     ?? SessionSnapshotStamp(revision: updated.revision, previewEpoch: 0)
             }

@@ -6,6 +6,7 @@ import SwiftUI
 struct PixelmatorPicker<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [(value: Value, label: String)]
+    let labels: [String]
     var accessibilityLabel: String?
     var accessibilityIdentifier: String?
 
@@ -19,6 +20,7 @@ struct PixelmatorPicker<Value: Hashable>: View {
     ) {
         _selection = selection
         self.options = options
+        self.labels = options.map(\.label)
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
     }
@@ -28,10 +30,11 @@ struct PixelmatorPicker<Value: Hashable>: View {
     }
 
     var body: some View {
+        let index = selectedIndex
         FullWidthPopUpButton(
-            titles: options.map(\.label),
+            titles: labels,
             selectedIndex: Binding(
-                get: { selectedIndex },
+                get: { index },
                 set: { idx in
                     if options.indices.contains(idx) {
                         selection = options[idx].value
@@ -42,7 +45,7 @@ struct PixelmatorPicker<Value: Hashable>: View {
         )
         .frame(maxWidth: .infinity)
         .frame(height: EditorMetrics.controlHeight)
-        .accessibilityLabel(accessibilityLabel ?? (options.indices.contains(selectedIndex) ? options[selectedIndex].label : ""))
+        .accessibilityLabel(accessibilityLabel ?? (options.indices.contains(index) ? options[index].label : ""))
         .accessibilityIdentifier(accessibilityIdentifier ?? "pixelmator-picker")
     }
 }
@@ -133,6 +136,7 @@ extension PixelmatorPicker where Value == String {
 struct PixelmatorSegmentedControl<Value: Hashable>: View {
     @Binding var selection: Value
     let segments: [(value: Value, label: String)]
+    let labels: [String]
     var accessibilityLabel: String?
     var accessibilityIdentifier: String?
 
@@ -146,6 +150,7 @@ struct PixelmatorSegmentedControl<Value: Hashable>: View {
     ) {
         _selection = selection
         self.segments = segments
+        self.labels = segments.map(\.label)
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
     }
@@ -155,10 +160,11 @@ struct PixelmatorSegmentedControl<Value: Hashable>: View {
     }
 
     var body: some View {
+        let index = selectedIndex
         FullWidthSegmentedControl(
-            labels: segments.map(\.label),
+            labels: labels,
             selectedIndex: Binding(
-                get: { selectedIndex },
+                get: { index },
                 set: { idx in
                     if segments.indices.contains(idx) {
                         selection = segments[idx].value

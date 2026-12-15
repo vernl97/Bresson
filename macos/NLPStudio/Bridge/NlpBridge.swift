@@ -228,9 +228,12 @@ final class NlpBridge {
         var tables: [SIMD4<Float>] = []
         if let ptr = out.tables_ptr {
             let n = Int(out.tables_len) / 4
-            tables.reserveCapacity(n)
-            for i in 0..<n {
-                tables.append(SIMD4<Float>(ptr[i * 4], ptr[i * 4 + 1], ptr[i * 4 + 2], ptr[i * 4 + 3]))
+            if n > 0 {
+                tables = [SIMD4<Float>](unsafeUninitializedCapacity: n) { buffer, initializedCount in
+                    guard let base = buffer.baseAddress else { return }
+                    memcpy(base, ptr, n * MemoryLayout<SIMD4<Float>>.size)
+                    initializedCount = n
+                }
             }
         }
         func v4(_ a: (Float, Float, Float, Float)) -> SIMD4<Float> { SIMD4<Float>(a.0, a.1, a.2, a.3) }

@@ -64,7 +64,7 @@ private struct TopLeadingHudCluster: View {
     }
 
     private var pixelDimensions: String? {
-        if let full = store.editor?.full_size, full.count >= 2 {
+        if let full = store.fullSize, full.count >= 2 {
             return "\(full[0]) × \(full[1]) px"
         }
         if let neg = store.metalNeg { return "\(neg.width) × \(neg.height) px" }
@@ -143,7 +143,7 @@ private struct TopCenterHudPill: View {
             guard store.settings.heal.isEmpty else { return nil }
             return "Click a speck or paint over a hair to heal it · [ ] change the size · Space-drag to pan"
         case .burn:
-            guard store.settings.burn.isEmpty, store.burnState.pendingStroke == nil else { return nil }
+            guard store.settings.burn.isEmpty, store.pendingBurnStroke == nil else { return nil }
             return "Drag to dodge or burn · Alt swaps them · [ ] change the size"
         case .adjust:
             switch (store.showHighlightClipping, store.showShadowClipping) {

@@ -51,7 +51,12 @@ struct PrecisionSlider: View {
         return base + (isFineDrag ? 1 : 0)
     }
 
-    private func formatted(_ number: Double) -> String { String(format: "%.\(decimalPlaces)f", number) }
+    private static let decimalFormats = ["%.0f", "%.1f", "%.2f", "%.3f", "%.4f"]
+
+    private func formatted(_ number: Double) -> String {
+        let places = min(max(decimalPlaces, 0), Self.decimalFormats.count - 1)
+        return String(format: Self.decimalFormats[places], number)
+    }
     private var displayText: String { formatted(value) + (unit ?? "") }
     private var effectiveStep: Double { let raw = isFineDrag ? step / 10 : step; return raw > 0 ? raw : 1 }
     private func snapped(_ number: Double, step: Double) -> Double {
@@ -123,18 +128,19 @@ struct PrecisionSlider: View {
     }
 
     var body: some View {
+        let text = displayText
         VStack(alignment: .leading, spacing: Spacing.xxs) {
             HStack(alignment: .center, spacing: Spacing.xs) {
                 labelRow
                 Spacer(minLength: Spacing.s)
-                readout
+                readout(text)
             }
             track
         }
         .opacity(isEnabled ? 1 : EditorMetrics.disabledOpacity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
-        .accessibilityValue(displayText)
+        .accessibilityValue(text)
         .accessibilityIdentifier(accessibilityIdentifier ?? "\(title)-slider")
     }
 
@@ -166,7 +172,7 @@ struct PrecisionSlider: View {
     }
 
     @ViewBuilder
-    private var readout: some View {
+    private func readout(_ displayText: String) -> some View {
         Group {
             if isEditing {
                 TextField("", text: $editingText)

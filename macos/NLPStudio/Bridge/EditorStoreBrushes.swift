@@ -65,18 +65,18 @@ extension EditorStore {
     // MARK: Burn
 
     func burnUpdatePending(_ stroke: WireBurnStroke?) {
-        guard burnState.pendingStroke != stroke else { return }
-        burnState.pendingStroke = stroke
+        if pendingBurnStroke == nil, stroke == nil { return }
+        pendingBurnStroke = stroke
         refreshPreviewIfNeeded(force: true)
     }
 
     func burnCommitStroke(_ stroke: WireBurnStroke) {
-        burnState.pendingStroke = nil
+        pendingBurnStroke = nil
         commitSettings { $0.burn.append(stroke) }
     }
 
     func burnResetAll() {
-        if burnState.pendingStroke != nil { burnState.pendingStroke = nil }
+        if pendingBurnStroke != nil { pendingBurnStroke = nil }
         guard !settings.burn.isEmpty else { return }
         commitSettings { $0.burn.removeAll() }
     }
@@ -116,12 +116,47 @@ extension EditorStore {
         canvasToScreen(uv: [Float(uv.x), Float(uv.y)], imageRect: imageRect) ?? uv
     }
 
+    /// Quantize the cursor position to a preview pixel bucket so repeated
+    /// moves within one pixel skip the readout FFI call.
+    private func readoutKey(u: Float, v: Float) -> Int {
+        let size = editor?.preview_size
+        let width: Int
+        let height: Int
+        if let size, size.count >= 2, size[0] >= 2, size[1] >= 2 {
+            width = size[0]
+            height = size[1]
+        } else {
+            width = 1024
+            height = 1024
+        }
+        let w = min(max(width, 2), 0x7FFF)
+        let h = min(max(height, 2), 0x7FFF)
+        let fx = min(max(u, 0), 1)
+        let fy = min(max(v, 0), 1)
+        let px = min(Int(fx * Float(w)), w - 1)
+        let py = min(Int(fy * Float(h)), h - 1)
+        return (w << 45) | (h << 30) | (px << 15) | py
+    }
+
     func updateReadout(u: Float, v: Float) {
-        let next = bridge.readout(u: u, v: v)?.text
-        if readoutText != next { readoutText = next }
+        let key = readoutKey(u: u, v: v)
+        let stamp = bridge.snapshotStamp()
+        if key == lastReadoutKey && stamp == lastReadoutStamp { return }
+        if let readout = bridge.readout(u: u, v: v) {
+            let next = readout.text
+            if readoutText != next { readoutText = next }
+            lastReadoutKey = key
+            lastReadoutStamp = stamp
+        } else {
+            if readoutText != nil { readoutText = nil }
+            lastReadoutKey = nil
+            lastReadoutStamp = nil
+        }
     }
 
     func clearReadout() {
+        lastReadoutKey = nil
+        lastReadoutStamp = nil
         if readoutText != nil { readoutText = nil }
     }
 
@@ -177,7 +212,7 @@ extension EditorStore {
 
     /// No-argument commit of the stroke being painted (BurnOverlayView).
     func burnCommitStroke() {
-        guard let stroke = burnState.pendingStroke else { return }
+        guard let stroke = pendingBurnStroke else { return }
         burnCommitStroke(stroke)
     }
 
@@ -192,10 +227,4 @@ extension EditorStore {
         pickingFilmBase = true
         handleEyedropperClick(u: Float(uv.x), v: Float(uv.y))
     }
-
-    /// Editor source still loading (EditorCanvasView content state).
-    var isLoading: Bool { editor?.editor_loading ?? false }
-
-    /// Editor source load failure, when any (EditorCanvasView).
-    var loadError: String? { editor?.editor_error }
 }

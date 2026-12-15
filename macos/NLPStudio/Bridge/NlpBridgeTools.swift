@@ -76,6 +76,26 @@ extension NlpBridge {
         return rgbaInput(out)
     }
 
+    func burnOverlayImage(changingFrom current: MetalRgbaOverlayInput?)
+        -> (image: MetalRgbaOverlayInput?, changed: Bool) {
+        guard let handle else { return (nil, current != nil) }
+        var out = NlpRgbaImageView()
+        guard nlp_get_burn_overlay_image(handle, &out),
+              out.ptr != nil, out.width > 0, out.height > 0 else { return (nil, current != nil) }
+        if out.id == current?.id { return (current, false) }
+        return (rgbaInput(out), true)
+    }
+
+    func visualizeSpotsImage(level: Float, changingFrom current: MetalRgbaOverlayInput?)
+        -> (image: MetalRgbaOverlayInput?, changed: Bool) {
+        guard let handle else { return (nil, current != nil) }
+        var out = NlpRgbaImageView()
+        guard nlp_get_visualize_spots_image(handle, level, &out),
+              out.ptr != nil, out.width > 0, out.height > 0 else { return (nil, current != nil) }
+        if out.id == current?.id { return (current, false) }
+        return (rgbaInput(out), true)
+    }
+
     @discardableResult
     func writeSynthNegative(path: String, ev: Double) -> Bool {
         path.withCString { nlp_write_synth_negative($0, ev) }

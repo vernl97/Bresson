@@ -3,6 +3,13 @@ import Foundation
 import Observation
 import SwiftUI
 
+/// Observable box for one thumbnail so views observe only the image they
+/// display instead of the whole thumbnail dictionary.
+@Observable
+final class ThumbnailBox {
+    var image: NSImage? = nil
+}
+
 /// `@MainActor` editor state: owns the FFI bridge, mirrors the latest
 /// roll/editor snapshots, and translates UI intents into session
 /// `Action` JSON (src/session/action.rs). `settings` is the live-edited
@@ -14,6 +21,31 @@ final class EditorStore {
     var editor: WireEditorSnapshot?
     var presets: WirePresetsCatalog = WirePresetsCatalog()
     var settings: WireSettings = WireSettings.defaultSettings
+
+    // Derived snapshot state (refreshed by `refreshDerivedState()` in
+    // EditorStoreSnapshots.swift). Stored so reassigning unrelated parts of
+    // `editor`/`roll` does not invalidate every observer; values are only
+    // written when they actually change.
+    var hasOpenFrame = false
+    var hasOpenRoll = false
+    var hasRollFrames = false
+    var isConverted = false
+    var analysisStale = false
+    var modifiedSections: Set<String> = []
+    var canPastePrev = false
+    var canReset = false
+    var isLoading = false
+    var loadError: String? = nil
+    var frameTitle: String = "No image"
+    var frameSubtitle: String = ""
+    var convertDialogOpen = false
+    var exportDialogOpen = false
+    var exposurePrompt: WireExposurePrompt? = nil
+    var fullSize: [Int]? = nil
+
+    /// Uncommitted burn stroke being painted (kept out of `BurnToolState`
+    /// so brush slider changes don't copy/invalidate a long stroke).
+    var pendingBurnStroke: WireBurnStroke? = nil
 
     var activeTool: EditorTool = .adjust
     var pickingFilmBase: Bool = false
@@ -52,7 +84,7 @@ final class EditorStore {
     var lastImageRect: CGRect = .zero
     var readoutText: String? = nil
     /// Last cursor position over the image, normalised (canvas tracking).
-    var cursorUV: CGPoint? = nil
+    @ObservationIgnored var cursorUV: CGPoint? = nil
 
     var metalNeg: MetalNegInput?
     var metalView: MetalViewInput?
@@ -63,7 +95,11 @@ final class EditorStore {
     /// CPU fallback when no GPU buffers are installed (parity renders).
     var cpuPreviewImage: NSImage?
 
-    var thumbImages: [UInt64: NSImage] = [:]
+    @ObservationIgnored private var thumbnailBoxes: [UInt64: ThumbnailBox] = [:]
+    /// Compatibility view for tests: only ids whose image has loaded.
+    var thumbImages: [UInt64: NSImage] {
+        thumbnailBoxes.compactMapValues(\.image)
+    }
     var toastItems: [ToastItem] = []
 
     let bridge: NlpBridge
@@ -88,6 +124,10 @@ final class EditorStore {
     /// filmstrip, Quick Look, welcome covers). Off-screen thumbnails stay in
     /// the Rust registry until their view asks for them.
     @ObservationIgnored var requestedThumbnailIds: Set<UInt64> = []
+    /// Pixel-quantized cursor bucket of the last readout FFI call.
+    @ObservationIgnored var lastReadoutKey: Int? = nil
+    @ObservationIgnored var lastReadoutStamp: SessionSnapshotStamp? = nil
+    @ObservationIgnored var lastThumbnailLiveIds: Set<UInt64>? = nil
 
     init(openPath: String? = nil, configDir: String? = nil) {
         bridge = NlpBridge(configDir: configDir, openPath: openPath)
@@ -103,41 +143,12 @@ final class EditorStore {
 
     // MARK: Convenience computed properties
 
-    var hasOpenFrame: Bool { editor != nil }
-    var hasOpenRoll: Bool { roll?.folder != nil || !(roll?.frames.isEmpty ?? true) }
     var activeIndex: Int? { editor?.index ?? roll?.active }
     /// Non-optional index for views that assume an open frame.
     var currentIndex: Int { activeIndex ?? 0 }
-    var isConverted: Bool { editor?.frame.converted ?? false }
-    var analysisStale: Bool { editor?.analysis_stale ?? false }
-
-    var frameTitle: String {
-        if let editor { return editor.frame.name }
-        if hasOpenRoll { return rollName ?? "Roll" }
-        if let idx = roll?.active, roll!.frames.indices.contains(idx) {
-            return roll!.frames[idx].name
-        }
-        return "No image"
-    }
 
     var fileName: String { editor?.frame.name ?? "" }
     var rollName: String? { roll?.roll_name }
-
-    var frameSubtitle: String {
-        if editor == nil, hasOpenRoll {
-            let count = roll?.frames.count ?? 0
-            let frames = count == 1 ? "1 frame" : "\(count) frames"
-            let stock = (roll?.roll_info?.metadata.film_stock ?? "")
-                .trimmingCharacters(in: .whitespaces)
-            return stock.isEmpty ? frames : "\(stock) · \(frames)"
-        }
-        var parts: [String] = []
-        if let roll, roll.frames.count > 1, let idx = activeIndex {
-            parts.append(String(format: "%02d / %d", idx + 1, roll.frames.count))
-        }
-        if let rollName { parts.append(rollName) }
-        return parts.joined(separator: " · ")
-    }
 
     var filmStockLabel: String {
         let own = editor?.frame.metadata.film_stock.trimmingCharacters(in: .whitespaces)
@@ -171,8 +182,7 @@ final class EditorStore {
     }
 
     func sectionModified(_ section: String) -> Bool {
-        let key = Self.normalizeSection(section)
-        return editor?.sections.first { $0.section == key }?.modified ?? false
+        modifiedSections.contains(Self.normalizeSection(section))
     }
 
     /// Alias used by the toolbar (`$store.showShortcuts`).
@@ -199,11 +209,11 @@ final class EditorStore {
         set { commitSettings { $0.burn = newValue } }
     }
 
-    /// The stroke being painted (mirrors `burnState.pendingStroke`).
+    /// The stroke being painted (mirrors `pendingBurnStroke`).
     var burnPendingStroke: WireBurnStroke? {
-        get { burnState.pendingStroke }
+        get { pendingBurnStroke }
         set {
-            burnState.pendingStroke = newValue
+            pendingBurnStroke = newValue
             refreshPreviewIfNeeded(force: true)
         }
     }
@@ -249,8 +259,9 @@ final class EditorStore {
         send(action)
     }
 
-    func settingsDict(_ value: WireSettings) -> [String: Any] {
-        bridge.jsonObject(value) ?? [:]
+    func sendAction<T: Encodable>(_ action: T) {
+        guard bridge.dispatch(action) else { return }
+        settleAfterDispatch()
     }
 
     /// Record the open frame's settings for a later "copy from last".
@@ -291,11 +302,11 @@ final class EditorStore {
                 break // snapshot + preview refresh below covers these
             case "editor_closed":
                 if event.reset == true {
-                    if !thumbImages.isEmpty { thumbImages.removeAll() }
+                    clearThumbnails()
                     if cpuPreviewImageId != nil { cpuPreviewImageId = nil }
                 }
             case "clear_all_frame_textures":
-                if !thumbImages.isEmpty { thumbImages.removeAll() }
+                clearThumbnails()
                 if cpuPreviewImageId != nil { cpuPreviewImageId = nil }
             case "clear_all_roll_covers":
                 break // pruned by loadThumbnailImages against live ids
@@ -307,22 +318,48 @@ final class EditorStore {
         }
     }
 
+    /// Thumbnail image for `id`. Reading this observes only that id's box,
+    /// so other thumbnails loading/clearing cannot invalidate the view.
+    func thumbnailImage(_ id: UInt64) -> NSImage? {
+        thumbnailBoxes[id]?.image
+    }
+
+    /// Clear every loaded thumbnail (firing each visible tile) and drop the
+    /// boxes; `loadThumbnailImages()` recreates nil boxes for live ids.
+    func clearThumbnails() {
+        for box in thumbnailBoxes.values { box.image = nil }
+        thumbnailBoxes.removeAll()
+        lastThumbnailLiveIds = nil
+    }
+
+    /// Keep one box per live thumbnail id (nil boxes included) and drop
+    /// boxes for ids the snapshots no longer reference.
+    func syncThumbnailBoxes(live: Set<UInt64>) {
+        let stale = thumbnailBoxes.keys.filter { !live.contains($0) }
+        for id in stale {
+            thumbnailBoxes[id]?.image = nil
+            thumbnailBoxes.removeValue(forKey: id)
+        }
+        for id in live where thumbnailBoxes[id] == nil {
+            thumbnailBoxes[id] = ThumbnailBox()
+        }
+    }
+
     /// Insert thumbnails for ids views actually need. Background render
     /// events pass `requestedOnly: true` so off-screen frames are not copied
     /// into AppKit images on the main thread.
     func insertThumbnails(_ ids: [UInt64], requestedOnly: Bool = true) {
-        var additions: [UInt64: NSImage] = [:]
-        for id in ids where (!requestedOnly || requestedThumbnailIds.contains(id))
-            && thumbImages[id] == nil && additions[id] == nil
-        {
-            if let image = bridge.getImageRgbCGImage(id: id) {
-                additions[id] = image
-            }
+        var seen: Set<UInt64> = []
+        for id in ids {
+            guard (!requestedOnly || requestedThumbnailIds.contains(id)),
+                  !seen.contains(id),
+                  thumbnailBoxes[id]?.image == nil else { continue }
+            seen.insert(id)
+            guard let image = bridge.getImageRgbCGImage(id: id) else { continue }
+            let box = thumbnailBoxes[id] ?? ThumbnailBox()
+            if thumbnailBoxes[id] == nil { thumbnailBoxes[id] = box }
+            box.image = image
         }
-        guard !additions.isEmpty else { return }
-        var updated = thumbImages
-        for (id, image) in additions { updated[id] = image }
-        thumbImages = updated
     }
 
     func requestThumbnail(_ id: UInt64) {

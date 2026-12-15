@@ -7,6 +7,14 @@ import SwiftUI
 /// it, exactly like the reference.
 struct CropToolCardView: View {
     @Bindable var store: EditorStore
+    @State private var aspectOptions: [(value: String, label: String)]
+
+    init(store: EditorStore) {
+        _store = Bindable(wrappedValue: store)
+        _aspectOptions = State(initialValue: store.presets.crop_aspects.map {
+            (value: $0.value, label: $0.value == "Free" ? "Custom Size" : $0.label)
+        })
+    }
 
     private var angleBinding: Binding<Double> {
         Binding(
@@ -15,13 +23,6 @@ struct CropToolCardView: View {
                 store.cropState.angle = Float($0)
             }
         )
-    }
-
-    /// `Free` is the reference's custom size.
-    private var aspectOptions: [(value: String, label: String)] {
-        store.presets.crop_aspects.map {
-            (value: $0.value, label: $0.value == "Free" ? "Custom Size" : $0.label)
-        }
     }
 
     private static let gridOptions: [(value: CropGridMode, label: String)] = [
@@ -96,6 +97,11 @@ struct CropToolCardView: View {
                 .help("Crops stay non-destructive: the scan and its sidecar keep every pixel")
         }
         .onChange(of: store.cropState.aspect) { _, _ in store.fitCropAspect() }
+        .onChange(of: store.presets.crop_aspects) { _, aspects in
+            aspectOptions = aspects.map {
+                (value: $0.value, label: $0.value == "Free" ? "Custom Size" : $0.label)
+            }
+        }
         .accessibilityIdentifier("crop-tool-card")
     }
 
@@ -104,7 +110,7 @@ struct CropToolCardView: View {
     /// Full-resolution size of the frame after its quarter turns, then
     /// straighten — mirrors Rust `straightened_size`.
     private var straightenedPixelSize: (width: Int, height: Int)? {
-        guard let full = store.editor?.full_size, full.count >= 2 else { return nil }
+        guard let full = store.fullSize, full.count >= 2 else { return nil }
         let swapped = store.cropState.rotation % 2 == 1
         let w = Double(swapped ? full[1] : full[0])
         let h = Double(swapped ? full[0] : full[1])

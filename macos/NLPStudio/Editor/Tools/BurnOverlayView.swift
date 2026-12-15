@@ -176,7 +176,7 @@ struct BurnOverlayView: View {
                 guard isPainting else { return }
                 defer { isPainting = false; strokePoints = []; lastStrokeScreen = nil }
                 // A click is a single dab: one point, committed the same way.
-                store.burnUpdatePending(makeStroke())
+                if store.pendingBurnStroke == nil { store.burnUpdatePending(makeStroke()) }
                 store.burnCommitStroke()
             }
     }

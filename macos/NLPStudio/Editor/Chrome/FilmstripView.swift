@@ -132,7 +132,7 @@ private struct FilmstripThumbnailView: View {
 
     var body: some View {
         ZStack {
-            if let thumbId, let nsImage = store.thumbImages[thumbId] {
+            if let thumbId, let nsImage = store.thumbnailImage(thumbId) {
                 Image(nsImage: nsImage)
                     .resizable()
                     .scaledToFit()

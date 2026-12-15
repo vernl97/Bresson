@@ -6,6 +6,14 @@ import SwiftUI
 /// auto modes show their result dimmed (`isAuto`).
 struct WhiteBalanceCardView: View {
     @Bindable var store: EditorStore
+    @State private var wbOptions: [(value: String, label: String)]
+
+    init(store: EditorStore) {
+        _store = Bindable(wrappedValue: store)
+        _wbOptions = State(initialValue: store.presets.wb_modes.map {
+            (value: $0.value, label: Self.label($0.label))
+        })
+    }
 
     private var isAuto: Bool {
         store.settings.wb_mode.hasPrefix("Auto")
@@ -56,7 +64,7 @@ struct WhiteBalanceCardView: View {
                             get: { store.settings.wb_mode },
                             set: { value in store.commitSettings { $0.wb_mode = value } }
                         ),
-                        options: store.presets.wb_modes.map { (value: $0.value, label: Self.label($0.label)) },
+                        options: wbOptions,
                         accessibilityLabel: "White Balance Mode",
                         accessibilityIdentifier: "white-balance-mode-picker"
                     )
@@ -99,6 +107,9 @@ struct WhiteBalanceCardView: View {
                     accessibilityIdentifier: "wb-tint-slider"
                 )
             }
+        }
+        .onChange(of: store.presets.wb_modes) { _, modes in
+            wbOptions = modes.map { (value: $0.value, label: Self.label($0.label)) }
         }
         .accessibilityIdentifier("white-balance-card")
     }

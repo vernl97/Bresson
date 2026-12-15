@@ -71,7 +71,7 @@ extension EditorStore {
             return
         }
         if activeTool == .burn {
-            burnState.pendingStroke = nil
+            pendingBurnStroke = nil
         }
         activeTool = .adjust
         clearReadout()

@@ -14,6 +14,8 @@ struct ExportSheetView: View {
     @State private var lastCommitted: DefaultsSnapshot
     @State private var presetDraftName: String?
     @State private var showPresetsAndTokens = false
+    @State private var previewFileName = ""
+    @State private var previewOutputDir = ""
     private let labelWidth: CGFloat = 96
 
     private struct DefaultsSnapshot: Equatable, Sendable {
@@ -33,7 +35,6 @@ struct ExportSheetView: View {
     }
 
     var body: some View {
-        let preview = store.exportPreviewName(for: draft)
         VStack(alignment: .leading, spacing: 0) {
             destinationSection
                 .padding(.horizontal, Spacing.xl)
@@ -44,7 +45,7 @@ struct ExportSheetView: View {
 
             VStack(alignment: .leading, spacing: Spacing.m) {
                 formatSection
-                summaryLine(preview: preview)
+                summaryLine(fileName: previewFileName, outputDir: previewOutputDir)
                 presetsDisclosure
             }
             .padding(.horizontal, Spacing.xl)
@@ -57,6 +58,15 @@ struct ExportSheetView: View {
                 .padding(.vertical, Spacing.m)
         }
         .frame(width: 440)
+        .task(id: draft) {
+            let current = draft
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            let preview = store.exportPreviewName(for: current)
+            guard !Task.isCancelled else { return }
+            previewFileName = preview?.fileName ?? ""
+            previewOutputDir = preview?.outputDir ?? ""
+        }
         .task(id: defaultsSnapshot) {
             let snapshot = defaultsSnapshot
             guard snapshot != lastCommitted else { return }
@@ -83,7 +93,7 @@ struct ExportSheetView: View {
     }
 
     private var dimensionsText: String? {
-        guard let full = store.editor?.full_size, full.count >= 2, full[0] > 0, full[1] > 0 else { return nil }
+        guard let full = store.fullSize, full.count >= 2, full[0] > 0, full[1] > 0 else { return nil }
         let (fw, fh) = (Double(full[0]), Double(full[1]))
         if draft.long_edge == 0 || max(fw, fh) <= Double(draft.long_edge) {
             return "\(Int(fw)) × \(Int(fh)) px"
@@ -180,12 +190,10 @@ struct ExportSheetView: View {
         }
     }
 
-    private func summaryLine(preview: (fileName: String, outputDir: String)?) -> some View {
-        let file = preview?.fileName ?? ""
-        let outputDir = preview?.outputDir ?? ""
+    private func summaryLine(fileName: String, outputDir: String) -> some View {
         let folder = URL(fileURLWithPath: outputDir).lastPathComponent
         let parts = [
-            file.isEmpty ? nil : (targets.count > 1 ? "\(file) (+\(targets.count - 1))" : file),
+            fileName.isEmpty ? nil : (targets.count > 1 ? "\(fileName) (+\(targets.count - 1))" : fileName),
             folder.isEmpty ? nil : folder,
             dimensionsText,
         ].compactMap { $0 }

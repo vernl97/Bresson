@@ -107,8 +107,7 @@ enum HealMode: String, CaseIterable, Sendable {
     case clone = "Clone", heal = "Heal"
 }
 
-/// Dodge & burn brush state (Rust `BurnEdit`); `pendingStroke` is the
-/// stroke being painted, committed on release.
+/// Dodge & burn brush state (Rust `BurnEdit`).
 struct BurnToolState: Equatable, Sendable {
     var mode: BurnBrushMode = .dodge
     var ev: Float = 0.5
@@ -116,7 +115,6 @@ struct BurnToolState: Equatable, Sendable {
     var feather: Float = 50
     var flow: Float = 50
     var showOverlay: Bool = false
-    var pendingStroke: WireBurnStroke? = nil
 
     /// Rust bounds (`src/session/tools/burn.rs`).
     static let minRadius: Float = 0.004
