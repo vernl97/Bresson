@@ -86,8 +86,10 @@ final class MetalParityTests: XCTestCase {
         return (bridge, roll)
     }
 
-    /// Polls GPU preview updates until a view newer than `previousViewID`
-    /// is installed (and, when `expectLocal`, its dodge & burn map too).
+    /// Polls GPU preview updates until the preview is idle with both a
+    /// negative and a view installed (and, when `expectLocal`, its dodge &
+    /// burn map too). A repeated configuration may legitimately reuse the
+    /// previous view id when its shader inputs are unchanged.
     @MainActor
     private func waitForGPUInputs(bridge: NlpBridge, previousViewID: UInt64, expectLocal: Bool)
         async throws -> (neg: MetalNegInput, view: MetalViewInput, local: MetalLocalInput?)
@@ -97,8 +99,8 @@ final class MetalParityTests: XCTestCase {
             bridge.tick(visible: [0], negativesShown: false)
             _ = bridge.takeEvents()
             guard let reply = bridge.updatePreview(index: 0, gpu: true),
-                  let viewID = reply.gpu_view_id, viewID != previousViewID,
-                  reply.gpu_neg_id != nil
+                  reply.gpu_view_id != nil, reply.gpu_neg_id != nil,
+                  !reply.dirty || reply.gpu_view_id != previousViewID
             else {
                 try? await Task.sleep(for: .milliseconds(10))
                 continue

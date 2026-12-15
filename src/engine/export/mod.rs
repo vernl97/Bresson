@@ -208,9 +208,17 @@ pub fn export_frame(
                 Some(lut) => {
                     let (jpeg, map) = rayon::join(
                         || encode_jpeg(neg.width, neg.height, &px, ex.jpeg_quality, &icc, meta),
-                        || gainmap::encode_gain_map_from_negative(&neg, lut, true),
+                        || -> Result<Option<(Vec<u8>, gainmap::GainMeta)>> {
+                            let Some((q, w, h, m)) =
+                                gainmap::encode_gain_map_from_negative(&neg, lut, true)
+                            else {
+                                return Ok(None);
+                            };
+                            let g = write::jpeg::encode_gray(w, h, &q, 90)?;
+                            Ok(Some((g, m)))
+                        },
                     );
-                    (jpeg?, map)
+                    (jpeg?, map?)
                 }
                 None => (
                     encode_jpeg(neg.width, neg.height, &px, ex.jpeg_quality, &icc, meta)?,
@@ -218,10 +226,7 @@ pub fn export_frame(
                 ),
             };
             let bytes = match map {
-                Some((q, w, h, m)) => {
-                    let g = write::jpeg::encode_gray(w, h, &q, 90)?;
-                    gainmap::assemble(&jpeg, &g, m)
-                }
+                Some((g, m)) => gainmap::assemble(&jpeg, &g, m),
                 None => jpeg,
             };
             std::fs::write(&out, bytes).with_context(|| format!("write {}", out.display()))?;

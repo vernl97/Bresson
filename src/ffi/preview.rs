@@ -5,13 +5,12 @@
 use std::ffi::c_char;
 use std::sync::Arc;
 
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 
 use super::{
-    FfiHandle, NlpGpuViewData, NlpLocalDataView, NlpNegDataView, NlpRgbImageView, NlpRgbaImageView,
-    PreviewRenderKey, clear_slot, fill_rgb, fill_rgba, from_c_str, handle_mut, handle_ref, out_ref,
-    replace_rgb, replace_rgba, sample_pixels, source_for, to_c_string_json,
+    FfiHandle, NlpGpuViewData, NlpLocalDataView, NlpNegDataView, NlpReadout, NlpRgbImageView,
+    NlpRgbaImageView, PreviewRenderKey, clear_slot, fill_rgb, fill_rgba, from_c_str, handle_mut,
+    handle_ref, out_ref, replace_rgb, replace_rgba, sample_pixels, source_for, to_c_string_json,
 };
 use crate::engine::curve::{LUT_DMAX, LUT_DMIN, LUT_SIZE};
 use crate::engine::pipeline::{self, Renderer};
@@ -34,13 +33,48 @@ struct UpdateReq {
     override_settings: Option<Settings>,
 }
 
-fn gpu_view(h: &FfiHandle, before_slot: bool) -> Option<&ViewData> {
+#[derive(Serialize)]
+struct PreviewReply {
+    dirty: bool,
+    gpu_neg_id: Option<u64>,
+    gpu_view_id: Option<u64>,
+    gpu_before_id: Option<u64>,
+    gpu_local_id: Option<u64>,
+    cpu_preview_id: Option<u64>,
+    cpu_before_id: Option<u64>,
+    clip_id: Option<u64>,
+    size: Option<[usize; 2]>,
+}
+
+#[derive(Serialize)]
+struct ReadoutReply {
+    text: String,
+    rgb: [u32; 3],
+    density: Option<[f32; 3]>,
+}
+
+pub(crate) fn gpu_view(h: &FfiHandle, before_slot: bool) -> Option<&ViewData> {
     let p = &h.preview;
     if before_slot {
         p.gpu_before.as_deref()
     } else {
         p.gpu_view.as_deref()
     }
+}
+
+pub(crate) fn fill_gpu_view(out: &mut NlpGpuViewData, view: &ViewData) {
+    out.id = view.id;
+    out.tables_ptr = view.tables.as_ptr().cast::<f32>();
+    out.tables_len = view.tables.len() * 4;
+    out.look = view.look;
+    out.out0 = view.out[0];
+    out.out1 = view.out[1];
+    out.out2 = view.out[2];
+    out.local_k = view.local_k;
+    out.local_id = view.local.as_ref().map(|d| d.id).unwrap_or(0);
+    out.lut_dmin = LUT_DMIN as f32;
+    out.lut_dmax = LUT_DMAX as f32;
+    out.lut_size = LUT_SIZE as u32;
 }
 
 /// # Safety
@@ -135,18 +169,18 @@ pub unsafe extern "C" fn nlp_update_preview_json(h: *mut FfiHandle, req_json: *c
             None => {}
         }
         let p = &handle.preview;
-        let value = json!({
-            "dirty": p.dirty,
-            "gpu_neg_id": p.gpu_neg.as_ref().map(|d| d.id),
-            "gpu_view_id": p.gpu_view.as_ref().map(|d| d.id),
-            "gpu_before_id": p.gpu_before.as_ref().map(|d| d.id),
-            "gpu_local_id": p.gpu_view.as_ref().and_then(|v| v.local.as_ref()).map(|d| d.id),
-            "cpu_preview_id": handle.last_cpu_preview_id,
-            "cpu_before_id": handle.last_cpu_before_id,
-            "clip_id": handle.clip_id,
-            "size": p.size,
-        });
-        Some(to_c_string_json(&value))
+        let reply = PreviewReply {
+            dirty: p.dirty,
+            gpu_neg_id: p.gpu_neg.as_ref().map(|d| d.id),
+            gpu_view_id: p.gpu_view.as_ref().map(|d| d.id),
+            gpu_before_id: p.gpu_before.as_ref().map(|d| d.id),
+            gpu_local_id: p.gpu_view.as_ref().and_then(|v| v.local.as_ref()).map(|d| d.id),
+            cpu_preview_id: handle.last_cpu_preview_id,
+            cpu_before_id: handle.last_cpu_before_id,
+            clip_id: handle.clip_id,
+            size: p.size,
+        };
+        Some(to_c_string_json(&reply))
     };
     unsafe { handle_mut(h) }.and_then(run).unwrap_or_else(std::ptr::null_mut)
 }
@@ -177,18 +211,7 @@ pub unsafe extern "C" fn nlp_get_gpu_view(h: *const FfiHandle, before_slot: bool
     let run = |handle: &FfiHandle| -> Option<()> {
         let view = gpu_view(handle, before_slot)?;
         let out = unsafe { out_ref(out) }?;
-        out.id = view.id;
-        out.tables_ptr = view.tables.as_ptr().cast::<f32>();
-        out.tables_len = view.tables.len() * 4;
-        out.look = view.look;
-        out.out0 = view.out[0];
-        out.out1 = view.out[1];
-        out.out2 = view.out[2];
-        out.local_k = view.local_k;
-        out.local_id = view.local.as_ref().map(|d| d.id).unwrap_or(0);
-        out.lut_dmin = LUT_DMIN as f32;
-        out.lut_dmax = LUT_DMAX as f32;
-        out.lut_size = LUT_SIZE as u32;
+        fill_gpu_view(out, view);
         Some(())
     };
     unsafe { handle_ref(h) }.and_then(run).is_some()
@@ -258,6 +281,61 @@ pub unsafe extern "C" fn nlp_release_image(h: *mut FfiHandle, id: u64) -> bool {
     unsafe { handle_mut(h) }.and_then(run).unwrap_or(false)
 }
 
+fn readout_at(handle: &FfiHandle, u: f32, v: f32) -> Option<([u8; 3], Option<[f32; 3]>)> {
+    let e = &handle.preview;
+    let [w, h] = e.px_size;
+    if e.px.len() != w * h || w == 0 {
+        return None;
+    }
+    let rgb =
+        sample_pixels(&e.px, w, h, u, v, 1).map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let density = e
+        .neg
+        .as_ref()
+        .map(|n| sample_pixels(&n.data, n.width, n.height, u, v, 1));
+    Some((rgb, density))
+}
+
+fn readout_text(rgb: [u8; 3], density: Option<[f32; 3]>) -> String {
+    let mut text = format!("RGB {} {} {}", rgb[0], rgb[1], rgb[2]);
+    if let Some(d) = density {
+        text += &format!("  ·  D {:.2} {:.2} {:.2}", d[0], d[1], d[2]);
+    }
+    text
+}
+
+/// Compact readout at (u, v) without JSON.
+/// # Safety
+/// `h`/`out` must be null or valid/live.
+#[unsafe(no_mangle)]
+#[rustfmt::skip]
+pub unsafe extern "C" fn nlp_readout(h: *const FfiHandle, u: f32, v: f32, out: *mut NlpReadout) -> bool {
+    let Some(out) = (unsafe { out_ref(out) }) else { return false };
+    out.valid = 0;
+    let Some((rgb, density)) = (unsafe { handle_ref(h) }).and_then(|h| readout_at(h, u, v)) else {
+        return false;
+    };
+    out.valid = 1;
+    out.r = rgb[0];
+    out.g = rgb[1];
+    out.b = rgb[2];
+    match density {
+        Some(d) => {
+            out.has_density = 1;
+            out.d0 = d[0];
+            out.d1 = d[1];
+            out.d2 = d[2];
+        }
+        None => {
+            out.has_density = 0;
+            out.d0 = 0.0;
+            out.d1 = 0.0;
+            out.d2 = 0.0;
+        }
+    }
+    true
+}
+
 /// Readout at (u, v) as `{text, rgb, density}` JSON, or NULL when unrendered.
 /// # Safety
 /// `h` must be null or a live handle.
@@ -265,19 +343,14 @@ pub unsafe extern "C" fn nlp_release_image(h: *mut FfiHandle, id: u64) -> bool {
 #[rustfmt::skip]
 pub unsafe extern "C" fn nlp_readout_json(h: *const FfiHandle, u: f32, v: f32) -> *mut c_char {
     let run = |handle: &FfiHandle| -> Option<*mut c_char> {
-        let e = &handle.preview;
-        let [w, h] = e.px_size;
-        if e.px.len() != w * h || w == 0 {
-            return None;
-        }
-        let rgb = sample_pixels(&e.px, w, h, u, v, 1).map(|c| (c.clamp(0.0, 1.0) * 255.0).round());
-        let density = e.neg.as_ref().map(|n| sample_pixels(&n.data, n.width, n.height, u, v, 1));
-        let mut text = format!("RGB {} {} {}", rgb[0], rgb[1], rgb[2]);
-        if let Some(d) = density {
-            text += &format!("  ·  D {:.2} {:.2} {:.2}", d[0], d[1], d[2]);
-        }
-        let value = json!({ "text": text, "rgb": [rgb[0] as u32, rgb[1] as u32, rgb[2] as u32], "density": density });
-        Some(to_c_string_json(&value))
+        let (rgb, density) = readout_at(handle, u, v)?;
+        let text = readout_text(rgb, density);
+        let reply = ReadoutReply {
+            text,
+            rgb: [rgb[0] as u32, rgb[1] as u32, rgb[2] as u32],
+            density,
+        };
+        Some(to_c_string_json(&reply))
     };
     unsafe { handle_ref(h) }.and_then(run).unwrap_or_else(std::ptr::null_mut)
 }

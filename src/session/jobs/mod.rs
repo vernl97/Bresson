@@ -172,7 +172,7 @@ pub fn folder_scans(dir: &Path) -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default();
-    files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    files.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
     files
 }
 
@@ -279,7 +279,7 @@ pub fn convert(items: Vec<ConvertItem>, as_roll: bool, use_exposure: bool) -> Jo
         }
         BatchOutcome::Done { frames, roll } => {
             let frames = frames
-                .into_iter()
+                .into_par_iter()
                 .map(|f| {
                     let (data, width, height) =
                         decode::downscale(&f.src.data, f.src.width, f.src.height, THUMB_SIZE);

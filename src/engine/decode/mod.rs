@@ -17,7 +17,12 @@ use super::icc;
 mod bitmap;
 mod develop;
 mod geometry;
+mod proxy;
+mod proxy_deflate;
 mod tiff;
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 pub use geometry::crop;
@@ -107,13 +112,12 @@ impl SourceImage {
 /// Load an image. With `max_long_edge`, RAW files use a fast binning path and
 /// the result is downscaled so its long edge is at most that size.
 pub fn load(path: &Path, max_long_edge: Option<usize>) -> Result<SourceImage> {
-    // One sequential read: decoders seeking over a network drive, and the
-    // metadata probes opening the file again, are what make it slow.
-    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
     let mut img = if is_raw(path) {
-        develop::load_raw(path, bytes, max_long_edge)?
+        develop::load_raw(path, max_long_edge)?
     } else {
-        load_bitmap(path, &bytes)?
+        // Map instead of copying the (often tens of MB) file into a Vec.
+        let bytes = FileBytes::open(path)?;
+        load_bitmap(path, bytes.as_slice(), max_long_edge)?
     };
     if let Some(m) = max_long_edge
         && img.long_edge() > m
@@ -126,10 +130,79 @@ pub fn load(path: &Path, max_long_edge: Option<usize>) -> Result<SourceImage> {
     Ok(img)
 }
 
-fn load_bitmap(path: &Path, bytes: &[u8]) -> Result<SourceImage> {
+/// A read-only file mapping for the bitmap decoders, falling back to an owned
+/// read for empty files or when `mmap` is unavailable.
+enum FileBytes {
+    #[cfg(unix)]
+    Mapped {
+        ptr: *mut libc::c_void,
+        len: usize,
+    },
+    Owned(Vec<u8>),
+}
+
+impl FileBytes {
+    fn open(path: &Path) -> Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let err = |e: std::io::Error| {
+                anyhow::Error::new(e).context(format!("read {}", path.display()))
+            };
+            let file = std::fs::File::open(path).map_err(err)?;
+            let meta = file.metadata().map_err(err)?;
+            if let Ok(len) = usize::try_from(meta.len())
+                && len > 0
+            {
+                // SAFETY: mapping a read-only private view of an open regular
+                // file; the mapping is unmapped in `Drop`.
+                let ptr = unsafe {
+                    libc::mmap(
+                        std::ptr::null_mut(),
+                        len,
+                        libc::PROT_READ,
+                        libc::MAP_PRIVATE,
+                        file.as_raw_fd(),
+                        0,
+                    )
+                };
+                if ptr != libc::MAP_FAILED {
+                    let _ = unsafe { libc::madvise(ptr.cast(), len, libc::MADV_SEQUENTIAL) };
+                    return Ok(Self::Mapped { ptr, len });
+                }
+            }
+        }
+        let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+        Ok(Self::Owned(bytes))
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            #[cfg(unix)]
+            Self::Mapped { ptr, len } => {
+                // SAFETY: the mapping is readable for `len` bytes and lives
+                // for the borrow of `self`.
+                unsafe { std::slice::from_raw_parts((*ptr).cast::<u8>(), *len) }
+            }
+            Self::Owned(bytes) => bytes,
+        }
+    }
+}
+
+impl Drop for FileBytes {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Self::Mapped { ptr, len } = *self {
+            // SAFETY: the pointer and length come from this mapping.
+            unsafe { libc::munmap(ptr, len) };
+        }
+    }
+}
+
+fn load_bitmap(path: &Path, bytes: &[u8], max_long_edge: Option<usize>) -> Result<SourceImage> {
     // Straight 8/16-bit RGB strips (the usual scanner TIFF) bypass `image`
     // entirely; anything unusual falls through to it.
-    if let Some(res) = try_load_tiff_fast(bytes) {
+    if let Some(res) = try_load_tiff_fast(bytes, max_long_edge) {
         return res.with_context(|| format!("decode {}", path.display()));
     }
     use image::ImageDecoder;
@@ -153,10 +226,18 @@ fn load_bitmap(path: &Path, bytes: &[u8]) -> Result<SourceImage> {
         _ => srgb,
     };
     let trc = profile.filter(|p| !p.is_srgb_trc()).map(|p| p.trc);
-    let data = bitmap_to_linear(dynimg, trc.as_ref());
+    let plan = max_long_edge.and_then(|m| proxy::Plan::new(w, h, m));
+    let (out_w, out_h, data) = if let Some(plan) = plan {
+        match proxy::bitmap_proxy(dynimg, trc.as_ref(), &plan) {
+            Ok(data) => (plan.ow, plan.oh, data),
+            Err(dynimg) => (w, h, bitmap_to_linear(dynimg, trc.as_ref())),
+        }
+    } else {
+        (w, h, bitmap_to_linear(dynimg, trc.as_ref()))
+    };
     Ok(SourceImage {
-        width: w,
-        height: h,
+        width: out_w,
+        height: out_h,
         data,
         to_melissa: color::to_f32(&to_mel),
         as_shot_wb: [1.0; 3],

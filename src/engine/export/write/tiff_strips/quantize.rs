@@ -121,7 +121,10 @@ pub(super) fn compress_pixel_strips(
 /// is byte-identical to a fresh `ZlibEncoder` per strip.
 fn deflate(comp: &mut Compress, raw: &[u8]) -> std::io::Result<Vec<u8>> {
     comp.reset();
-    let mut out = Vec::with_capacity(raw.len() / 2 + 64);
+    // Photographic 16-bit strips at level 6 compress to roughly 60–75 % of
+    // their raw size; starting at three quarters avoids a reallocation (and
+    // copy of the whole compressed strip) on the common path.
+    let mut out = Vec::with_capacity(raw.len() * 3 / 4 + 4096);
     let mut in_off = 0;
     loop {
         let (before_in, before_out) = (comp.total_in(), comp.total_out());

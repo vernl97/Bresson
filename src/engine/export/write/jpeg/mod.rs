@@ -9,8 +9,12 @@
 //! couple of bytes per strip, so the output stays the same quality, tables,
 //! subsampling and metadata as before.
 
-use image::ImageEncoder;
 use rayon::prelude::*;
+
+mod encoder;
+mod fdct;
+mod sample;
+mod tables;
 
 use super::*;
 
@@ -34,20 +38,7 @@ fn encode_strip(
     exif: Option<&[u8]>,
     icc: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
-    // A 4:4:4 scan of a photographic strip is under a byte per pixel; the
-    // slack covers the header, the metadata and the odd worst case, so the
-    // entropy coder does not grow the buffer strip after strip.
-    let mut out = Vec::with_capacity(w * rows / 2 + 4096);
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
-    // The encoder cannot reject these two, it only stores them.
-    if let Some(exif) = exif {
-        let _ = enc.set_exif_metadata(exif.to_vec());
-    }
-    if let Some(icc) = icc {
-        let _ = enc.set_icc_profile(icc.to_vec());
-    }
-    enc.write_image(data, w as u32, rows as u32, image::ExtendedColorType::Rgb8)?;
-    Ok(out)
+    encoder::encode_rgb(data, w, rows, quality, exif, icc)
 }
 
 /// The strip plan in MCU rows: how many MCU rows per strip and how many
@@ -182,14 +173,20 @@ pub(crate) fn encode_gray(w: usize, h: usize, data: &[u8], quality: u8) -> Resul
         w <= u16::MAX as usize && h <= u16::MAX as usize,
         "image too large for baseline JPEG"
     );
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).write_image(
-        data,
-        w as u32,
-        h as u32,
-        image::ExtendedColorType::L8,
-    )?;
-    Ok(out)
+    let Some((mcu_rows_per_strip, strips)) = strip_plan(w, h) else {
+        return Ok(encoder::encode_gray(data, w, h, quality));
+    };
+    let rows_per_strip = mcu_rows_per_strip * MCU;
+    let restart = (mcu_rows_per_strip * w.div_ceil(MCU)) as u16;
+    let parts: Vec<Vec<u8>> = (0..strips)
+        .into_par_iter()
+        .map(|i| {
+            let y0 = i * rows_per_strip;
+            let y1 = (y0 + rows_per_strip).min(h);
+            encoder::encode_gray(&data[y0 * w..y1 * w], w, y1 - y0, quality)
+        })
+        .collect();
+    join_strips(parts, h, restart)
 }
 
 /// Walk the leading markers of a JPEG to the segment with `wanted`.

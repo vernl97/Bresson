@@ -1,8 +1,10 @@
 use super::color::{self, Mat3};
 
 /// Shutter, aperture and ISO from the raw file's EXIF, when all three exist.
-pub(super) fn raw_exposure(src: &rawler::rawsource::RawSource) -> Option<[f64; 3]> {
-    let dec = rawler::get_decoder(src).ok()?;
+pub(super) fn raw_exposure(
+    dec: &dyn rawler::decoders::Decoder,
+    src: &rawler::rawsource::RawSource,
+) -> Option<[f64; 3]> {
     let exif = dec
         .raw_metadata(src, &rawler::decoders::RawDecodeParams::default())
         .ok()?

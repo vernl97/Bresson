@@ -4,6 +4,7 @@
 //! image views borrow handle memory until freed/replaced/released.
 
 pub mod dispatch;
+pub mod lease;
 pub mod preview;
 pub mod tools;
 
@@ -99,6 +100,20 @@ pub struct NlpGpuViewData {
     pub lut_dmin: f32,
     pub lut_dmax: f32,
     pub lut_size: u32,
+}
+
+/// Compact cursor readout; `valid == 0` when nothing is rendered.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NlpReadout {
+    pub valid: u8,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub has_density: u8,
+    pub d0: f32,
+    pub d1: f32,
+    pub d2: f32,
 }
 
 /// Owned Rust string → heap C string for the caller (free once with

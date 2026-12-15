@@ -1,5 +1,29 @@
 use std::borrow::Cow;
 
+/// Output dimensions of an area-averaging downscale to `max`, or `None` when
+/// the image already fits (`max == 0` is handled through the long edge).
+pub(crate) fn downscale_size(w: usize, h: usize, max: usize) -> Option<(usize, usize)> {
+    let long = w.max(h);
+    if long <= max || w == 0 || h == 0 {
+        return None;
+    }
+    let scale = max as f64 / long as f64;
+    Some((
+        ((w as f64 * scale).round() as usize).max(1),
+        ((h as f64 * scale).round() as usize).max(1),
+    ))
+}
+
+/// Source bounds `[start, end)` of every destination cell along one axis.
+pub(crate) fn downscale_bounds(src: usize, dst: usize) -> Vec<(usize, usize)> {
+    (0..dst)
+        .map(|i| {
+            let a = i * src / dst;
+            (a, ((i + 1) * src / dst).max(a + 1).min(src))
+        })
+        .collect()
+}
+
 /// Area-averaging downscale so the long edge is at most `max`.
 pub fn downscale(
     data: &[[f32; 3]],
@@ -7,25 +31,16 @@ pub fn downscale(
     h: usize,
     max: usize,
 ) -> (Vec<[f32; 3]>, usize, usize) {
-    let long = w.max(h);
-    if long <= max || w == 0 || h == 0 {
+    let Some((nw, nh)) = downscale_size(w, h, max) else {
         return (data.to_vec(), w, h);
-    }
-    let scale = max as f64 / long as f64;
-    let nw = ((w as f64 * scale).round() as usize).max(1);
-    let nh = ((h as f64 * scale).round() as usize).max(1);
-    // Column bounds depend only on `x`, so work them out once.
-    let xb: Vec<(usize, usize)> = (0..nw)
-        .map(|x| {
-            let x0 = x * w / nw;
-            (x0, ((x + 1) * w / nw).max(x0 + 1).min(w))
-        })
-        .collect();
+    };
+    // Bounds depend only on one coordinate, so work them out once.
+    let xb = downscale_bounds(w, nw);
+    let yb = downscale_bounds(h, nh);
     let mut out = vec![[0.0f32; 3]; nw * nh];
     use rayon::prelude::*;
     out.par_chunks_mut(nw).enumerate().for_each(|(y, row)| {
-        let y0 = y * h / nh;
-        let y1 = ((y + 1) * h / nh).max(y0 + 1).min(h);
+        let (y0, y1) = yb[y];
         for (x, p) in row.iter_mut().enumerate() {
             let (x0, x1) = xb[x];
             let mut s = [0.0f32; 3];

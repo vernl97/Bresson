@@ -29,6 +29,8 @@ use super::pipeline::{DENSITY_WEIGHTS, Negative};
 
 mod box_blur;
 mod guided;
+#[cfg(target_arch = "aarch64")]
+mod simd;
 #[cfg(test)]
 mod tests;
 

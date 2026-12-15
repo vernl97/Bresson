@@ -1,6 +1,6 @@
 //! Queued sidecar writes. Background saves land on a dedicated writer thread,
-//! while reads see the latest queued JSON until it commits. `flush` drains the
-//! queue on the calling thread instead of parking it behind the lower-QoS
+//! while reads see the latest queued sidecar until it commits. `flush` drains
+//! the queue on the calling thread instead of parking it behind the lower-QoS
 //! writer.
 
 use std::collections::BTreeMap;
@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-use super::{remove_temp, write_temp};
+use super::{Sidecar, remove_temp, to_json, write_temp};
 
+#[derive(Clone)]
 struct Job {
     seq: u64,
-    json: Arc<str>,
+    sidecar: Arc<Sidecar>,
 }
 
 struct State {
@@ -45,31 +46,48 @@ fn lock_state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Queue `json` for `path`; the caller's thread only serializes and enqueues.
-pub(super) fn save(path: PathBuf, json: String) {
+fn ensure_worker() {
     WORKER.get_or_init(|| {
         std::thread::Builder::new()
             .name("sidecar-writer".into())
             .spawn(writer_loop)
             .expect("spawn sidecar writer");
     });
-    let json: Arc<str> = Arc::from(json);
+}
+
+/// Queue `sidecar` for `path`; the caller's thread only clones and enqueues,
+/// while JSON serialization and the disk write run on the background writer.
+pub(super) fn save(path: PathBuf, sidecar: Arc<Sidecar>) {
+    save_many(vec![(path, sidecar)]);
+}
+
+/// Queue several sidecars at once: one lock and one writer wake-up.
+pub(super) fn save_many(items: Vec<(PathBuf, Arc<Sidecar>)>) {
+    if items.is_empty() {
+        return;
+    }
+    ensure_worker();
     let mut st = lock_state();
-    let seq = st.next_seq;
-    st.next_seq += 1;
-    if st.pending.insert(path, Job { seq, json }).is_none() {
-        PENDING.fetch_add(1, Ordering::Release);
+    for (path, sidecar) in items {
+        let seq = st.next_seq;
+        st.next_seq += 1;
+        if st.pending.insert(path, Job { seq, sidecar }).is_none() {
+            PENDING.fetch_add(1, Ordering::Release);
+        }
     }
     drop(st);
     READY.notify_one();
 }
 
-/// Latest queued JSON for `path`, until its write commits to disk.
-pub(super) fn cached(path: &Path) -> Option<Arc<str>> {
+/// Latest queued sidecar for `path`, until its write commits to disk.
+pub(super) fn cached(path: &Path) -> Option<Arc<Sidecar>> {
     if PENDING.load(Ordering::Acquire) == 0 {
         return None;
     }
-    lock_state().pending.get(path).map(|job| job.json.clone())
+    lock_state()
+        .pending
+        .get(path)
+        .map(|job| job.sidecar.clone())
 }
 
 /// Write every queued sidecar on the calling thread, so transitions and
@@ -78,15 +96,7 @@ pub(super) fn flush() {
     let jobs: Vec<(PathBuf, Job)> = lock_state()
         .pending
         .iter()
-        .map(|(path, job)| {
-            (
-                path.clone(),
-                Job {
-                    seq: job.seq,
-                    json: job.json.clone(),
-                },
-            )
-        })
+        .map(|(path, job)| (path.clone(), job.clone()))
         .collect();
     for (path, job) in jobs {
         write_job(&path, job);
@@ -108,15 +118,7 @@ fn writer_loop() {
                 .pending
                 .iter()
                 .next()
-                .map(|(p, j)| {
-                    (
-                        p.clone(),
-                        Job {
-                            seq: j.seq,
-                            json: j.json.clone(),
-                        },
-                    )
-                })
+                .map(|(p, j)| (p.clone(), j.clone()))
                 .expect("pending is non-empty");
             (path, job)
         };
@@ -125,11 +127,18 @@ fn writer_loop() {
 }
 
 fn write_job(path: &Path, job: Job) {
-    // Skip writing a temp file for a job already superseded by a newer save.
+    // Skip serializing a job already superseded by a newer save.
     if !is_current(path, &job) {
         return;
     }
-    let tmp = match write_temp(path, &job.json) {
+    let json = match to_json(&job.sidecar) {
+        Ok(json) => json,
+        Err(e) => return fail(path, &job, e),
+    };
+    if !is_current(path, &job) {
+        return;
+    }
+    let tmp = match write_temp(path, &json) {
         Ok(tmp) => tmp,
         Err(e) => return fail(path, &job, e),
     };

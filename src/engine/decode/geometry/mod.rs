@@ -17,6 +17,7 @@ pub use orient::{orient_in_place, rotate_flip};
 #[cfg(test)]
 pub use transform::crop;
 pub use transform::{downscale, straighten};
+pub(crate) use transform::{downscale_bounds, downscale_size};
 
 /// Side of the cache-tiled transpose blocks (see `remap` in `orient`).
 pub(super) const TILE: usize = 32;

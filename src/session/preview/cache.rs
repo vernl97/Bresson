@@ -5,8 +5,8 @@ use super::{
     Built, HistCopy, NegCacheKey, PreviewEngine, PreviewRequest, PreviewUpdate, clip_overlay,
 };
 use crate::engine::decode::{self, SourceImage};
-use crate::engine::pipeline::{self, Negative, Renderer};
-use crate::engine::settings::{OutputSpace, Settings};
+use crate::engine::pipeline::{self, Negative};
+use crate::engine::settings::Settings;
 use crate::session::gpu_data::{LocalData, NegData, ViewData};
 use crate::session::jobs::Jobs;
 use crate::session::types::RenderedImage;
@@ -237,8 +237,9 @@ impl PreviewEngine {
         let origins =
             pipeline::levels_for(render_s, frame.sc.analysis.as_ref(), frame.sc.roll.as_ref());
         let mp = (src.info.full_width * src.info.full_height) as f32 / 1e6;
-        let mut r =
-            Renderer::new(render_s, origins.as_ref(), OutputSpace::Srgb).with_megapixels(mp);
+        let mut r = self
+            .render_cache
+            .get(req.before, render_s, origins.as_ref(), mp);
         if req.before {
             r = r.without_local();
         }
@@ -321,8 +322,9 @@ impl PreviewEngine {
             let b = req.baseline.unwrap_or(s);
             let b_levels =
                 pipeline::levels_for(b, frame.sc.analysis.as_ref(), frame.sc.roll.as_ref());
-            let before = Renderer::new(b, b_levels.as_ref(), OutputSpace::Srgb)
-                .with_megapixels(mp)
+            let before = self
+                .render_cache
+                .get(true, b, b_levels.as_ref(), mp)
                 .without_local();
             if req.gpu {
                 let view = ViewData::reuse(self.gpu_before.as_ref(), ViewData::new(&before, None));

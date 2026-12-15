@@ -59,9 +59,7 @@ impl Session {
     /// Close the dialog and start the chosen exports.
     pub fn confirm_export(&mut self, targets: Vec<usize>, ex: ExportSettings) {
         self.export_targets = None;
-        for &t in &targets {
-            self.save_frame(t);
-        }
+        self.save_indices(&targets);
         self.export_with_settings(targets, ex);
     }
 

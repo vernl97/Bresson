@@ -15,7 +15,7 @@
 //! tables) for all of its strips.
 
 use std::fs::File;
-use std::io::{BufWriter, Seek, Write};
+use std::io::{Seek, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -38,9 +38,6 @@ const STRIPS_PER_THREAD: usize = 2;
 const LEVEL: u32 = 6;
 /// Samples per pixel of the RGB positive.
 const CHANNELS: usize = 3;
-/// File buffer: the strips of a 16 MP 16-bit TIFF are ~90 MB, so the default
-/// 8 KiB would cost thousands of write syscalls.
-const WRITE_BYTES: usize = 1 << 20;
 
 mod quantize;
 
@@ -63,10 +60,10 @@ pub(super) fn write_pixels_file(
     model: &str,
     desc: &str,
 ) -> Result<()> {
-    let f = BufWriter::with_capacity(
-        WRITE_BYTES,
-        File::create(path).with_context(|| format!("create {}", path.display()))?,
-    );
+    // The compressed strips are large (tens to hundreds of KB each), so write
+    // them straight to the file: a BufWriter would only copy every strip
+    // through its buffer before the syscall.
+    let f = File::create(path).with_context(|| format!("create {}", path.display()))?;
     write_pixels(f, w, h, px, sixteen, icc, make, model, desc)
         .with_context(|| format!("write {}", path.display()))
 }

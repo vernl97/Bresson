@@ -74,14 +74,16 @@ const PROPHOTO_HI: f32 = 1.025;
 /// Horner evaluation of the power series, in `t = q * a + b`.
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
-unsafe fn cheb(coef: &[f32], lo: f32, hi: f32, q: float32x4_t) -> float32x4_t {
+unsafe fn cheb<const N: usize>(coef: &[f32; N], lo: f32, hi: f32, q: float32x4_t) -> float32x4_t {
     let a = 2.0 / (hi - lo);
     let b = -(lo + hi) / (hi - lo);
     // t = q * a + b
     let t = vfmaq_n_f32(vdupq_n_f32(b), q, a);
-    let mut acc = vdupq_n_f32(coef[coef.len() - 1]);
-    for &c in coef[..coef.len() - 1].iter().rev() {
-        acc = vfmaq_f32(vdupq_n_f32(c), acc, t);
+    let mut acc = vdupq_n_f32(coef[N - 1]);
+    let mut i = N - 1;
+    while i > 0 {
+        i -= 1;
+        acc = vfmaq_f32(vdupq_n_f32(coef[i]), acc, t);
     }
     acc
 }

@@ -177,6 +177,14 @@ pub(super) fn demosaic_tile(
             tc += 2;
         }
         let mut tc = first_with_parity(left, ngp);
+        while tc + 2 < right {
+            let (i1, i2) = (row + tc, row + tc + 2);
+            let g1 = green_at(&sc.m[..tn], &sc.lpf[..tn], tw, i1, sc.act_a[i1]);
+            let g2 = green_at(&sc.m[..tn], &sc.lpf[..tn], tw, i2, sc.act_a[i2]);
+            sc.green[i1] = g1;
+            sc.green[i2] = g2;
+            tc += 4;
+        }
         while tc < right {
             let idx = row + tc;
             sc.green[idx] = green_at(&sc.m[..tn], &sc.lpf[..tn], tw, idx, sc.act_a[idx]);
@@ -237,6 +245,31 @@ pub(super) fn demosaic_tile(
             tc += 2;
         }
         let mut tc = first_with_parity(left, ngp);
+        while tc + 2 < right {
+            let (i1, i2) = (row + tc, row + tc + 2);
+            if non_green_blue {
+                let (k1, k2) = (sc.lpf[i1], sc.lpf[i2]);
+                let (r1, r2) = (
+                    diag_at(&sc.m[..tn], &sc.green[..tn], tw, i1, k1),
+                    diag_at(&sc.m[..tn], &sc.green[..tn], tw, i2, k2),
+                );
+                sc.blue[i1] = sc.m[i1];
+                sc.blue[i2] = sc.m[i2];
+                sc.red[i1] = r1;
+                sc.red[i2] = r2;
+            } else {
+                let (k1, k2) = (sc.lpf[i1], sc.lpf[i2]);
+                let (b1, b2) = (
+                    diag_at(&sc.m[..tn], &sc.green[..tn], tw, i1, k1),
+                    diag_at(&sc.m[..tn], &sc.green[..tn], tw, i2, k2),
+                );
+                sc.red[i1] = sc.m[i1];
+                sc.red[i2] = sc.m[i2];
+                sc.blue[i1] = b1;
+                sc.blue[i2] = b2;
+            }
+            tc += 4;
+        }
         while tc < right {
             let idx = row + tc;
             if non_green_blue {
@@ -293,6 +326,17 @@ pub(super) fn demosaic_tile(
         }
         // Green sites interpolate the other two from the cardinals.
         let mut gc = first_with_parity(left, gpar);
+        while gc + 2 < right {
+            let (i1, i2) = (row + gc - px0, row + gc + 2 - px0);
+            let (k1, k2) = (sc.act_a[i1], sc.act_a[i2]);
+            let (r1, b1) =
+                cardinal_rb_at(&sc.green[..tn], &sc.red[..tn], &sc.blue[..tn], k1, tw, i1);
+            let (r2, b2) =
+                cardinal_rb_at(&sc.green[..tn], &sc.red[..tn], &sc.blue[..tn], k2, tw, i2);
+            out_row[gc - x0] = [r1, sc.green[i1], b1];
+            out_row[gc + 2 - x0] = [r2, sc.green[i2], b2];
+            gc += 4;
+        }
         while gc < right {
             let idx = row + gc - px0;
             let k = sc.act_a[idx];

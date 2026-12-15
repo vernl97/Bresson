@@ -215,9 +215,15 @@ extension EditorStore {
                 metalOverlay = bridge.getImageRgba(id: clipId)
             }
         } else if activeTool == .burn, burnState.showOverlay {
-            metalOverlay = bridge.burnOverlayImage()
+            let overlayId = bridge.burnOverlayId()
+            if metalOverlay == nil || overlayId == 0 || metalOverlay?.id != overlayId {
+                metalOverlay = bridge.burnOverlayImage()
+            }
         } else if activeTool == .heal, healState.visualizeSpots {
-            metalOverlay = bridge.visualizeSpotsImage(level: healState.visualizeLevel)
+            let overlayId = bridge.visualizeSpotsId(level: healState.visualizeLevel)
+            if metalOverlay == nil || overlayId == 0 || metalOverlay?.id != overlayId {
+                metalOverlay = bridge.visualizeSpotsImage(level: healState.visualizeLevel)
+            }
         } else if metalOverlay != nil {
             metalOverlay = nil
         }

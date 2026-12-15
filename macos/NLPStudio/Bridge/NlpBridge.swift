@@ -214,26 +214,30 @@ final class NlpBridge {
     func getGpuNeg() -> MetalNegInput? {
         guard let handle else { return nil }
         var out = NlpNegDataView()
-        guard nlp_get_gpu_neg(handle, &out), let ptr = out.ptr, out.width > 0, out.height > 0 else { return nil }
+        guard let lease = nlp_acquire_gpu_neg(handle, &out) else { return nil }
+        guard let ptr = out.ptr, out.width > 0, out.height > 0 else {
+            nlp_lease_free(lease)
+            return nil
+        }
         let count = min(Int(out.len), Int(out.width) * Int(out.height) * 4)
-        guard count > 0 else { return nil }
-        let texels = [Float](UnsafeBufferPointer(start: ptr, count: count))
+        guard count > 0 else { nlp_lease_free(lease); return nil }
+        let texels = MetalTexelBuffer<Float>(pointer: UnsafeRawPointer(ptr), count: count,
+                                             release: { nlp_lease_free(lease) })
         return MetalNegInput(id: out.id, width: out.width, height: out.height, texels: texels)
     }
 
     func getGpuView(before: Bool) -> MetalViewInput? {
         guard let handle else { return nil }
         var out = NlpGpuViewData()
-        guard nlp_get_gpu_view(handle, before, &out) else { return nil }
-        var tables: [SIMD4<Float>] = []
-        if let ptr = out.tables_ptr {
-            let n = Int(out.tables_len) / 4
-            tables = [SIMD4<Float>](repeating: SIMD4<Float>(repeating: 0), count: n)
-            tables.withUnsafeMutableBytes { raw in
-                if let base = raw.baseAddress {
-                    base.copyMemory(from: UnsafeRawPointer(ptr), byteCount: min(raw.count, Int(out.tables_len) * 4))
-                }
-            }
+        guard let lease = nlp_acquire_gpu_view(handle, before, &out) else { return nil }
+        let tables: MetalTexelBuffer<SIMD4<Float>>
+        if let ptr = out.tables_ptr, out.tables_len >= 4 {
+            tables = MetalTexelBuffer<SIMD4<Float>>(
+                pointer: UnsafeRawPointer(ptr), count: Int(out.tables_len) / 4,
+                release: { nlp_lease_free(lease) })
+        } else {
+            nlp_lease_free(lease)
+            tables = MetalTexelBuffer<SIMD4<Float>>([])
         }
         func v4(_ a: (Float, Float, Float, Float)) -> SIMD4<Float> { SIMD4<Float>(a.0, a.1, a.2, a.3) }
         return MetalViewInput(id: out.id, tables: tables, look: v4(out.look),
@@ -245,18 +249,20 @@ final class NlpBridge {
     func getGpuLocal(before: Bool) -> MetalLocalInput? {
         guard let handle else { return nil }
         var out = NlpLocalDataView()
-        guard nlp_get_gpu_local(handle, before, &out), let ptr = out.ptr, out.width > 0, out.height > 0 else { return nil }
+        guard let lease = nlp_acquire_gpu_local(handle, before, &out) else { return nil }
+        guard let ptr = out.ptr, out.width > 0, out.height > 0 else {
+            nlp_lease_free(lease)
+            return nil
+        }
         let count = min(Int(out.len), Int(out.width) * Int(out.height))
-        guard count > 0 else { return nil }
-        let texels = [Float](UnsafeBufferPointer(start: ptr, count: count))
+        guard count > 0 else { nlp_lease_free(lease); return nil }
+        let texels = MetalTexelBuffer<Float>(pointer: UnsafeRawPointer(ptr), count: count,
+                                             release: { nlp_lease_free(lease) })
         return MetalLocalInput(id: out.id, width: out.width, height: out.height, texels: texels)
     }
 
     func getImageRgba(id: UInt64) -> MetalRgbaOverlayInput? {
-        guard let handle else { return nil }
-        var out = NlpRgbaImageView()
-        guard nlp_get_image_rgba(handle, id, &out) else { return nil }
-        return rgbaInput(out)
+        leasedRgbaInput(id)
     }
 
     /// RGB8 registry image as an `NSImage` (thumbnails / CPU fallback).
@@ -293,9 +299,34 @@ final class NlpBridge {
         return nlp_release_image(handle, id)
     }
 
-    func readout(u: Float, v: Float) -> WireReadout? {
+    private func readoutFields(u: Float, v: Float) -> NlpReadout? {
         guard let handle else { return nil }
-        return decode(WireReadout.self, from: takeString(nlp_readout_json(handle, u, v)))
+        var out = NlpReadout()
+        guard nlp_readout(handle, u, v, &out), out.valid != 0 else { return nil }
+        return out
+    }
+
+    private func formatReadout(_ out: NlpReadout) -> String {
+        var text = "RGB \(out.r) \(out.g) \(out.b)"
+        if out.has_density != 0 {
+            text += String(format: "  ·  D %.2f %.2f %.2f", locale: Locale(identifier: "en_US_POSIX"),
+                           arguments: [Double(out.d0), Double(out.d1), Double(out.d2)])
+        }
+        return text
+    }
+
+    func readoutText(u: Float, v: Float) -> String? {
+        guard let out = readoutFields(u: u, v: v) else { return nil }
+        return formatReadout(out)
+    }
+
+    func readout(u: Float, v: Float) -> WireReadout? {
+        guard let out = readoutFields(u: u, v: v) else { return nil }
+        let hasDensity = out.has_density != 0
+        let density: [Float]? = hasDensity ? [out.d0, out.d1, out.d2] : nil
+        return WireReadout(text: formatReadout(out),
+                           rgb: [Float(out.r), Float(out.g), Float(out.b)],
+                           density: density)
     }
 
 }

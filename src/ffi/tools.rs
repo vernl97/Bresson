@@ -264,6 +264,26 @@ pub unsafe extern "C" fn nlp_get_visualize_spots_image(h: *mut FfiHandle, level:
     unsafe { handle_mut(h) }.and_then(run).is_some()
 }
 
+/// Cached visualize-spots overlay id for `level`, or 0 when it would be
+/// (re)built.
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+#[rustfmt::skip]
+pub unsafe extern "C" fn nlp_visualize_spots_id(h: *const FfiHandle, level: f32) -> u64 {
+    let run = |handle: &FfiHandle| -> Option<u64> {
+        let neg = handle.preview.neg.as_ref()?;
+        let (w, hh) = (neg.width, neg.height);
+        let (_, cw, ch, lvl, id) = handle.spot_map.as_ref()?;
+        if *cw != w || *ch != hh || *lvl != level || *id == 0 {
+            return None;
+        }
+        handle.session.images.get_rgba(*id)?;
+        Some(*id)
+    };
+    unsafe { handle_ref(h) }.and_then(run).unwrap_or(0)
+}
+
 /// Dodge & burn overlay from the preview negative's local map, cached until
 /// the preview engine invalidates it.
 /// # Safety
@@ -286,6 +306,20 @@ pub unsafe extern "C" fn nlp_get_burn_overlay_image(h: *mut FfiHandle, out: *mut
         Some(())
     };
     unsafe { handle_mut(h) }.and_then(run).is_some()
+}
+
+/// Cached burn overlay id, or 0 when it would be (re)built.
+/// # Safety
+/// `h` must be null or a live handle.
+#[unsafe(no_mangle)]
+#[rustfmt::skip]
+pub unsafe extern "C" fn nlp_burn_overlay_id(h: *const FfiHandle) -> u64 {
+    let run = |handle: &FfiHandle| -> Option<u64> {
+        let id = handle.burn_overlay_id?;
+        handle.session.images.get_rgba(id)?;
+        Some(id)
+    };
+    unsafe { handle_ref(h) }.and_then(run).unwrap_or(0)
 }
 
 /// # Safety

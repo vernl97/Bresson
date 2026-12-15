@@ -2,6 +2,9 @@
 /// accumulator stays in L1d across every tap of the window.
 const STRIP: usize = 1024;
 
+#[cfg(target_arch = "aarch64")]
+use super::simd::{row_pass2_neon, row_pass4_neon};
+
 /// Geometry of a fractional box: the taps that weigh 1 on each side, the tap
 /// distance of the fractional pair, its weight and the box's total weight.
 #[derive(Clone, Copy)]
@@ -60,6 +63,33 @@ fn row_tap<const N: usize>(
 /// (`acc += add - sub`) is part of the output and must not change.
 pub(super) fn row_pass<const N: usize>(src: &[[f32; N]], out: &mut [[f32; N]], b: BoxBlur) {
     let w = src.len();
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: `N` is checked at compile time; the slices hold `w * N`
+        // contiguous floats, matching what the lane helpers read and write.
+        if N == 4 {
+            unsafe {
+                row_pass4_neon(
+                    src.as_ptr() as *const f32,
+                    out.as_mut_ptr() as *mut f32,
+                    w,
+                    b,
+                );
+            }
+            return;
+        }
+        if N == 2 {
+            unsafe {
+                row_pass2_neon(
+                    src.as_ptr() as *const f32,
+                    out.as_mut_ptr() as *mut f32,
+                    w,
+                    b,
+                );
+            }
+            return;
+        }
+    }
     let ri = b.inner as isize;
     let mut acc = [0.0f32; N];
     for k in -ri..=ri {

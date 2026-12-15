@@ -34,38 +34,41 @@ impl Session {
     /// Start proxy loads for the frames the grid shows first, then the rest in
     /// order, keeping only a few decodes in flight at once. Called every frame.
     pub fn pump_proxies(&mut self, visible: &[usize]) {
+        self.ensure_work();
         let cap = jobs::proxy_concurrency();
-        let mut loading = self
-            .frames
-            .iter()
-            .filter(|f| matches!(f.proxy, ProxyState::Loading))
-            .count();
-        if loading >= cap {
+        if self.work.proxy_loading >= cap || self.work.proxy_unloaded == 0 {
             return;
         }
-        let rest = (0..self.frames.len()).filter(|i| !visible.contains(i));
-        let order: Vec<usize> = visible.iter().copied().chain(rest).collect();
-        for i in order {
-            if loading >= cap {
-                break;
+        for &i in visible {
+            if self.work.proxy_loading >= cap || self.work.proxy_unloaded == 0 {
+                return;
             }
             if matches!(
                 self.frames.get(i).map(|f| &f.proxy),
                 Some(ProxyState::NotLoaded)
             ) {
                 self.request_proxy(i);
-                loading += 1;
+            }
+        }
+        for i in 0..self.frames.len() {
+            if self.work.proxy_loading >= cap || self.work.proxy_unloaded == 0 {
+                return;
+            }
+            if visible.contains(&i) {
+                continue;
+            }
+            if matches!(self.frames[i].proxy, ProxyState::NotLoaded) {
+                self.request_proxy(i);
             }
         }
     }
 
     pub fn request_proxy(&mut self, i: usize) {
-        let f = &mut self.frames[i];
-        if !matches!(f.proxy, ProxyState::NotLoaded) {
+        if !matches!(self.frames[i].proxy, ProxyState::NotLoaded) {
             return;
         }
-        f.proxy = ProxyState::Loading;
-        let path = f.path.clone();
+        self.transition_proxy(i, ProxyState::Loading);
+        let path = self.frames[i].path.clone();
         self.jobs.spawn(move || {
             let result = jobs::load_proxy_and_thumb(&path).map_err(|e| format!("{e:#}"));
             JobResult::Proxy { path, result }
@@ -82,10 +85,58 @@ impl Session {
         });
     }
 
+    fn pump_thumb_at(&mut self, i: usize, budget: &mut usize) {
+        if *budget == 0 {
+            return;
+        }
+        let Some(f) = self.frames.get(i) else {
+            return;
+        };
+        let path = f.path.clone();
+        if !self.thumbs_requested.insert(path.clone()) {
+            return;
+        }
+        if self.frames[i].thumb_src.is_some() {
+            return;
+        }
+        *budget -= 1;
+        self.jobs.spawn(move || {
+            let thumb = jobs::read_thumb(&path);
+            JobResult::Thumb { path, thumb }
+        });
+    }
+
+    /// Request cached grid thumbnails a bounded number per tick, visible
+    /// frames first, so folder load does not flood the pool with one job per
+    /// frame.
+    pub fn pump_thumbs(&mut self, visible: &[usize]) {
+        if self.frames.is_empty() || self.thumbs_requested.len() >= self.frames.len() {
+            return;
+        }
+        const PER_TICK: usize = 32;
+        let mut budget = PER_TICK;
+        for &i in visible {
+            if budget == 0 {
+                return;
+            }
+            self.pump_thumb_at(i, &mut budget);
+        }
+        for i in 0..self.frames.len() {
+            if budget == 0 {
+                return;
+            }
+            if visible.contains(&i) {
+                continue;
+            }
+            self.pump_thumb_at(i, &mut budget);
+        }
+    }
+
     /// Set the scan source of a frame without saved settings from its file
     /// (raw → digital camera, bitmap → TIF scan).
     pub fn auto_source(&mut self, i: usize, src: &SourceImage) {
         let mut invalidate = false;
+        let mut thumb_changed = false;
         {
             let f = &mut self.frames[i];
             if !f.source_auto {
@@ -96,9 +147,12 @@ impl Session {
             if f.sc.settings.source != detected {
                 f.sc.settings.source = detected;
                 f.sc.settings.film_base = detected.default_film_base();
-                f.thumb_dirty = true;
+                thumb_changed = true;
                 invalidate = self.editor_path.as_ref() == Some(&f.path);
             }
+        }
+        if thumb_changed {
+            self.set_thumb_dirty(i);
         }
         if invalidate {
             self.push_event(SessionEvent::InvalidateEditor);
@@ -108,9 +162,15 @@ impl Session {
     /// Start rendering the dirty thumbnails on the pool, a few at a time.
     pub fn render_thumbs(&mut self) {
         const MAX_IN_FLIGHT: usize = 8;
-        let mut in_flight = self.frames.iter().filter(|f| f.thumb_rendering).count();
-        let mut jobs = Vec::new();
-        let mut cleared = Vec::new();
+        self.ensure_work();
+        if self.work.thumb_rendering >= MAX_IN_FLIGHT || self.work.thumb_dirty == 0 {
+            return;
+        }
+        let mut in_flight = self.work.thumb_rendering;
+        let mut scheduled = 0;
+        let mut neg_added = 0;
+        let mut jobs = Vec::with_capacity(MAX_IN_FLIGHT);
+        let mut cleared = Vec::with_capacity(MAX_IN_FLIGHT);
         for f in self.frames.iter_mut() {
             if in_flight >= MAX_IN_FLIGHT {
                 break;
@@ -122,6 +182,9 @@ impl Session {
             let base = f.base_for(src);
             f.thumb_dirty = false;
             f.thumb_rendering = true;
+            if f.thumb_neg_ready && !f.thumb_neg_rendering {
+                neg_added += 1;
+            }
             f.thumb_neg_ready = false;
             cleared.push((f.path.clone(), f.thumb_neg_id.take()));
             jobs.push((
@@ -133,7 +196,11 @@ impl Session {
                 base,
             ));
             in_flight += 1;
+            scheduled += 1;
         }
+        self.work.thumb_dirty = self.work.thumb_dirty.saturating_sub(scheduled);
+        self.work.thumb_rendering = in_flight;
+        self.work.neg_pending += neg_added;
         for (path, id) in cleared {
             if let Some(id) = id {
                 self.images.release(id);
@@ -162,8 +229,13 @@ impl Session {
             return;
         }
         const MAX_IN_FLIGHT: usize = 8;
-        let mut in_flight = self.frames.iter().filter(|f| f.thumb_neg_rendering).count();
-        let mut jobs = Vec::new();
+        self.ensure_work();
+        if self.work.neg_rendering >= MAX_IN_FLIGHT || self.work.neg_pending == 0 {
+            return;
+        }
+        let mut in_flight = self.work.neg_rendering;
+        let mut scheduled = 0;
+        let mut jobs = Vec::with_capacity(MAX_IN_FLIGHT);
         for f in self.frames.iter_mut() {
             if in_flight >= MAX_IN_FLIGHT {
                 break;
@@ -176,7 +248,10 @@ impl Session {
             f.thumb_neg_rendering = true;
             jobs.push((f.path.clone(), src.clone(), f.sc.settings.clone(), base));
             in_flight += 1;
+            scheduled += 1;
         }
+        self.work.neg_pending = self.work.neg_pending.saturating_sub(scheduled);
+        self.work.neg_rendering = in_flight;
         for (path, src, settings, base) in jobs {
             self.jobs.spawn(move || {
                 let neg = pipeline::prepare_negative(&src, &settings, base);

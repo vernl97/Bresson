@@ -185,6 +185,10 @@ pub fn prepare_negative(src: &SourceImage, s: &Settings, base: [f32; 3]) -> Nega
 
 /// Give a negative prepared from `src` with `s`'s geometry its dodge & burn map.
 pub fn attach_local(neg: &mut Negative, src: &SourceImage, s: &Settings) {
+    if s.burn.is_empty() {
+        neg.local = None;
+        return;
+    }
     let map = decode::GeometryMap::new(
         src.width,
         src.height,

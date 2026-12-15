@@ -2,24 +2,70 @@ import Metal
 import MetalKit
 import QuartzCore
 
+/// Array- or FFI-lease-backed texel storage. Leased storage pins the Rust
+/// allocation until this object deallocates, after which Metal has copied the
+/// bytes into its own shared buffer (no intermediate Swift array).
+public final class MetalTexelBuffer<Element>: @unchecked Sendable {
+    public let count: Int
+    private let pointer: UnsafeRawPointer?
+    private let array: [Element]?
+    private let release: (() -> Void)?
+
+    public init(_ array: [Element]) {
+        self.count = array.count
+        self.pointer = nil
+        self.array = array
+        self.release = nil
+    }
+
+    public init(pointer: UnsafeRawPointer, count: Int, release: @escaping () -> Void) {
+        self.count = count
+        self.pointer = pointer
+        self.array = nil
+        self.release = release
+    }
+
+    public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R {
+        if let pointer {
+            return try body(UnsafeRawBufferPointer(start: pointer, count: count * MemoryLayout<Element>.stride))
+        }
+        if let array {
+            return try array.withUnsafeBufferPointer { buf in
+                try body(UnsafeRawBufferPointer(start: buf.baseAddress, count: buf.count * MemoryLayout<Element>.stride))
+            }
+        }
+        return try body(UnsafeRawBufferPointer(start: nil, count: 0))
+    }
+
+    deinit { release?() }
+}
+
 /// RGBA32F negative densities, row-major top-to-bottom (Rust `NegData`).
 public struct MetalNegInput: Sendable {
-    public var id: UInt64; public var width: UInt32; public var height: UInt32; public var texels: [Float]
-    public init(id: UInt64, width: UInt32, height: UInt32, texels: [Float]) { self.id = id; self.width = width; self.height = height; self.texels = texels }
+    public var id: UInt64; public var width: UInt32; public var height: UInt32; public var texels: MetalTexelBuffer<Float>
+    public init(id: UInt64, width: UInt32, height: UInt32, texels: [Float]) { self.id = id; self.width = width; self.height = height; self.texels = MetalTexelBuffer(texels) }
+    public init(id: UInt64, width: UInt32, height: UInt32, texels: MetalTexelBuffer<Float>) { self.id = id; self.width = width; self.height = height; self.texels = texels }
 }
 /// R32F dodge & burn stops (Rust `LocalData`); `.none` is the 1x1 id 0 map.
 public struct MetalLocalInput: Sendable {
-    public var id: UInt64; public var width: UInt32; public var height: UInt32; public var texels: [Float]
-    public init(id: UInt64, width: UInt32, height: UInt32, texels: [Float]) { self.id = id; self.width = width; self.height = height; self.texels = texels }
+    public var id: UInt64; public var width: UInt32; public var height: UInt32; public var texels: MetalTexelBuffer<Float>
+    public init(id: UInt64, width: UInt32, height: UInt32, texels: [Float]) { self.id = id; self.width = width; self.height = height; self.texels = MetalTexelBuffer(texels) }
+    public init(id: UInt64, width: UInt32, height: UInt32, texels: MetalTexelBuffer<Float>) { self.id = id; self.width = width; self.height = height; self.texels = texels }
     public static let none = MetalLocalInput(id: 0, width: 1, height: 1, texels: [0])
 }
 /// Curve/look tables (Rust `ViewData`): `tables` = TABLE_LEN float4s, `look` =
 /// strength/saturation/has-tables/identity, `out` = 3 output rows (luminance
 /// weights in w), `localK` = print tone per stop of dodge & burn.
 public struct MetalViewInput: Sendable {
-    public var id: UInt64; public var tables: [SIMD4<Float>]; public var look: SIMD4<Float>
+    public var id: UInt64; public var tables: MetalTexelBuffer<SIMD4<Float>>; public var look: SIMD4<Float>
     public var out: [SIMD4<Float>]; public var localK: Float; public var lutMin: Float; public var lutMax: Float; public var lutSize: Float
     public init(id: UInt64, tables: [SIMD4<Float>], look: SIMD4<Float> = SIMD4(0, 1, 0, 1),
+                out: [SIMD4<Float>] = [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0)],
+                localK: Float = 0, lutMin: Float = -0.5, lutMax: Float = 4.5, lutSize: Float = 8192) {
+        self.init(id: id, tables: MetalTexelBuffer(tables), look: look, out: out, localK: localK,
+                  lutMin: lutMin, lutMax: lutMax, lutSize: lutSize)
+    }
+    public init(id: UInt64, tables: MetalTexelBuffer<SIMD4<Float>>, look: SIMD4<Float> = SIMD4(0, 1, 0, 1),
                 out: [SIMD4<Float>] = [SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0)],
                 localK: Float = 0, lutMin: Float = -0.5, lutMax: Float = 4.5, lutSize: Float = 8192) {
         self.id = id; self.tables = tables; self.look = look; self.out = out; self.localK = localK
@@ -28,8 +74,9 @@ public struct MetalViewInput: Sendable {
 }
 /// RGBA8 overlay texture (clipping / burn mask / spot visualization).
 public struct MetalRgbaOverlayInput: Sendable {
-    public var id: UInt64; public var width: UInt32; public var height: UInt32; public var texels: [UInt8]
-    public init(id: UInt64, width: UInt32, height: UInt32, texels: [UInt8]) { self.id = id; self.width = width; self.height = height; self.texels = texels }
+    public var id: UInt64; public var width: UInt32; public var height: UInt32; public var texels: MetalTexelBuffer<UInt8>
+    public init(id: UInt64, width: UInt32, height: UInt32, texels: [UInt8]) { self.id = id; self.width = width; self.height = height; self.texels = MetalTexelBuffer(texels) }
+    public init(id: UInt64, width: UInt32, height: UInt32, texels: MetalTexelBuffer<UInt8>) { self.id = id; self.width = width; self.height = height; self.texels = texels }
 }
 
 /// Metal port of `GpuPreview` (src/app/gpu/mod.rs): caches textures/buffers
@@ -50,10 +97,14 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
         var viewID: UInt64 = 0; var negID: UInt64 = 0; var localID: UInt64 = .max
         var tablesBuffer: MTLBuffer?; var paramsBuffer: MTLBuffer?; var negTexture: MTLTexture?; var localTexture: MTLTexture?
     }
+    private struct Uploaded {
+        let texture: MTLTexture
+        let buffer: MTLBuffer?
+    }
     public let device: MTLDevice?
     private let queue: MTLCommandQueue?; private let library: MTLLibrary?; private let overlaySampler: MTLSamplerState?
     private var previewPipelines: [PipelineKey: MTLRenderPipelineState] = [:]; private var overlayPipelines: [PipelineKey: MTLRenderPipelineState] = [:]
-    private var negCache: [UInt64: MTLTexture] = [:]; private var localCache: [UInt64: MTLTexture] = [:]; private var overlayCache: [UInt64: MTLTexture] = [:]
+    private var negCache: [UInt64: Uploaded] = [:]; private var localCache: [UInt64: Uploaded] = [:]; private var overlayCache: [UInt64: Uploaded] = [:]
     /// Small triple-buffered overlay UV buffers reused across draws.
     private var overlayParamsBuffers: [MTLBuffer] = []; private var overlayParamsIndex = 0
     private var slots: [UInt8: Slot] = [:]
@@ -84,49 +135,74 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {
     }
 
     // MARK: Uploads (cached by id, like GpuPreview::prepare)
-    private func uploadedTexture(id: UInt64, format: MTLPixelFormat, w: UInt32, h: UInt32, label: String,
-                                 cache: [UInt64: MTLTexture], fill: (MTLTexture) -> Void) -> (texture: MTLTexture, inserted: Bool)? {
-        if let tex = cache[id] { return (tex, false) }
-        guard let device else { return nil }
+    /// One copy from the borrowed Rust buffer into a shared MTLBuffer, then a
+    /// texture view over that buffer (no intermediate Swift array, no second
+    /// CPU copy). Falls back to `replace` if buffer-backed textures are
+    /// unavailable for the format.
+    private func makeUploadedTexture(device: MTLDevice, format: MTLPixelFormat, w: UInt32, h: UInt32,
+                                     bytesPerRow: Int, byteCount: Int, label: String,
+                                     source: UnsafeRawPointer) -> Uploaded? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: Int(w), height: Int(h), mipmapped: false)
         d.usage = [.shaderRead]; d.storageMode = .shared
-        guard let tex = device.makeTexture(descriptor: d) else { return nil }; tex.label = label
-        fill(tex); return (tex, true)
+        // Buffer-backed textures require 16-byte aligned rows; otherwise fall
+        // back to a direct texture replace from the same borrowed bytes.
+        if bytesPerRow % 16 == 0,
+           let buffer = device.makeBuffer(bytes: source, length: byteCount, options: .storageModeShared) {
+            buffer.label = "\(label) buffer"
+            if let tex = buffer.makeTexture(descriptor: d, offset: 0, bytesPerRow: bytesPerRow) {
+                tex.label = label
+                return Uploaded(texture: tex, buffer: buffer)
+            }
+        }
+        guard let tex = device.makeTexture(descriptor: d) else { return nil }
+        tex.label = label
+        tex.replace(region: MTLRegionMake2D(0, 0, Int(w), Int(h)), mipmapLevel: 0,
+                    withBytes: source, bytesPerRow: bytesPerRow)
+        return Uploaded(texture: tex, buffer: nil)
     }
     public func upload(neg: MetalNegInput) -> MTLTexture? {
         guard neg.width > 0, neg.height > 0, neg.texels.count >= Int(neg.width) * Int(neg.height) * 4 else { return nil }
-        let result = uploadedTexture(id: neg.id, format: .rgba32Float, w: neg.width, h: neg.height, label: "preview negative", cache: negCache) { tex in
-            neg.texels.withUnsafeBytes { raw in
-                if let b = raw.baseAddress {
-                    tex.replace(region: MTLRegionMake2D(0, 0, Int(neg.width), Int(neg.height)), mipmapLevel: 0, withBytes: b, bytesPerRow: Int(neg.width) * 16)
-                }
-            }
+        if let cached = negCache[neg.id] { return cached.texture }
+        guard let device else { return nil }
+        let w = Int(neg.width), h = Int(neg.height)
+        let uploaded = neg.texels.withUnsafeBytes { raw -> Uploaded? in
+            guard let b = raw.baseAddress else { return nil }
+            return makeUploadedTexture(device: device, format: .rgba32Float, w: neg.width, h: neg.height,
+                                       bytesPerRow: w * 16, byteCount: w * h * 16,
+                                       label: "preview negative", source: b)
         }
-        if let result, result.inserted { negCache[neg.id] = result.texture }; return result?.texture
+        if let uploaded { negCache[neg.id] = uploaded; return uploaded.texture }
+        return nil
     }
     public func upload(local: MetalLocalInput) -> MTLTexture? {
         guard local.width > 0, local.height > 0, local.texels.count >= Int(local.width) * Int(local.height) else { return nil }
-        let result = uploadedTexture(id: local.id, format: .r32Float, w: local.width, h: local.height, label: "preview dodge & burn", cache: localCache) { tex in
-            local.texels.withUnsafeBytes { raw in
-                if let b = raw.baseAddress {
-                    tex.replace(region: MTLRegionMake2D(0, 0, Int(local.width), Int(local.height)), mipmapLevel: 0, withBytes: b, bytesPerRow: Int(local.width) * 4)
-                }
-            }
+        if let cached = localCache[local.id] { return cached.texture }
+        guard let device else { return nil }
+        let w = Int(local.width), h = Int(local.height)
+        let uploaded = local.texels.withUnsafeBytes { raw -> Uploaded? in
+            guard let b = raw.baseAddress else { return nil }
+            return makeUploadedTexture(device: device, format: .r32Float, w: local.width, h: local.height,
+                                       bytesPerRow: w * 4, byteCount: w * h * 4,
+                                       label: "preview dodge & burn", source: b)
         }
-        if let result, result.inserted { localCache[local.id] = result.texture }; return result?.texture
+        if let uploaded { localCache[local.id] = uploaded; return uploaded.texture }
+        return nil
     }
     public func upload(overlay: MetalRgbaOverlayInput) -> MTLTexture? {
         guard overlay.width > 0, overlay.height > 0, overlay.texels.count >= Int(overlay.width) * Int(overlay.height) * 4 else { return nil }
+        if let cached = overlayCache[overlay.id] { return cached.texture }
+        guard let device else { return nil }
+        let w = Int(overlay.width), h = Int(overlay.height)
         // sRGB format: sampled decoded to linear, re-encoded by the sRGB
         // drawable on write, so overlay colours round-trip unchanged.
-        let result = uploadedTexture(id: overlay.id, format: .rgba8Unorm_srgb, w: overlay.width, h: overlay.height, label: "preview overlay", cache: overlayCache) { tex in
-            overlay.texels.withUnsafeBytes { raw in
-                if let b = raw.baseAddress {
-                    tex.replace(region: MTLRegionMake2D(0, 0, Int(overlay.width), Int(overlay.height)), mipmapLevel: 0, withBytes: b, bytesPerRow: Int(overlay.width) * 4)
-                }
-            }
+        let uploaded = overlay.texels.withUnsafeBytes { raw -> Uploaded? in
+            guard let b = raw.baseAddress else { return nil }
+            return makeUploadedTexture(device: device, format: .rgba8Unorm_srgb, w: overlay.width, h: overlay.height,
+                                       bytesPerRow: w * 4, byteCount: w * h * 4,
+                                       label: "preview overlay", source: b)
         }
-        if let result, result.inserted { overlayCache[overlay.id] = result.texture }; return result?.texture
+        if let uploaded { overlayCache[overlay.id] = uploaded; return uploaded.texture }
+        return nil
     }
 
     /// Upload changed data and keep the slot current (mirrors `prepare`).

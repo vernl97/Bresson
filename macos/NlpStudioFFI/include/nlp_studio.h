@@ -80,6 +80,23 @@ typedef struct NlpGpuViewData {
     uint32_t lut_size;
 } NlpGpuViewData;
 
+/* Opaque lease pinning a borrowed view's backing buffer until freed. */
+typedef struct NlpLease NlpLease;
+/* Free a lease from any nlp_acquire_* call; NULL is a no-op. */
+void nlp_lease_free(NlpLease *lease);
+
+/* Readout at (u, v) without JSON; false when nothing is rendered. */
+typedef struct NlpReadout {
+    uint8_t valid;
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+    uint8_t has_density;
+    float d0;
+    float d1;
+    float d2;
+} NlpReadout;
+
 /* --- Session driving --------------------------------------------------- */
 void nlp_set_time(FfiHandle *h, double time);
 /* Deserialize json as a session Action and dispatch it; true on success. */
@@ -120,6 +137,15 @@ bool nlp_get_gpu_local(const FfiHandle *h, bool before_slot, NlpLocalDataView *o
 bool nlp_get_image_rgb(const FfiHandle *h, uint64_t id, NlpRgbImageView *out);
 bool nlp_get_image_rgba(const FfiHandle *h, uint64_t id, NlpRgbaImageView *out);
 bool nlp_release_image(FfiHandle *h, uint64_t id);
+/* Leased variants: fill `out` and return a token pinning the backing buffer
+   against preview replacement / image release until nlp_lease_free. NULL on
+   failure. */
+NlpLease *nlp_acquire_gpu_neg(const FfiHandle *h, NlpNegDataView *out);
+NlpLease *nlp_acquire_gpu_view(const FfiHandle *h, bool before_slot, NlpGpuViewData *out);
+NlpLease *nlp_acquire_gpu_local(const FfiHandle *h, bool before_slot, NlpLocalDataView *out);
+NlpLease *nlp_acquire_image_rgba(const FfiHandle *h, uint64_t id, NlpRgbaImageView *out);
+/* Compact readout at (u, v), false when nothing is rendered. */
+bool nlp_readout(const FfiHandle *h, float u, float v, NlpReadout *out);
 /* {"text": "RGB .. · D ..", "rgb": [r,g,b], "density": [d0,d1,d2]|null}
    at (u, v), or NULL when nothing is rendered. */
 char *nlp_readout_json(const FfiHandle *h, float u, float v);
@@ -147,8 +173,12 @@ bool nlp_canvas_to_screen(const FfiHandle *h, size_t index, float rect_x, float 
                           float *out_x, float *out_y);
 /* Grayscale RGBA8 visualize-spots overlay at the given level (0..1). */
 bool nlp_get_visualize_spots_image(FfiHandle *h, float level, NlpRgbaImageView *out);
+/* Cached overlay id for the level, or 0 when it would be (re)built. */
+uint64_t nlp_visualize_spots_id(const FfiHandle *h, float level);
 /* Dodge & burn overlay (warm = dodge, blue = burn) as RGBA8. */
 bool nlp_get_burn_overlay_image(FfiHandle *h, NlpRgbaImageView *out);
+/* Cached burn overlay id, or 0 when it would be (re)built. */
+uint64_t nlp_burn_overlay_id(const FfiHandle *h);
 /* Write the modelled ColorChecker synth negative, ev stops over. */
 bool nlp_write_synth_negative(const char *path, double ev);
 

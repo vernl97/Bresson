@@ -6,12 +6,17 @@ use super::bitmap::{
     PxLut, convert_predictor_row, convert_row, srgb_u8_lut, srgb_u16_lut, trc_table_u8,
     trc_table_u16,
 };
+use super::proxy::{Plan, tiff_proxy};
+use super::proxy_deflate::deflate_proxy;
 use super::{SourceImage, SourceInfo, color, icc};
 
 /// Decode the common scanner TIFF directly: chunky 8/16-bit RGB strips,
 /// uncompressed or Deflate, optional horizontal predictor. Returns `None` for
 /// anything it does not fully understand, so the caller can use `image`.
-pub(super) fn try_load_tiff_fast(bytes: &[u8]) -> Option<Result<SourceImage>> {
+pub(super) fn try_load_tiff_fast(
+    bytes: &[u8],
+    max_long_edge: Option<usize>,
+) -> Option<Result<SourceImage>> {
     use rayon::prelude::*;
     use std::io::Read;
     use tiff::tags::Tag;
@@ -100,6 +105,14 @@ pub(super) fn try_load_tiff_fast(bytes: &[u8]) -> Option<Result<SourceImage>> {
         .get_tag_u8_vec(Tag::IccProfile)
         .ok()
         .and_then(|b| icc::parse(&b));
+    // Reuse the decoder's parsed IFD instead of probing the file again.
+    let software = dec
+        .find_tag(Tag::Software)
+        .ok()
+        .flatten()
+        .and_then(|v| v.into_string().ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     let srgb = color::rgb_to_rgb(&color::SRGB, &color::MELISSA);
     let to_mel = match &profile {
         Some(p) if !p.is_srgb_primaries() => p.to_melissa(),
@@ -113,65 +126,108 @@ pub(super) fn try_load_tiff_fast(bytes: &[u8]) -> Option<Result<SourceImage>> {
         (Some(t), _) => PxLut::Icc16(trc_table_u16(t)),
     };
     let row_bytes = w * 3 * sample_bytes;
-    let mut data = vec![[0.0f32; 3]; w * h];
-    if compression == 1 {
-        for (si, &cnt) in counts.iter().enumerate() {
-            let rows = rows_per_strip.min(h - si * rows_per_strip);
-            if cnt < (rows * row_bytes) as u64 {
+    let plan = max_long_edge.and_then(|m| Plan::new(w, h, m));
+    let (out_w, out_h, data) = if let Some(plan) = plan {
+        // Proxy: fuse conversion with the box average and never allocate the
+        // full-resolution float frame.
+        let data = if compression == 1 {
+            for (si, &cnt) in counts.iter().enumerate() {
+                let rows = rows_per_strip.min(h - si * rows_per_strip);
+                if cnt < (rows * row_bytes) as u64 {
+                    return None;
+                }
+            }
+            tiff_proxy(
+                &plan,
+                |r| {
+                    let si = r / rows_per_strip;
+                    let off = offsets[si] as usize + (r - si * rows_per_strip) * row_bytes;
+                    bytes.get(off..off + row_bytes)
+                },
+                sample_bytes,
+                le,
+                &lut,
+                predictor,
+            )?
+        } else {
+            deflate_proxy(
+                &plan,
+                h,
+                bytes,
+                &offsets,
+                &counts,
+                rows_per_strip,
+                row_bytes,
+                sample_bytes,
+                le,
+                &lut,
+                predictor,
+            )?
+        };
+        (plan.ow, plan.oh, data)
+    } else {
+        let mut data = vec![[0.0f32; 3]; w * h];
+        if compression == 1 {
+            for (si, &cnt) in counts.iter().enumerate() {
+                let rows = rows_per_strip.min(h - si * rows_per_strip);
+                if cnt < (rows * row_bytes) as u64 {
+                    return None;
+                }
+            }
+            let res =
+                data.par_chunks_mut(w)
+                    .enumerate()
+                    .try_for_each(|(r, out)| -> Result<(), ()> {
+                        let si = r / rows_per_strip;
+                        let off = offsets[si] as usize + (r - si * rows_per_strip) * row_bytes;
+                        let raw = bytes.get(off..off + row_bytes).ok_or(())?;
+                        if predictor == 1 {
+                            convert_row(raw, out, sample_bytes, le, &lut);
+                        } else {
+                            convert_predictor_row(raw, out, sample_bytes, le, &lut);
+                        }
+                        Ok(())
+                    });
+            if res.is_err() {
+                return None;
+            }
+        } else {
+            let par_rows = offsets.len() < rayon::current_num_threads() * 2;
+            let res = data
+                .par_chunks_mut(rows_per_strip * w)
+                .enumerate()
+                .try_for_each_init(Vec::<u8>::new, |buf, (si, out)| -> Result<(), ()> {
+                    let off = offsets[si] as usize;
+                    let cnt = counts[si] as usize;
+                    let rows = out.len() / w;
+                    let expected = rows * row_bytes;
+                    buf.clear();
+                    buf.resize(expected, 0);
+                    let mut z =
+                        flate2::read::ZlibDecoder::new(bytes.get(off..off + cnt).ok_or(())?);
+                    z.read_exact(buf.as_mut_slice()).map_err(|_| ())?;
+                    convert_strip_rows(
+                        buf.as_slice(),
+                        out,
+                        w,
+                        row_bytes,
+                        sample_bytes,
+                        le,
+                        &lut,
+                        predictor,
+                        par_rows,
+                    );
+                    Ok(())
+                });
+            if res.is_err() {
                 return None;
             }
         }
-        let res = data
-            .par_chunks_mut(w)
-            .enumerate()
-            .try_for_each(|(r, out)| -> Result<(), ()> {
-                let si = r / rows_per_strip;
-                let off = offsets[si] as usize + (r - si * rows_per_strip) * row_bytes;
-                let raw = bytes.get(off..off + row_bytes).ok_or(())?;
-                if predictor == 1 {
-                    convert_row(raw, out, sample_bytes, le, &lut);
-                } else {
-                    convert_predictor_row(raw, out, sample_bytes, le, &lut);
-                }
-                Ok(())
-            });
-        if res.is_err() {
-            return None;
-        }
-    } else {
-        let par_rows = offsets.len() < rayon::current_num_threads() * 2;
-        let res = data
-            .par_chunks_mut(rows_per_strip * w)
-            .enumerate()
-            .try_for_each_init(Vec::<u8>::new, |buf, (si, out)| -> Result<(), ()> {
-                let off = offsets[si] as usize;
-                let cnt = counts[si] as usize;
-                let rows = out.len() / w;
-                let expected = rows * row_bytes;
-                buf.clear();
-                buf.resize(expected, 0);
-                let mut z = flate2::read::ZlibDecoder::new(bytes.get(off..off + cnt).ok_or(())?);
-                z.read_exact(buf.as_mut_slice()).map_err(|_| ())?;
-                convert_strip_rows(
-                    buf.as_slice(),
-                    out,
-                    w,
-                    row_bytes,
-                    sample_bytes,
-                    le,
-                    &lut,
-                    predictor,
-                    par_rows,
-                );
-                Ok(())
-            });
-        if res.is_err() {
-            return None;
-        }
-    }
+        (w, h, data)
+    };
     Some(Ok(SourceImage {
-        width: w,
-        height: h,
+        width: out_w,
+        height: out_h,
         data,
         to_melissa: color::to_f32(&to_mel),
         as_shot_wb: [1.0; 3],
@@ -183,7 +239,7 @@ pub(super) fn try_load_tiff_fast(bytes: &[u8]) -> Option<Result<SourceImage>> {
             full_height: h,
             exposure: None,
             linear_raw: false,
-            software: tiff_software(&mut std::io::Cursor::new(bytes)).unwrap_or_default(),
+            software,
             icc_trc: trc.is_some(),
         },
     }))

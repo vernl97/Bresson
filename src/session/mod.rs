@@ -24,15 +24,17 @@ pub mod proxy;
 pub mod results;
 pub mod roll;
 pub mod snapshot;
+mod summary;
 pub mod tools;
 pub mod types;
+mod work;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod wire_tests;
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use crate::engine::settings::{ExportSettings, Settings};
@@ -120,6 +122,13 @@ pub struct Session {
     revision: u64,
     /// The config directory defaults were loaded from, when explicit.
     pub(crate) config_dir: Option<PathBuf>,
+    /// Cached path → frame index map for O(1) lookups; falls back to a scan
+    /// when absent or stale (tests inject frames directly).
+    pub(crate) path_index: HashMap<PathBuf, usize>,
+    /// Cached work tallies so idle ticks skip full frame scans.
+    pub(crate) work: work::WorkCounts,
+    /// Frame paths whose cached grid thumbnail was requested.
+    pub(crate) thumbs_requested: HashSet<PathBuf>,
     events: Vec<SessionEvent>,
 }
 
@@ -224,6 +233,9 @@ impl Session {
             editor_image: ProxyState::NotLoaded,
             revision: 0,
             config_dir: None,
+            path_index: HashMap::new(),
+            work: work::WorkCounts::default(),
+            thumbs_requested: HashSet::new(),
             events: Vec::new(),
         }
     }
@@ -262,7 +274,9 @@ impl Session {
     /// queues, run auto-conversion, schedule dirty thumbnails, and autosave.
     pub fn tick(&mut self, visible_frames: &[usize], negatives_shown: bool) {
         let events_before = self.events.len();
+        self.ensure_work();
         self.poll_jobs();
+        self.pump_thumbs(visible_frames);
         self.pump_proxies(visible_frames);
         self.pump_exports();
         self.auto_tick(visible_frames);

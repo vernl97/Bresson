@@ -9,7 +9,7 @@ use crate::engine::decode::{self, SourceImage};
 use crate::engine::sidecar;
 
 use super::super::types::THUMB_SIZE;
-use super::cache::{CACHE_CAP, maybe_trim_cache, read_cache_hit, thumb_cache_path, write_cache};
+use super::cache::{CACHE_CAP, maybe_trim_cache, read_cache_hit, write_cache};
 use super::{EDITOR_SIZE, PROXY_SIZE};
 
 static NETWORK_FOLDER: AtomicBool = AtomicBool::new(false);
@@ -90,13 +90,13 @@ pub fn load_proxy(path: &Path) -> anyhow::Result<SourceImage> {
 
 /// [`load_proxy`] for the grid's background job: a cache miss returns the
 /// decoded proxy immediately and streams the cache file to disk on the pool.
-fn load_proxy_async(path: &Path) -> anyhow::Result<Arc<SourceImage>> {
-    let cache = sidecar::proxy_cache_path(path);
-    if let Some(img) = cache.as_deref().and_then(read_cache_hit) {
+fn load_proxy_async(path: &Path, cache: Option<&Path>) -> anyhow::Result<Arc<SourceImage>> {
+    if let Some(img) = cache.and_then(read_cache_hit) {
         return Ok(Arc::new(img));
     }
     let img = Arc::new(decode::load(path, Some(PROXY_SIZE))?);
     if let Some(c) = cache {
+        let c = c.to_path_buf();
         let img = img.clone();
         rayon::spawn(move || {
             write_cache(&c, &img);
@@ -146,20 +146,20 @@ pub fn load_editor(path: &Path) -> anyhow::Result<Arc<SourceImage>> {
 }
 
 pub(crate) fn load_proxy_and_thumb(path: &Path) -> anyhow::Result<(Arc<SourceImage>, SourceImage)> {
-    let proxy = load_proxy_async(path)?;
-    let cached = thumb_cache_path(path);
-    if let Some(c) = &cached
+    let (proxy_cache, thumb_cache) = sidecar::cache_paths(path);
+    let proxy = load_proxy_async(path, proxy_cache.as_deref())?;
+    if let Some(c) = &thumb_cache
         && let Some(thumb) = super::cache::read_cache(c)
     {
         return Ok((proxy, thumb));
     }
     let thumb = make_thumb(&proxy);
-    if let Some(c) = cached
+    if let Some(c) = &thumb_cache
         && !c.exists()
     {
         let _ = std::fs::create_dir_all(sidecar::project_dir(path));
-        write_cache(&c, &thumb);
-        sidecar::remove_stale_thumbs(path, &c);
+        write_cache(c, &thumb);
+        sidecar::remove_stale_thumbs(path, c);
     }
     Ok((proxy, thumb))
 }

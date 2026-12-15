@@ -117,7 +117,7 @@ extension EditorStore {
     }
 
     func updateReadout(u: Float, v: Float) {
-        let next = bridge.readout(u: u, v: v)?.text
+        let next = bridge.readoutText(u: u, v: v)
         if readoutText != next { readoutText = next }
     }
 
