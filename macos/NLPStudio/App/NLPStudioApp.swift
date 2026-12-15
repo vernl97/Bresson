@@ -1,10 +1,22 @@
 import AppKit
 import SwiftUI
 
-/// Flushes the Rust session (pending saves) when the app terminates.
+/// Confirms before quitting and flushes the Rust session (pending saves)
+/// when the app terminates.
 private final class AppTerminationDelegate: NSObject, NSApplicationDelegate {
     // Only touched on the main thread (App init and termination callback).
     nonisolated(unsafe) static weak var store: EditorStore?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Are you sure you want to quit?"
+        alert.informativeText = "Any pending changes will be saved before quitting."
+        alert.addButton(withTitle: "Quit")
+        let cancel = alert.addButton(withTitle: "Cancel")
+        cancel.keyEquivalent = "\u{1b}"
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         AppTerminationDelegate.store?.flushAndClose()
