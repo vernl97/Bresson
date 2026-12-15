@@ -75,16 +75,6 @@ impl Session {
         });
     }
 
-    /// Read the cached thumbnail source of a frame. These jobs are cheap, so
-    /// they are queued ahead of the proxies and the grid fills in first.
-    pub fn request_thumb(&self, i: usize) {
-        let path = self.frames[i].path.clone();
-        self.jobs.spawn(move || {
-            let thumb = jobs::read_thumb(&path);
-            JobResult::Thumb { path, thumb }
-        });
-    }
-
     fn pump_thumb_at(&mut self, i: usize, budget: &mut usize) {
         if *budget == 0 {
             return;

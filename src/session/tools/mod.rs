@@ -47,7 +47,6 @@ pub struct CanvasMap {
     map: GeometryMap,
     w: f32,
     h: f32,
-    long: f32,
     rect: Rect2,
 }
 
@@ -65,7 +64,6 @@ impl CanvasMap {
             ),
             w: src.width as f32,
             h: src.height as f32,
-            long: src.width.max(src.height) as f32,
             rect,
         }
     }
@@ -88,11 +86,6 @@ impl CanvasMap {
             ((sx + 0.5) / self.w).clamp(0.0, 1.0),
             ((sy + 0.5) / self.h).clamp(0.0, 1.0),
         ]
-    }
-
-    /// A radius on the canvas, in screen points.
-    pub fn screen_radius(&self, radius: f32) -> f32 {
-        radius * self.long * self.rect.width() / self.map.out.0 as f32
     }
 
     /// Whether a source point shows inside the crop.

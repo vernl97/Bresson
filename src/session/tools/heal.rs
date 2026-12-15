@@ -12,10 +12,6 @@ pub const MIN_RADIUS: f32 = 0.0008;
 pub const MAX_RADIUS: f32 = 0.08;
 /// A `[` or `]` press changes the size by this factor.
 pub const SIZE_STEP: f32 = 1.2;
-/// How near the rim (screen points) a drag resizes rather than moves.
-pub const RIM_GRAB: f32 = 5.0;
-/// A press that wanders less than this (screen points) is a click: one round spot.
-pub const CLICK_SLOP: f32 = 4.0;
 
 /// When the spots' circles show.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -138,11 +134,6 @@ impl HealEdit {
         let k = if larger { SIZE_STEP } else { 1.0 / SIZE_STEP };
         self.radius = (self.radius * k).clamp(MIN_RADIUS, MAX_RADIUS);
         self.radius
-    }
-
-    #[cfg(test)]
-    pub fn set_visualize(&mut self, on: bool) {
-        self.visualize = on;
     }
 }
 

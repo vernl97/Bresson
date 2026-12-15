@@ -10,8 +10,6 @@ pub const MIN_RADIUS: f32 = 0.004;
 pub const MAX_RADIUS: f32 = 0.3;
 /// A `[` or `]` press changes the size by this factor.
 pub const SIZE_STEP: f32 = 1.2;
-/// Screen points the pointer moves before the stroke gets a new point.
-pub const POINT_STEP: f32 = 2.0;
 
 /// Size as the panel shows it: 1..=100, even steps being even ratios of the radius.
 pub fn size_of(radius: f32) -> f32 {
