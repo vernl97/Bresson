@@ -61,6 +61,13 @@ final class NlpBridge {
         if let handle { nlp_set_time(handle, CFAbsoluteTimeGetCurrent()) }
     }
 
+    /// An inert bridge for SwiftUI previews: no Rust session is created and
+    /// every FFI call no-ops (`handle == nil`).
+    init(previewOnly: Bool) {
+        _ = previewOnly
+        handle = nil
+    }
+
     deinit {
         wakeBox?.takeUnretainedValue().bridge = nil
         if let handle {

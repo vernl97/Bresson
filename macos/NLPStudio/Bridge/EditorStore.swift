@@ -101,6 +101,14 @@ final class EditorStore {
         self.init(openPath: initialPath, configDir: nil)
     }
 
+    /// Preview-only store backed by an inert bridge (no Rust session, no
+    /// ticking). Mock state is injected by `PreviewFixtures`.
+    init(preview: Bool) {
+        _ = preview
+        bridge = NlpBridge(previewOnly: true)
+        presets = WirePresetsCatalog()
+    }
+
     // MARK: Convenience computed properties
 
     var hasOpenFrame: Bool { editor != nil }
