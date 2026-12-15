@@ -89,7 +89,7 @@ private struct FilmstripThumbnailView: View {
     private let flagSlot: CGFloat = 20
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .bottomLeading) {
             Button(action: onSelect) {
                 thumbnail
                     .frame(maxWidth: .infinity)
@@ -184,16 +184,10 @@ private struct FilmstripThumbnailView: View {
         case .reject: isOn ? "xmark.circle.fill" : "xmark.circle"
         case .none: "flag"
         }
-        let tint: Color = switch flag {
-        case .pick: isOn ? EditorColor.statusPick : EditorColor.foregroundPrimary.opacity(0.85)
-        case .reject: isOn ? EditorColor.statusReject : EditorColor.foregroundPrimary.opacity(0.85)
-        case .none: EditorColor.foregroundSecondary
-        }
-
         Button { onToggleFlag(flag) } label: {
             Image(systemName: symbol)
                 .appText(.micro)
-                .foregroundStyle(tint)
+                .foregroundStyle(EditorColor.foregroundPrimary)
                 .frame(width: flagSlot, height: flagSlot)
                 .contentShape(Rectangle())
         }

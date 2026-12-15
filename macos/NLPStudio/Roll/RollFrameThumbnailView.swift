@@ -46,7 +46,7 @@ struct RollFrameThumbnailView: View {
                         lineWidth: 0.75
                     )
             }
-            .overlay(alignment: .topLeading) {
+            .overlay(alignment: .bottomLeading) {
                 if isHovered || frame.flag != .none {
                     flagBadge
                         .padding(Spacing.xs + 2)
@@ -115,16 +115,10 @@ struct RollFrameThumbnailView: View {
         case .reject: isOn ? "xmark.circle.fill" : "xmark.circle"
         case .none: "flag"
         }
-        let tint: Color = switch flag {
-        case .pick: isOn ? EditorColor.statusPick : EditorColor.foregroundPrimary.opacity(0.85)
-        case .reject: isOn ? EditorColor.statusReject : EditorColor.foregroundPrimary.opacity(0.85)
-        case .none: EditorColor.foregroundSecondary
-        }
-
         Button { toggleFlag(flag) } label: {
             Image(systemName: symbol)
                 .appText(.panelSymbol)
-                .foregroundStyle(tint)
+                .foregroundStyle(EditorColor.foregroundPrimary)
                 .frame(width: flagSlot, height: flagSlot)
                 .contentShape(Rectangle())
         }
