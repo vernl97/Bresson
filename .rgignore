@@ -1,5 +1,6 @@
 # Agent/search ignore: generated, vendored, binary — still tracked in git where needed.
-# Keep .ignore, .rgignore, .claudeignore, .cursorignore in sync.
+# Keep .ignore, .rgignore, .claudeignore, .cursorignore byte-identical.
+# Cargo.lock is tracked in git for this binary crate; ignored here for search only.
 target/
 debug/
 build/
@@ -23,6 +24,7 @@ DerivedData/
 *.icns
 **/*.rs.bk
 Cargo.lock
+skills-lock.json
 package-lock.json
 npm-shrinkwrap.json
 yarn.lock
@@ -93,6 +95,7 @@ docs/images/
 .vscode/
 .idea/
 .agent/
+.agents/
 tmp/
 testphotos/
 testroll/

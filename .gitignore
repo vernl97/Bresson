@@ -70,8 +70,7 @@ Thumbs.db
 Desktop.ini
 
 # Lockfiles
-# Cargo.lock is committed for this binary crate; keep lockfiles ignored elsewhere.
-/Cargo.lock
+# Cargo.lock is committed for this binary crate (application); other lockfiles are ignored.
 package-lock.json
 npm-shrinkwrap.json
 yarn.lock
@@ -114,6 +113,8 @@ grcov/
 /docs/book
 
 .agent/
+.agents/
+skills-lock.json
 tmp/
 
 # Binary fixtures and media

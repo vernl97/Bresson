@@ -54,22 +54,27 @@ functional area:
 │   │   ├── testchart/    # Physically modelled ColorChecker negative (tests)
 │   │   ├── batch.rs      # Headless batch conversion used by the CLI
 │   │   ├── contact.rs    # Contact-sheet rendering
-│   │   └── scan_check.rs # Ignored real-scan quality harness (`#[cfg(test)]`)
+│   │   ├── scan_check.rs # Ignored real-scan quality harness (`#[cfg(test)]`)
+│   │   └── perf_bench.rs # Standalone performance harness (exempt from line ratchet)
 │   ├── session/          # UI-free application state and orchestration
 │   │   ├── jobs/         # Rayon background job pool (no work on UI thread)
+│   │   ├── library/      # Roll/folder library state and persistence
+│   │   ├── preview/      # Preview request/cache/render state
+│   │   ├── roll/         # Roll session state and summaries
+│   │   ├── tools/        # Crop/heal/burn session tool state
+│   │   ├── types/        # Frame/edit/roll/progress/UI types
 │   │   ├── convert.rs    # Conversion orchestration
 │   │   ├── export.rs     # Export orchestration / queue
-│   │   ├── library.rs    # Roll/folder library state
 │   │   ├── editor.rs     # Editor session state
-│   │   ├── history.rs    # Undo/redo history
-│   │   └── roll.rs       # Roll state and summaries
+│   │   └── history.rs    # Undo/redo history
 │   └── ffi/              # C ABI for the macOS app (staticlib)
 │       ├── mod.rs        # Handle, image views, lifecycle/free functions
 │       ├── dispatch.rs   # JSON `Action` dispatch and snapshots
-│       ├── preview.rs    # CPU/GPU preview requests and readout
+│       ├── lease.rs      # Image-view leases
+│       ├── preview/      # CPU/GPU preview requests, update and readout
 │       └── tools.rs      # Crop/heal/burn tool endpoints
 ├── macos/                # SwiftUI + Metal macOS app (links libnlp_studio.a)
-│   ├── NLPStudio/        # App, Bridge/, Editor/, Roll/, Metal/, DesignSystem/
+│   ├── NLPStudio/        # App, Bridge/, Editor/, Roll/, Metal/, DesignSystem/, Preview/, Welcome/
 │   ├── NLPStudioTests/   # Wire-model and Metal-vs-CPU parity tests
 │   └── NLPStudio.xcodeproj
 ├── assets/               # Embedded data: looks.json, fonts, app icons
@@ -81,14 +86,16 @@ functional area:
 │   ├── make_dmg.sh       # Build `NLP Studio.app` + drag-to-Applications DMG
 │   └── AppIcon.icns      # Fallback app icon
 └── scripts/
-    └── check-fast.sh     # fmt + clippy + boundary greps + 400-line ratchet + golden tests
+    └── check-fast.sh     # fmt + all-features clippy + boundaries + Rust/Swift line ratchets + ignore sync + targeted tests
 ```
 
 Layer rule, enforced by `scripts/check-fast.sh` boundary greps:
 `macos/` → `src/ffi/` → `src/session/` → `src/engine/`; `src/cli.rs` →
 `src/engine/` directly. `src/engine/` must not reference the FFI layer,
-session, CLI, or any GUI crate. `src/session/` and `src/ffi/` must not
-reference any GUI shell.
+session, CLI, or any GUI crate (`crate::app`, `eframe`, `egui`).
+`src/session/` must not reference `crate::ffi`, `crate::cli`, `crate::app`,
+`eframe`, or `egui`; `src/ffi/` must not reference GUI crates. Production
+Rust and Swift files stay <=400 lines (see §7).
 
 ## 2. High-Level System Diagram
 
@@ -289,10 +296,14 @@ encryption at rest, safety is enforced via structural invariants and
 
 1. **Module boundaries & 400-line file ratchet:** `scripts/check-fast.sh`
    enforces import greps (`src/engine` cannot reference `crate::app`,
-   `crate::session`, `crate::cli`, `eframe`, or `egui`; `src/session` and
-   `src/ffi` cannot reference `crate::app`, `eframe`, or `egui`) and a
-   **400-line limit** on production files under `src/`
-   (tests and the `scan_check`/`perf_bench` harnesses are exempt).
+   `crate::session`, `crate::ffi`, `crate::cli`, `eframe`, or `egui`;
+   `src/session` cannot reference `crate::app`, `crate::ffi`, `crate::cli`,
+   `eframe`, or `egui`; `src/ffi` cannot reference `crate::app`, `eframe`, or
+   `egui`) and a **400-line limit** on production Rust files under `src/`
+   (`tests.rs` and the `scan_check`/`perf_bench` harnesses are exempt) and on
+   all production Swift files under `macos/NLPStudio/` (Xcode tests live in
+   `macos/NLPStudioTests/`). The script also checks that `.ignore`,
+   `.rgignore`, `.claudeignore`, and `.cursorignore` are byte-identical.
 2. **Analysis & sidecar invalidation:** Any new `Settings` field affecting
    analysis must be included in `AnalysisKey` (with `#[serde(default)]` on
    new fields) so frames do not wrongly reuse stale analyses. Bump
@@ -322,7 +333,7 @@ cargo run --release -- help              # CLI help (convert / synth)
 scripts/build-rust-ffi.sh fast           # staticlib for SwiftUI app Debug (no LTO)
 scripts/build-rust-ffi.sh release        # staticlib for SwiftUI app Release/DMG
 open macos/NLPStudio.xcodeproj           # build/run the macOS app in Xcode
-scripts/check-fast.sh                    # fmt + clippy (-D warnings) + boundaries + 400-line check + golden tests (~4s warm)
+scripts/check-fast.sh                    # fmt + all-features clippy (-D warnings) + boundaries + Rust/Swift line ratchets + ignore sync + targeted tests (~4s warm)
 cargo fmt --all                          # deterministic formatting (rustfmt.toml)
 ```
 
@@ -352,7 +363,7 @@ Always run `scripts/check-fast.sh` before committing.
 - **Project Name:** Bresson (NLP Studio; binary crate `nlp_studio`)
 - **Repository URL:** <https://github.com/vernl97/Bresson.git>
 - **Maintainers:** Bresson maintainers (`vernl97`)
-- **Last Updated:** 2026-12-14
+- **Last Updated:** 2026-12-15
 
 ## 11. Glossary & Acronyms
 

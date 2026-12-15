@@ -88,7 +88,8 @@ For the full layout and how the pieces fit together, see [ARCHITECTURE.md](ARCHI
 ## Tests
 
 ```bash
-cargo test --release                        # engine + session + FFI, including conversion quality metrics
+cargo test --release                        # engine + session + CLI, including conversion quality metrics
+cargo test --no-default-features --features ffi --quiet ffi::tests    # FFI contract tests (ffi is not a default feature)
 cargo test --release chart_quality -- --nocapture
 xcodebuild test -project macos/NLPStudio.xcodeproj -scheme NLPStudio  # Swift wire models + Metal parity
 ```
