@@ -63,7 +63,7 @@ final class EditorKeyHandler {
             if store.hasOpenFrame {
                 store.setZoom(increase ? store.zoom * 1.5 : store.zoom / 1.5)
             } else if store.hasOpenRoll {
-                store.setThumbSize(store.thumbSize + (increase ? 24.0 : -24.0))
+                store.stepRollZoom(zoomIn: increase)
             } else {
                 return event
             }
@@ -172,8 +172,8 @@ final class EditorKeyHandler {
                 store.clearSelection()
             }
             return nil
-        case 24: store.setThumbSize(store.thumbSize + 24); return nil // + / =
-        case 27: store.setThumbSize(store.thumbSize - 24); return nil // −
+        case 24: store.stepRollZoom(zoomIn: true); return nil // + / =
+        case 27: store.stepRollZoom(zoomIn: false); return nil // −
         default: break
         }
         if event.characters == "?" {

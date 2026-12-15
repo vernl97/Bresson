@@ -70,18 +70,37 @@ final class EditorStore {
         Double(rollGridWidth) - Double(RollGridMetrics.gridPadding) * 2
             + Double(RollGridMetrics.tileSpacing)
     }
+    /// Thumbnail size that yields exactly `cols` frames per row at the
+    /// current grid width (0.5pt under the exact threshold so floored
+    /// column math can't land a row short).
+    func thumbSize(forColumns cols: Int) -> Double {
+        rollUsableWidth / Double(cols) - Double(RollGridMetrics.tileSpacing) - 0.5
+    }
     /// Biggest thumbnail size that still fits `RollGridMetrics.maxZoomColumns`
     /// per row in the current grid width.
     var maxThumbSize: Double {
-        max(110, rollUsableWidth / Double(RollGridMetrics.maxZoomColumns)
-            - Double(RollGridMetrics.tileSpacing))
+        max(110, thumbSize(forColumns: RollGridMetrics.maxZoomColumns))
     }
     /// Smallest thumbnail size that keeps at most
     /// `RollGridMetrics.maxColumnsPerRow` frames per row in the current
     /// grid width, so widening the window can't densify the grid past it.
     var minThumbSize: Double {
-        max(110, rollUsableWidth / Double(RollGridMetrics.maxColumnsPerRow)
-            - Double(RollGridMetrics.tileSpacing))
+        max(110, thumbSize(forColumns: RollGridMetrics.maxColumnsPerRow))
+    }
+    /// Densest row allowed at this width (the 110pt floor may cap below 9).
+    var maxRollColumnCount: Int {
+        max(1, Int(floor(rollUsableWidth
+            / (minThumbSize + Double(RollGridMetrics.tileSpacing)))))
+    }
+    /// Sparsest row allowed: 3 per row, unless the width fits fewer.
+    var minRollColumnCount: Int {
+        min(RollGridMetrics.maxZoomColumns, maxRollColumnCount)
+    }
+    /// Frames per row at the current thumb size and grid width.
+    var rollColumnCount: Int {
+        let cols = Int(floor(rollUsableWidth
+            / (thumbSize + Double(RollGridMetrics.tileSpacing))))
+        return min(max(cols, minRollColumnCount), maxRollColumnCount)
     }
     var showNegatives: Bool = false
     var quickLookIndex: Int? = nil

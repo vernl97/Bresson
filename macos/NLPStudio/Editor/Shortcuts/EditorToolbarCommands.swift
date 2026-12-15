@@ -49,13 +49,13 @@ struct EditorToolbarCommands: Commands {
             Divider()
             Button("Zoom In") {
                 if store.hasOpenFrame { store.setZoom(store.zoom * 1.5) }
-                else { store.setThumbSize(store.thumbSize + 24) }
+                else { store.stepRollZoom(zoomIn: true) }
             }
             .keyboardShortcut("+", modifiers: .command)
             .disabled(store.anyModalOpen)
             Button("Zoom Out") {
                 if store.hasOpenFrame { store.setZoom(store.zoom / 1.5) }
-                else { store.setThumbSize(store.thumbSize - 24) }
+                else { store.stepRollZoom(zoomIn: false) }
             }
             .keyboardShortcut("-", modifiers: .command)
             .disabled(store.anyModalOpen)

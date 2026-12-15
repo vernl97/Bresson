@@ -47,7 +47,7 @@ struct RollSizeSliderPill: View {
     var body: some View {
         HStack(spacing: Spacing.m) {
             Button {
-                store.setThumbSize(store.thumbSize - 28)
+                store.stepRollZoom(zoomIn: false)
             } label: {
                 Label("Smaller thumbnails", systemImage: "minus")
                     .labelStyle(.iconOnly)
@@ -56,14 +56,17 @@ struct RollSizeSliderPill: View {
             }
             .buttonStyle(.plain)
 
-            Slider(value: $store.thumbSize, in: store.minThumbSize...store.maxThumbSize)
+            Slider(value: rollZoomBinding,
+                   in: Double(store.minRollColumnCount)...Double(store.maxRollColumnCount),
+                   step: 1)
             .controlSize(.small)
             .tint(EditorColor.accent)
             .frame(width: EditorMetrics.zoomSliderWidth)
             .accessibilityLabel("Thumbnail size")
+            .accessibilityValue("\(store.rollColumnCount) per row")
 
             Button {
-                store.setThumbSize(store.thumbSize + 28)
+                store.stepRollZoom(zoomIn: true)
             } label: {
                 Label("Larger thumbnails", systemImage: "plus")
                     .labelStyle(.iconOnly)
@@ -77,5 +80,15 @@ struct RollSizeSliderPill: View {
         .glassEffect(.regular, in: .capsule)
         .padding(.leading, Spacing.m)
         .help("Thumbnail Size (⌘+ / ⌘−)")
+    }
+
+    /// Slider moves in rows: right = zoom in (fewer per row), so the
+    /// column count is inverted within its own range, one stop per row.
+    private var rollZoomBinding: Binding<Double> {
+        let lo = store.minRollColumnCount, hi = store.maxRollColumnCount
+        return Binding(
+            get: { Double(lo + hi - store.rollColumnCount) },
+            set: { store.setRollColumns(lo + hi - Int($0.rounded())) }
+        )
     }
 }

@@ -253,6 +253,18 @@ extension EditorStore {
         thumbSize = min(max(value, minThumbSize), maxThumbSize)
     }
 
+    /// Snap to the thumbnail size for exactly `cols` frames per row
+    /// (clamped to the row range feasible at the current width).
+    func setRollColumns(_ cols: Int) {
+        let target = min(max(cols, minRollColumnCount), maxRollColumnCount)
+        setThumbSize(thumbSize(forColumns: target))
+    }
+
+    /// One step = exactly one frame per row fewer (zoom in) or more (out).
+    func stepRollZoom(zoomIn: Bool) {
+        setRollColumns(rollColumnCount + (zoomIn ? -1 : 1))
+    }
+
     /// The grid passes its live width so the zoom range tracks the window:
     /// shrinking clamps oversized thumbnails back to 3 per row, widening
     /// raises undersized ones back to at most 9 per row.
