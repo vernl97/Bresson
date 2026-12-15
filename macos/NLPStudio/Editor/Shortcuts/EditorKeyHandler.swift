@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 
 /// Lightweight single-key editor shortcuts via a local event monitor,
-/// mirroring `src/app/editor/shortcuts.rs` (`editor_shortcuts`). Guarded so
-/// plain keys NEVER fire while a text field is first responder or while
-/// any sheet/modal is open; handled keys are consumed (returning nil) so
-/// the matching menu items above do not also fire.
+/// matching the menu commands in `EditorCommands` and the reference table
+/// in `ShortcutsSheetView`. Guarded so plain keys NEVER fire while a text
+/// field is first responder or while any sheet/modal is open; handled keys
+/// are consumed (returning nil) so the matching menu items do not also fire.
 @MainActor
 final class EditorKeyHandler {
     private weak var store: EditorStore?
@@ -64,7 +64,7 @@ final class EditorKeyHandler {
             return handleRollKey(event, shift: shift, store: store)
         }
 
-        // Editing keys first (arrows, Esc, Return, Delete), as in egui.
+        // Editing keys first (arrows, Esc, Return, Delete), as in the editor.
         switch event.keyCode {
         case 123: // ←
             guard store.activeTool != .crop else { return event }

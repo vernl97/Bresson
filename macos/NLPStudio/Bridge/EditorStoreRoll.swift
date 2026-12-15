@@ -1,7 +1,7 @@
 import Foundation
 
 /// Roll View intents: selection, filtering, batch actions and Quick Look.
-/// Mirrors the egui grid (`src/app/grid/`) against the roll snapshot.
+/// Drives `RollGridView` from the roll snapshot and dispatches session actions.
 extension EditorStore {
     // MARK: Snapshot helpers
 
@@ -36,7 +36,7 @@ extension EditorStore {
         send("set_selection", action)
     }
 
-    /// Click semantics from the egui grid: plain click replaces, command
+    /// Click semantics for the roll grid: plain click replaces, command
     /// toggles one frame, shift extends from the anchor (unless combined
     /// with command, which adds the range to the existing selection).
     func selectFrameInGrid(_ index: Int, shift: Bool, command: Bool) {

@@ -2,9 +2,8 @@ import Foundation
 @testable import NLPStudio
 import XCTest
 
-/// Metal-vs-CPU preview parity (Swift counterpart of
-/// `gpu_preview_matches_the_cpu_renderer` in `src/app/gpu/tests.rs`):
-/// writes a synthetic ColorChecker negative, opens and converts it
+/// Metal-vs-CPU preview parity: writes a synthetic ColorChecker negative,
+/// opens and converts it
 /// through `NlpBridge`, then for each configuration renders BOTH the
 /// Rust CPU reference (`nlp_render_cpu_reference_rgb` via
 /// `NlpBridge.renderCpuReferenceRgb`, no sharpening, like the shader)

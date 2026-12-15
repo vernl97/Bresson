@@ -1,11 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Native macOS sheet for `WireConvertDialog`, mirroring
-/// `src/app/convert_dialog.rs`: Scan and Print sections, the collapsible
-/// "Film base and dye correction" group, and roll balance for >1 frame.
-/// Edited as a draft copy (as the egui modal owns its dialog) and handed
-/// back through `store.confirmConvertDialog(_:)` on Convert.
+/// Native macOS sheet for `WireConvertDialog`: Scan and Print sections,
+/// the collapsible "Film base and dye correction" group, and roll balance
+/// for >1 frame. Edited as a draft copy and handed back through
+/// `store.confirmConvertDialog(_:)` on Convert.
 struct ConvertSheetView: View {
     @Bindable var store: EditorStore
     @State private var draft: WireConvertDialog

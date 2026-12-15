@@ -7,7 +7,6 @@ private final class Flag: @unchecked Sendable {
     nonisolated(unsafe) var fired = false
 }
 
-@MainActor
 final class PerfABTests: XCTestCase {
     private var tempRoot: URL?
 
@@ -18,6 +17,7 @@ final class PerfABTests: XCTestCase {
         }
     }
 
+    @MainActor
     private func observe(_ track: @escaping @MainActor () -> Void, during body: () -> Void) -> Bool {
         let flag = Flag()
         withObservationTracking(track, onChange: { flag.fired = true })
@@ -31,6 +31,7 @@ final class PerfABTests: XCTestCase {
         return Date().timeIntervalSince(start) * 1000
     }
 
+    @MainActor
     func testABMetrics() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("PerfAB-\(UUID().uuidString)", isDirectory: true)

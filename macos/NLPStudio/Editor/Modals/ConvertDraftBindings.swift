@@ -4,7 +4,7 @@ import Foundation
 // views bind with `$draft.x` instead of closure `Binding`s in body.
 
 extension WireConvertDialog {
-    /// Changing the scan source also resets the film base (egui behaviour).
+    /// Changing the scan source also resets the film base.
     var scanSource: String {
         get { settings.source }
         set {

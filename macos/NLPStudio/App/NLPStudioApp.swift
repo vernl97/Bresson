@@ -12,8 +12,8 @@ private final class AppTerminationDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// Bresson (NLP Studio) entry point. A CLI path argument, when present,
-/// is handed to the store so the release binary can open a folder/file
-/// directly (`nlp_studio [folder]`), mirroring the egui binary.
+/// is handed to the store so the app can open a folder/file directly
+/// (`nlp_studio [folder]`), matching the headless CLI.
 @main
 struct NLPStudioApp: App {
     @State private var store: EditorStore

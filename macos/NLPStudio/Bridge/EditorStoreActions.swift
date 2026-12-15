@@ -150,12 +150,6 @@ extension EditorStore {
         noteEdited()
     }
 
-    func cancelEdit() {
-        isEditTransactionActive = false
-        isDraggingEdit = false
-        send("cancel_edit")
-    }
-
     // MARK: Resets, clipboard, defaults
 
     func resetSection(_ section: String) {
@@ -342,6 +336,13 @@ extension EditorStore {
         sendAction(ConfirmExportAction(targets: exportTargets(), settings: settings))
     }
 
+    /// Export with explicit targets (ExportMenuBuilder); the plain
+    /// `confirmExport(_:)` uses the store's current export targets.
+    func confirmExport(targets: [Int], settings: WireExportSettings) {
+        guard let dict = bridge.jsonObject(settings) else { return }
+        send("confirm_export", ["targets": targets, "settings": dict])
+    }
+
     func dismissExportDialog() {
         send("dismiss_export_dialog")
     }
@@ -365,10 +366,5 @@ extension EditorStore {
     func applyMetadataToRoll() {
         guard let idx = activeIndex else { return }
         send("apply_metadata_to_roll", ["index": idx])
-    }
-
-    func openRollDialog() {
-        guard let folder = roll?.folder else { return }
-        send("open_roll_dialog", ["dir": folder, "new": false])
     }
 }

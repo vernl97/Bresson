@@ -4,10 +4,9 @@ import Foundation
 extension EditorStore {
     // MARK: Preview
 
-    /// Settings the Metal preview renders with, mirroring egui's
-    /// `preview_settings`: while cropping the uncropped frame with the
-    /// pending straighten/turns; a pending burn stroke rides along.
-    /// `nil` means "the session's own settings".
+    /// Settings the Metal preview renders with: while cropping the
+    /// uncropped frame with the pending straighten/turns; a pending burn
+    /// stroke rides along. `nil` means "the session's own settings".
     func previewOverrideSettings() -> WireSettings? {
         var s = settings
         var changed = false

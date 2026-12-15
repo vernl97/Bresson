@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Full-bleed roll workspace: the dismissible exposure-variance banner,
 /// the thumbnail grid, the floating Liquid Glass progress bar and the
-/// Quick Look overlay. Mirrors the egui roll grid while keeping the
-/// Pixelmator Pro-inspired chrome of the editor.
+/// Quick Look overlay, styled with the Pixelmator Pro-inspired chrome of
+/// the editor.
 struct RollGridView: View {
     @Bindable var store: EditorStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Editor tools (chrome rail); shortcuts mirror `src/app/editor/shortcuts.rs`
-/// (Esc / W / C / Q / K).
+/// Editor tools (chrome rail); shortcut keys Esc / W / C / Q / K are
+/// handled by `EditorKeyHandler` and listed in `ShortcutsSheetView`.
 enum EditorTool: String, CaseIterable, Identifiable, Sendable {
     case adjust, whiteBalance, crop, heal, burn
 

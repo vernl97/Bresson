@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Right-click menu on the Adjust canvas (mirrors
-/// src/app/editor/canvas/menu.rs).
+/// SwiftUI right-click menu on the Adjust canvas.
 struct CanvasContextMenu: View {
     @Bindable var store: EditorStore
     let canvasSize: CGSize

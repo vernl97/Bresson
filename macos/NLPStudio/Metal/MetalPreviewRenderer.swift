@@ -2,9 +2,9 @@ import Metal
 import MetalKit
 import QuartzCore
 
-/// Metal port of `GpuPreview` (src/app/gpu/mod.rs): caches textures/buffers
+/// Metal preview renderer for the SwiftUI canvas: caches textures/buffers
 /// by id, slot 0 main / slot 1 before-side of split. `imageRect`/`clipRect`
-/// are drawable-pixel coords, origin top-left y-down (egui `Rect` mirror);
+/// are drawable-pixel coords, origin top-left y-down (canvas geometry);
 /// an empty clip means the drawable bounds.
 @MainActor
 public final class MetalPreviewRenderer: NSObject, MTKViewDelegate {

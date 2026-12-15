@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Native two-column keyboard-shortcuts reference sheet (`?`), mirroring
-/// the Editor and Everywhere groups of `src/app/shortcuts.rs`. Shown while
-/// `store.showShortcutsSheet` is true.
+/// Native two-column keyboard-shortcuts reference sheet (`?`), matching
+/// the menu commands in `EditorCommands` and keys in `EditorKeyHandler`.
+/// Shown while `store.showShortcutsSheet` is true.
 struct ShortcutsSheetView: View {
     @Bindable var store: EditorStore
 
@@ -63,7 +63,7 @@ struct ShortcutsSheetView: View {
         }
     }
 
-    // MARK: - Shortcut tables (from src/app/shortcuts.rs)
+    // MARK: - Shortcut tables
 
     private static let editorRows: [(keys: [String], description: String)] = [
         (["←", "→"], "Previous / next frame"),

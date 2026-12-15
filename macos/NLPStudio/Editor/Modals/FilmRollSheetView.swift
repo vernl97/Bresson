@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Native macOS sheet for the current frame's `WireFilmMetadata`, mirroring
-/// `film_fields` in `src/app/roll/mod.rs` plus the roll-analysis controls
-/// from `roll_controls`. Field edits are debounced and flushed through
+/// Native macOS sheet for the current frame's `WireFilmMetadata` plus the
+/// roll-analysis controls. Field edits are debounced and flushed through
 /// `store.updateMetadata(_:)` on dismiss; "Apply to roll / folder" copies the
 /// details to the other frames of the roll (or folder).
 struct FilmRollSheetView: View {

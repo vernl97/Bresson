@@ -117,11 +117,6 @@ final class NlpBridge {
 
     // MARK: Session driving
 
-    func setTime(_ time: Double) {
-        guard let handle else { return }
-        nlp_set_time(handle, time)
-    }
-
     func flushOnClose() {
         guard let handle else { return }
         nlp_flush_on_close(handle)
@@ -300,12 +295,6 @@ final class NlpBridge {
         let count = min(Int(out.len), Int(out.width) * Int(out.height) * 3)
         guard count > 0 else { return nil }
         return (Int(out.width), Int(out.height), [UInt8](UnsafeBufferPointer(start: ptr, count: count)))
-    }
-
-    @discardableResult
-    func releaseImage(id: UInt64) -> Bool {
-        guard let handle else { return false }
-        return nlp_release_image(handle, id)
     }
 
     private func readoutFields(u: Float, v: Float) -> NlpReadout? {

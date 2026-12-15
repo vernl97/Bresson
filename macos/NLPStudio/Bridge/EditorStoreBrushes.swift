@@ -207,23 +207,11 @@ extension EditorStore {
         refreshPreviewIfNeeded(force: true)
     }
 
-    // MARK: Canvas-facing compatibility (sibling views)
+    // MARK: Canvas-facing stroke commit
 
     /// No-argument commit of the stroke being painted (BurnOverlayView).
     func burnCommitStroke() {
         guard let stroke = pendingBurnStroke else { return }
         burnCommitStroke(stroke)
-    }
-
-    /// Eyedropper pick at a normalised point (EditorCanvasView).
-    func pickWhiteBalance(uv: CGPoint) {
-        pickingFilmBase = false
-        handleEyedropperClick(u: Float(uv.x), v: Float(uv.y))
-    }
-
-    /// Film-base pick at a normalised point (EditorCanvasView).
-    func pickFilmBase(uv: CGPoint) {
-        pickingFilmBase = true
-        handleEyedropperClick(u: Float(uv.x), v: Float(uv.y))
     }
 }
