@@ -13,17 +13,19 @@ use crate::session::types::RgbaImage;
 
 /// Opaque token returned by the `nlp_acquire_*` functions; frees with
 /// `nlp_lease_free`. Its only job is to keep the Arc alive until then.
-#[allow(dead_code)]
 pub struct NlpLease {
+    /// Never read: dropping this field releases the pinned Arc.
+    #[allow(dead_code)]
     data: LeaseData,
 }
 
-#[allow(dead_code)]
+/// Each variant only keeps its Arc alive until the token drops; the payload
+/// itself is never read.
 enum LeaseData {
-    Neg(Arc<NegData>),
-    View(Arc<ViewData>),
-    Local(Arc<LocalData>),
-    Rgba(Arc<RgbaImage>),
+    Neg(#[allow(dead_code)] Arc<NegData>),
+    View(#[allow(dead_code)] Arc<ViewData>),
+    Local(#[allow(dead_code)] Arc<LocalData>),
+    Rgba(#[allow(dead_code)] Arc<RgbaImage>),
 }
 
 /// # Safety
