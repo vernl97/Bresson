@@ -45,7 +45,8 @@ impl EditSection {
             EditSection::WhiteBalance => s.wb_mode != r.wb_mode,
             EditSection::PrintCharacter => differs!(s, r; glow, fade, chroma_denoise),
             EditSection::Colour => {
-                differs!(s, r; mid_cyan, mid_tint, mid_temp, mid_sat, high_cyan, high_tint,
+                differs!(s, r; master_cyan, master_tint, master_temp, master_sat,
+                mid_cyan, mid_tint, mid_temp, mid_sat, high_cyan, high_tint,
                 high_temp, high_sat, high_range, shadow_cyan, shadow_tint, shadow_temp,
                 shadow_sat, shadow_range, lut, lut_strength, post_saturation)
             }
@@ -63,7 +64,8 @@ impl EditSection {
                 highlights, shadows, whites, blacks),
             EditSection::WhiteBalance => take!(s, r; wb_mode, wb_temp, wb_tint),
             EditSection::PrintCharacter => take!(s, r; glow, fade, chroma_denoise),
-            EditSection::Colour => take!(s, r; mid_cyan, mid_tint, mid_temp, mid_sat, high_cyan,
+            EditSection::Colour => take!(s, r; master_cyan, master_tint, master_temp,
+                master_sat, mid_cyan, mid_tint, mid_temp, mid_sat, high_cyan,
                 high_tint, high_temp, high_sat, high_range, shadow_cyan, shadow_tint,
                 shadow_temp, shadow_sat, shadow_range, lut, lut_strength, post_saturation),
         }

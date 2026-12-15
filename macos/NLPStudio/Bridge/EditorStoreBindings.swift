@@ -60,6 +60,51 @@ extension EditorStore {
         set { previewSettings { $0.post_saturation = UInt8(min(max(newValue.rounded(), 1), 10)) } }
     }
 
+    var midCyan: Double {
+        get { Double(settings.mid_cyan) }
+        set { previewSettings { $0.mid_cyan = Float(newValue) } }
+    }
+
+    var midTint: Double {
+        get { Double(settings.mid_tint) }
+        set { previewSettings { $0.mid_tint = Float(newValue) } }
+    }
+
+    var midTemp: Double {
+        get { Double(settings.mid_temp) }
+        set { previewSettings { $0.mid_temp = Float(newValue) } }
+    }
+
+    var highCyan: Double {
+        get { Double(settings.high_cyan) }
+        set { previewSettings { $0.high_cyan = Float(newValue) } }
+    }
+
+    var highTint: Double {
+        get { Double(settings.high_tint) }
+        set { previewSettings { $0.high_tint = Float(newValue) } }
+    }
+
+    var highTemp: Double {
+        get { Double(settings.high_temp) }
+        set { previewSettings { $0.high_temp = Float(newValue) } }
+    }
+
+    var shadowCyan: Double {
+        get { Double(settings.shadow_cyan) }
+        set { previewSettings { $0.shadow_cyan = Float(newValue) } }
+    }
+
+    var shadowTint: Double {
+        get { Double(settings.shadow_tint) }
+        set { previewSettings { $0.shadow_tint = Float(newValue) } }
+    }
+
+    var shadowTemp: Double {
+        get { Double(settings.shadow_temp) }
+        set { previewSettings { $0.shadow_temp = Float(newValue) } }
+    }
+
     var highRange: Double {
         get { Double(settings.high_range) }
         set { previewSettings { $0.high_range = Float(newValue) } }

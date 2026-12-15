@@ -324,6 +324,42 @@ fn range_saturation_scales_tint_around_its_mean() {
             ..Settings::default()
         },
     );
+    assert_same(
+        &Settings {
+            master_cyan: 60.0,
+            master_sat: -100.0,
+            ..Settings::default()
+        },
+        &Settings {
+            master_cyan: 20.0,
+            master_tint: 20.0,
+            master_temp: 20.0,
+            ..Settings::default()
+        },
+    );
+    assert_same(
+        &Settings {
+            master_cyan: 60.0,
+            master_sat: 100.0,
+            ..Settings::default()
+        },
+        &Settings {
+            master_cyan: 100.0,
+            master_tint: -20.0,
+            master_temp: -20.0,
+            ..Settings::default()
+        },
+    );
+    assert_same(
+        &Settings {
+            master_temp: 25.0,
+            ..Settings::default()
+        },
+        &Settings {
+            filtration: [0.0, 0.0, 25.0],
+            ..Settings::default()
+        },
+    );
 }
 
 /// Lights and Darks move the upper and lower midtones by about a tenth

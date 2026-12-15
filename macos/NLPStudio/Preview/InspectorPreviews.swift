@@ -83,6 +83,11 @@ import SwiftUI
         .previewPanel()
 }
 
+#Preview("Colour Look Card — Sliders") {
+    ColourLookCardView(store: PreviewFixtures.editorStore { $0.colorBalanceMode = .highlights })
+        .previewPanel()
+}
+
 #Preview("Finishing Card — Default") {
     FinishingCardView(store: PreviewFixtures.editorStore())
         .previewPanel()

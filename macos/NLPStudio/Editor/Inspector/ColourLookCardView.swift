@@ -1,10 +1,22 @@
 import SwiftUI
 
-/// Color Balance & Look card: three stacked 3-way color wheels (Highlights,
-/// Midtones, Shadows, each with saturation and brightness arcs), then the
-/// look (LUT) picker with Amount and post-saturation.
+/// Color Balance & Look card: a dropdown switches between the 3-way color
+/// wheels and the legacy C/M/Y sliders for one tonal range, then the look
+/// (LUT) picker with Amount and post-saturation.
 struct ColourLookCardView: View {
     @Bindable var store: EditorStore
+
+    private static let balanceSections: [PixelmatorMenuSection<ColorBalanceMode>] = [
+        PixelmatorMenuSection(title: "Color Wheels", options: [
+            (value: .master, label: ColorBalanceMode.master.title),
+            (value: .threeWay, label: ColorBalanceMode.threeWay.title),
+        ]),
+        PixelmatorMenuSection(title: "Sliders", options: [
+            (value: .shadows, label: ColorBalanceMode.shadows.title),
+            (value: .midtones, label: ColorBalanceMode.midtones.title),
+            (value: .highlights, label: ColorBalanceMode.highlights.title),
+        ]),
+    ]
 
     var body: some View {
         InspectorCard(
@@ -13,7 +25,14 @@ struct ColourLookCardView: View {
             onReset: { store.resetSection("colour") }
         ) {
             VStack(spacing: Spacing.m) {
-                colorWheels
+                PixelmatorGroupedPicker(
+                    selection: $store.colorBalanceMode,
+                    sections: Self.balanceSections,
+                    accessibilityLabel: "Color Balance Controls",
+                    accessibilityIdentifier: "color-balance-mode-picker"
+                )
+
+                colorBalanceControl
 
                 Divider()
                     .overlay { EditorColor.cardHairline }
@@ -32,34 +51,59 @@ struct ColourLookCardView: View {
         .accessibilityIdentifier("colour-look-card")
     }
 
-    private var colorWheels: some View {
-        VStack(spacing: Spacing.s) {
-            ForEach(ColorBalanceTone.allCases) { tone in
-                VStack(spacing: Spacing.xs) {
-                    ToneColorWheel(
-                        tone: tone,
-                        state: store.colorBalanceState(tone),
-                        onChange: { store.previewColorBalance(tone, state: $0) },
-                        onDragBegan: { store.beginEdit() },
-                        onDragEnded: { store.commitCurrentSettings() },
-                        onReset: { store.resetColorBalance(tone) }
-                    )
-                    switch tone {
-                    case .highlights:
-                        rangeSlider(
-                            value: $store.highRange,
-                            identifier: "highlights-range-slider"
-                        )
-                    case .midtones:
-                        EmptyView()
-                    case .shadows:
-                        rangeSlider(
-                            value: $store.shadowRange,
-                            identifier: "shadows-range-slider"
-                        )
-                    }
+    @ViewBuilder
+    private var colorBalanceControl: some View {
+        if let target = store.colorBalanceMode.sliderTarget {
+            toneSliders(target)
+        } else if let target = store.colorBalanceMode.singleWheelTarget {
+            colorWheel(target)
+        } else {
+            VStack(spacing: Spacing.s) {
+                ForEach(ColorBalanceWheelTarget.threeWay) { target in
+                    colorWheel(target)
                 }
             }
+        }
+    }
+
+    private func colorWheel(_ target: ColorBalanceWheelTarget) -> some View {
+        ToneColorWheel(
+            target: target,
+            state: store.colorBalanceState(target),
+            onChange: { store.previewColorBalance(target, state: $0) },
+            onDragBegan: { store.beginEdit() },
+            onDragEnded: { store.commitCurrentSettings() },
+            onReset: { store.resetColorBalance(target) }
+        )
+    }
+
+    @ViewBuilder
+    private func toneSliders(_ target: ColorBalanceWheelTarget) -> some View {
+        VStack(spacing: Spacing.xs) {
+            switch target {
+            case .highlights:
+                cmySliders(cyan: $store.highCyan, magenta: $store.highTint, yellow: $store.highTemp)
+                rangeSlider(value: $store.highRange, identifier: "highlights-range-slider")
+            case .midtones:
+                cmySliders(cyan: $store.midCyan, magenta: $store.midTint, yellow: $store.midTemp)
+            case .shadows:
+                cmySliders(cyan: $store.shadowCyan, magenta: $store.shadowTint, yellow: $store.shadowTemp)
+                rangeSlider(value: $store.shadowRange, identifier: "shadows-range-slider")
+            case .master:
+                EmptyView()
+            }
+        }
+    }
+
+    private func cmySliders(
+        cyan: Binding<Double>,
+        magenta: Binding<Double>,
+        yellow: Binding<Double>
+    ) -> some View {
+        VStack(spacing: Spacing.xs) {
+            slider(title: "Cyan", value: cyan, in: -75...75, defaultValue: 0, trackGradient: EditorColor.redCyanGradient)
+            slider(title: "Magenta", value: magenta, in: -75...75, defaultValue: 0, trackGradient: EditorColor.greenMagentaGradient)
+            slider(title: "Yellow", value: yellow, in: -75...75, defaultValue: 0, trackGradient: EditorColor.blueYellowGradient)
         }
     }
 
@@ -77,14 +121,11 @@ struct ColourLookCardView: View {
     }
 
     private func rangeSlider(value: Binding<Double>, identifier: String) -> some View {
-        PrecisionSlider(
+        slider(
             title: "Range",
             value: value,
             in: 1...10,
             defaultValue: 5,
-            step: 1,
-            onDragBegan: { store.beginEdit() },
-            onDragEnded: { store.commitCurrentSettings() },
             accessibilityIdentifier: identifier
         )
     }
@@ -95,7 +136,9 @@ struct ColourLookCardView: View {
         in range: ClosedRange<Double>,
         defaultValue: Double,
         step: Double = 1,
-        unit: String? = nil
+        trackGradient: LinearGradient? = nil,
+        unit: String? = nil,
+        accessibilityIdentifier: String? = nil
     ) -> some View {
         PrecisionSlider(
             title: title,
@@ -103,9 +146,11 @@ struct ColourLookCardView: View {
             in: range,
             defaultValue: defaultValue,
             step: step,
+            trackGradient: trackGradient,
             unit: unit,
             onDragBegan: { store.beginEdit() },
-            onDragEnded: { store.commitCurrentSettings() }
+            onDragEnded: { store.commitCurrentSettings() },
+            accessibilityIdentifier: accessibilityIdentifier
         )
     }
 }

@@ -475,12 +475,16 @@ with
   tint → green, temp → blue). Highlight/shadow toning:
   `tone_* = unfolded(−value/75 · 0.12, range)`, as a bump whose width the
   range slider sets.
-- Each range's `mid_sat` / `high_sat` / `shadow_sat` (percent, −100..100)
-  scales its C·M·Y triplet around the triplet's mean before the formulas
-  above: `value = mean + (raw − mean) · clamp(1 + sat/100, 0, 2)`, clamped
-  to ±150 CC. −100 removes the tint while keeping its neutral brightness,
-  +100 doubles the tint's chroma. The 3-way colour wheel's brightness arc
-  is the mean (equal C·M·Y); its puck and saturation arc are the chroma.
+- The master and each range's `mid_sat` / `high_sat` / `shadow_sat`
+  (percent, −100..100) scales its C·M·Y triplet around the triplet's mean
+  before the formulas above: `value = mean + (raw − mean) · clamp(1 +
+  sat/100, 0, 2)`, clamped to ±150 CC. −100 removes the tint while keeping
+  its neutral brightness, +100 doubles the tint's chroma. Master C·M·Y
+  (`master_cyan` / `master_tint` / `master_temp`, saturated around its
+  mean the same way) is added equally to every channel's printing
+  filtration, so it tints the whole image; the colour wheel's brightness
+  arc is the mean (equal C·M·Y, positive brightens); its puck and
+  saturation arc are the chroma.
 - `bump(x, a) = x^a·(1 − x)²`, normalised to 1 at its peak `a/(a+2)`;
   `highlight_bump(x, r)` uses `a = 2 + (11 − r)·0.8`, `shadow_bump` mirrors it.
   It is flat at the pinned end, so the white (black) end keeps its slope.
@@ -490,8 +494,9 @@ with
   below, so ±50 steepen and flatten by the same factor (×1.75, ×0.57).
 - **Paper**: `PAPER_RANGE = 1.05` log exposure between printed white and
   black (ISO R ≈ 105, grade 2). `CC = 0.01` log exposure.
-  `exposure_c = (filtration_c + wb_c)·CC − print_exposure·log10 2`, where
-  `wb = [0, wb_tint, wb_temp]`. So:
+  `exposure_c = (filtration_c + master_c + wb_c)·CC − print_exposure·log10 2`,
+  where `wb = [0, wb_tint, wb_temp]` and `master = [master_cyan,
+  master_tint, master_temp]` after its saturation scaling. So:
   - **Print exposure** is in stops: +1 EV removes 0.301 log E (a print
     ≈ 29 % of the paper range lighter).
   - **WB and the C·M·Y filtration are subtractive**: +Y (temp) adds

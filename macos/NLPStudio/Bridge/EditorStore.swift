@@ -41,6 +41,7 @@ final class EditorStore {
     var pendingBurnStroke: WireBurnStroke? = nil
 
     var activeTool: EditorTool = .adjust
+    var colorBalanceMode: ColorBalanceMode = .threeWay
     var pickingFilmBase: Bool = false
     var cropState = CropToolState()
     var healState = HealToolState()

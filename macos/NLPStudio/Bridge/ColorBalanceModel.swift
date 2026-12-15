@@ -1,8 +1,8 @@
 import Foundation
 
-/// One tonal range of the 3-way colour balance (puck + saturation and
-/// brightness arcs).
-enum ColorBalanceTone: String, CaseIterable, Identifiable, Sendable {
+/// One colour wheel: the whole-image Master wheel or one tonal range.
+enum ColorBalanceWheelTarget: String, CaseIterable, Identifiable, Sendable {
+    case master = "Master"
     case highlights = "Highlights"
     case midtones = "Midtones"
     case shadows = "Shadows"
@@ -12,9 +12,41 @@ enum ColorBalanceTone: String, CaseIterable, Identifiable, Sendable {
 
     var accessibilityKey: String {
         switch self {
+        case .master: "master"
         case .highlights: "highlights"
         case .midtones: "midtones"
         case .shadows: "shadows"
+        }
+    }
+
+    /// Highlight/midtone/shadow order in the 3-way view.
+    static let threeWay: [ColorBalanceWheelTarget] = [.highlights, .midtones, .shadows]
+}
+
+/// Which control the Color Balance card shows: the Master or 3-way colour
+/// wheels, or the legacy C/M/Y sliders for one tonal range.
+enum ColorBalanceMode: String, CaseIterable, Identifiable, Sendable {
+    case master = "Master"
+    case threeWay = "3-Way Color"
+    case shadows = "Shadows"
+    case midtones = "Midtones"
+    case highlights = "Highlights"
+
+    var id: String { rawValue }
+    var title: String { rawValue }
+
+    /// The single wheel shown in Master mode; nil for 3-way and sliders.
+    var singleWheelTarget: ColorBalanceWheelTarget? {
+        self == .master ? .master : nil
+    }
+
+    /// The tonal range whose sliders are shown; nil for wheels.
+    var sliderTarget: ColorBalanceWheelTarget? {
+        switch self {
+        case .master, .threeWay: nil
+        case .shadows: .shadows
+        case .midtones: .midtones
+        case .highlights: .highlights
         }
     }
 }
@@ -37,8 +69,8 @@ struct ColorBalanceToneValues: Equatable, Sendable {
 /// `ColorBalanceToneValues`:
 /// - `x`/`y`: colour puck in the unit disk (right = magenta, down = cyan);
 /// - `saturation`: left arc, -1...1;
-/// - `brightness`: right arc, -1...1 — the neutral C·M·Y mean, so all three
-///   channels move together.
+/// - `brightness`: right arc, -1...1 — the neutral C·M·Y mean, negated so
+///   positive brightens (positive C·M·Y subtracts light from all channels).
 struct ColorBalanceWheelState: Equatable, Sendable {
     static let channelLimit = 75.0
     /// Brightness arc travel in C·M·Y units; leaving 5 CC of headroom keeps
@@ -80,21 +112,21 @@ struct ColorBalanceWheelState: Equatable, Sendable {
                     x: x0 / norm * radius,
                     y: y0 / norm * radius,
                     saturation: values.saturation / 100,
-                    brightness: mean / Self.brightnessLimit
+                    brightness: -mean / Self.brightnessLimit
                 )
                 return
             }
         }
         self.init(
             saturation: values.saturation / 100,
-            brightness: mean / Self.brightnessLimit
+            brightness: -mean / Self.brightnessLimit
         )
     }
 
     /// Encode back into stored C·M·Y + saturation percent.
     func toneValues() -> ColorBalanceToneValues {
         let limit = Self.channelLimit
-        let mean = min(max(brightness, -1), 1) * Self.brightnessLimit
+        let mean = -min(max(brightness, -1), 1) * Self.brightnessLimit
         let length = hypot(x, y)
         let radius = min(length, 1)
         let unitScale = length > Self.epsilon && radius < length ? radius / length : 1

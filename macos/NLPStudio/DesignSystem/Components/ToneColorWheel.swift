@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Pixelmator-style 3-way colour balance wheel: a hue/saturation puck in a
-/// neutral-centred colour disk, outer saturation (left) and brightness
-/// (right) arcs, and a per-range reset button.
+/// Pixelmator-style colour balance wheel (Master or a tonal range): a
+/// hue/saturation puck in a neutral-centred colour disk, outer saturation
+/// (left) and brightness (right) arcs, and a per-wheel reset button.
 struct ToneColorWheel: View {
-    let tone: ColorBalanceTone
+    let target: ColorBalanceWheelTarget
     let state: ColorBalanceWheelState
     let onChange: (ColorBalanceWheelState) -> Void
     let onDragBegan: () -> Void
@@ -18,6 +18,10 @@ struct ToneColorWheel: View {
             || abs(state.saturation) > 0.0005 || abs(state.brightness) > 0.0005
     }
 
+    private var tintDescription: String {
+        target == .master ? "the whole image" : target.title.lowercased()
+    }
+
     var body: some View {
         VStack(spacing: Spacing.xs) {
             ZStack {
@@ -26,8 +30,8 @@ struct ToneColorWheel: View {
                     side: .left,
                     value: state.saturation,
                     gradient: EditorColor.colorWheelSaturationArc,
-                    accessibilityLabel: "\(tone.title) Saturation",
-                    accessibilityIdentifier: "\(tone.accessibilityKey)-saturation-arc",
+                    accessibilityLabel: "\(target.title) Saturation",
+                    accessibilityIdentifier: "\(target.accessibilityKey)-saturation-arc",
                     onDragBegan: onDragBegan,
                     onDragEnded: onDragEnded,
                     onChange: { value in change { $0.saturation = value } }
@@ -36,8 +40,8 @@ struct ToneColorWheel: View {
                     side: .right,
                     value: state.brightness,
                     gradient: EditorColor.colorWheelBrightnessArc,
-                    accessibilityLabel: "\(tone.title) Brightness",
-                    accessibilityIdentifier: "\(tone.accessibilityKey)-brightness-arc",
+                    accessibilityLabel: "\(target.title) Brightness",
+                    accessibilityIdentifier: "\(target.accessibilityKey)-brightness-arc",
                     onDragBegan: onDragBegan,
                     onDragEnded: onDragEnded,
                     onChange: { value in change { $0.brightness = value } }
@@ -48,15 +52,15 @@ struct ToneColorWheel: View {
                 height: EditorMetrics.colorWheelCanvasSize
             )
 
-            Text(tone.title)
+            Text(target.title)
                 .appText(.controlLabel)
                 .foregroundStyle(EditorColor.foregroundPrimary)
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .topTrailing) { resetButton }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(tone.title) Color Balance")
-        .accessibilityIdentifier("\(tone.accessibilityKey)-color-wheel")
+        .accessibilityLabel("\(target.title) Color Balance")
+        .accessibilityIdentifier("\(target.accessibilityKey)-color-wheel")
     }
 
     private var wheelDisc: some View {
@@ -98,11 +102,11 @@ struct ToneColorWheel: View {
             height: EditorMetrics.colorWheelDiameter
         )
         .accessibilityElement()
-        .accessibilityLabel("\(tone.title) Color")
+        .accessibilityLabel("\(target.title) Color")
         .accessibilityValue(state.colorDescription)
         .accessibilityAdjustableAction { direction in adjustWheel(direction) }
-        .accessibilityIdentifier("\(tone.accessibilityKey)-color-puck")
-        .help("Drag toward a hue to tint \(tone.title.lowercased()) · double-click to reset")
+        .accessibilityIdentifier("\(target.accessibilityKey)-color-puck")
+        .help("Drag toward a hue to tint \(tintDescription) · double-click to reset")
         .simultaneousGesture(TapGesture(count: 2).onEnded { resetPoint() })
     }
 
@@ -113,9 +117,9 @@ struct ToneColorWheel: View {
         }
         .buttonStyle(PixelmatorIconButtonStyle(diameter: 22))
         .disabled(!isModified)
-        .help("Reset \(tone.title) color balance")
-        .accessibilityLabel("Reset \(tone.title) Color Balance")
-        .accessibilityIdentifier("\(tone.accessibilityKey)-color-reset")
+        .help("Reset \(target.title) color balance")
+        .accessibilityLabel("Reset \(target.title) Color Balance")
+        .accessibilityIdentifier("\(target.accessibilityKey)-color-reset")
     }
 
     private func centerShade(radius: CGFloat) -> RadialGradient {

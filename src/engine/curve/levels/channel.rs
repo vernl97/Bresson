@@ -46,9 +46,14 @@ impl ChannelCurve {
         };
         let brightness = 2f64.powf(-(s.brightness as f64) / 50.0 * 0.7);
         let f = |v: f32| v as f64;
-        // Mids, highlight and shadow toning per channel: + cyan / magenta /
-        // yellow takes away red / green / blue. Saturation scales the tint
-        // around the range's mean, keeping its neutral brightness fixed.
+        // Master, mids, highlight and shadow toning per channel: + cyan /
+        // magenta / yellow takes away red / green / blue. Saturation scales
+        // the tint around the range's mean, keeping its neutral brightness
+        // fixed.
+        let master = saturated(
+            [f(s.master_cyan), f(s.master_tint), f(s.master_temp)],
+            f(s.master_sat),
+        );
         let mids = saturated([f(s.mid_cyan), f(s.mid_tint), f(s.mid_temp)], f(s.mid_sat));
         let highs = saturated(
             [f(s.high_cyan), f(s.high_tint), f(s.high_temp)],
@@ -60,7 +65,7 @@ impl ChannelCurve {
         );
         let (mid, high, shadow) = (mids[c], highs[c], shadows[c]);
         let wb = [0.0, f(s.wb_tint), f(s.wb_temp)][c];
-        let filtration = f(s.filtration[c]) + wb;
+        let filtration = f(s.filtration[c]) + master[c] + wb;
         Self {
             kind,
             levels: l[c],

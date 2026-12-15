@@ -36,6 +36,10 @@ struct WireSettings: Codable, Equatable, Sendable {
     var wb_temp: Float = 0
     var wb_tint: Float = 0
     var filtration: [Float] = [0, 0, 0]
+    var master_cyan: Float = 0
+    var master_tint: Float = 0
+    var master_temp: Float = 0
+    var master_sat: Float = 0
     var mid_cyan: Float = 0
     var mid_tint: Float = 0
     var mid_temp: Float = 0
@@ -66,7 +70,8 @@ struct WireSettings: Codable, Equatable, Sendable {
         case film_base_sample, auto_crop, flat_field, rotation, flip_h, straighten, crop
         case crop_aspect, tone_profile, print_exposure, brightness, contrast, highlights
         case shadows, whites, blacks, glow, fade, chroma_denoise, wb_mode, wb_temp, wb_tint
-        case filtration, mid_cyan, mid_tint, mid_temp, mid_sat, high_cyan, high_tint, high_temp
+        case filtration, master_cyan, master_tint, master_temp, master_sat
+        case mid_cyan, mid_tint, mid_temp, mid_sat, high_cyan, high_tint, high_temp
         case high_sat, high_range, shadow_cyan, shadow_tint, shadow_temp, shadow_sat
         case shadow_range, lut
         case lut_strength, post_saturation, sharpening, use_roll, roll_mode, heal, burn
@@ -108,6 +113,10 @@ extension WireSettings {
         wb_temp = try c.decodeIfPresent(Float.self, forKey: .wb_temp) ?? d.wb_temp
         wb_tint = try c.decodeIfPresent(Float.self, forKey: .wb_tint) ?? d.wb_tint
         filtration = try c.decodeIfPresent([Float].self, forKey: .filtration) ?? d.filtration
+        master_cyan = try c.decodeIfPresent(Float.self, forKey: .master_cyan) ?? d.master_cyan
+        master_tint = try c.decodeIfPresent(Float.self, forKey: .master_tint) ?? d.master_tint
+        master_temp = try c.decodeIfPresent(Float.self, forKey: .master_temp) ?? d.master_temp
+        master_sat = try c.decodeIfPresent(Float.self, forKey: .master_sat) ?? d.master_sat
         mid_cyan = try c.decodeIfPresent(Float.self, forKey: .mid_cyan) ?? d.mid_cyan
         mid_tint = try c.decodeIfPresent(Float.self, forKey: .mid_tint) ?? d.mid_tint
         mid_temp = try c.decodeIfPresent(Float.self, forKey: .mid_temp) ?? d.mid_temp

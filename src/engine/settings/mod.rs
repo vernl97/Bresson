@@ -85,6 +85,12 @@ pub struct Settings {
     /// Lab correction as printing filtration in CC:
     /// + takes away red / green / blue.
     pub filtration: [f32; 3],
+    /// Master colour balance (whole image): printing filtration in CC, plus
+    /// its saturation scaling; same conventions as the tonal ranges below.
+    pub master_cyan: f32,
+    pub master_tint: f32,
+    pub master_temp: f32,
+    pub master_sat: f32,
     /// Mids: red <-> cyan (`cyan`), green <-> magenta (`tint`), blue <-> yellow (`temp`).
     pub mid_cyan: f32,
     pub mid_tint: f32,
@@ -157,6 +163,10 @@ impl Default for Settings {
             wb_temp: 0.0,
             wb_tint: 0.0,
             filtration: [0.0; 3],
+            master_cyan: 0.0,
+            master_tint: 0.0,
+            master_temp: 0.0,
+            master_sat: 0.0,
             mid_cyan: 0.0,
             mid_tint: 0.0,
             mid_temp: 0.0,

@@ -1,8 +1,8 @@
 import XCTest
 @testable import NLPStudio
 
-/// Math behind the 3-way colour wheels: stored C·M·Y values and the
-/// wheel puck / saturation / brightness controls round-trip exactly.
+/// Math behind the colour wheels: stored C·M·Y values and the wheel puck /
+/// saturation / brightness controls round-trip exactly.
 final class ColorBalanceModelTests: XCTestCase {
     func testNeutralValuesMapToCenteredWheel() {
         let state = ColorBalanceWheelState(values: ColorBalanceToneValues())
@@ -77,17 +77,18 @@ final class ColorBalanceModelTests: XCTestCase {
         XCTAssertEqual(state.brightness, -1)
     }
 
-    func testBrightnessMovesAllChannelsEqually() {
+    func testBrightnessMovesAllChannelsEquallyAndPositiveBrightens() {
         let state = ColorBalanceWheelState(x: 0, y: 0, brightness: 0.5)
         let values = state.toneValues()
-        XCTAssertEqual(values.cyan, 35, accuracy: 1e-9)
-        XCTAssertEqual(values.magenta, 35, accuracy: 1e-9)
-        XCTAssertEqual(values.yellow, 35, accuracy: 1e-9)
+        // Positive brightness subtracts equal C·M·Y (adds light to all channels).
+        XCTAssertEqual(values.cyan, -35, accuracy: 1e-9)
+        XCTAssertEqual(values.magenta, -35, accuracy: 1e-9)
+        XCTAssertEqual(values.yellow, -35, accuracy: 1e-9)
 
-        let dark = ColorBalanceWheelState(values: values)
-        XCTAssertEqual(dark.x, 0, accuracy: 1e-9)
-        XCTAssertEqual(dark.y, 0, accuracy: 1e-9)
-        XCTAssertEqual(dark.brightness, 0.5, accuracy: 1e-9)
+        let decoded = ColorBalanceWheelState(values: values)
+        XCTAssertEqual(decoded.x, 0, accuracy: 1e-9)
+        XCTAssertEqual(decoded.y, 0, accuracy: 1e-9)
+        XCTAssertEqual(decoded.brightness, 0.5, accuracy: 1e-9)
     }
 
     func testSaturationIsStoredIndependentlyOfTheWheel() {
@@ -98,6 +99,23 @@ final class ColorBalanceModelTests: XCTestCase {
         XCTAssertEqual(decoded.saturation, 0.6, accuracy: 1e-9)
         XCTAssertEqual(decoded.x, state.x, accuracy: 1e-9)
         XCTAssertEqual(decoded.y, state.y, accuracy: 1e-9)
+    }
+
+    func testControlModesMapToWheelsAndSliders() {
+        XCTAssertEqual(
+            ColorBalanceMode.allCases.map(\.title),
+            ["Master", "3-Way Color", "Shadows", "Midtones", "Highlights"]
+        )
+        XCTAssertNil(ColorBalanceMode.master.sliderTarget)
+        XCTAssertNil(ColorBalanceMode.threeWay.sliderTarget)
+        XCTAssertEqual(ColorBalanceMode.shadows.sliderTarget, .shadows)
+        XCTAssertEqual(ColorBalanceMode.midtones.sliderTarget, .midtones)
+        XCTAssertEqual(ColorBalanceMode.highlights.sliderTarget, .highlights)
+
+        XCTAssertEqual(ColorBalanceMode.master.singleWheelTarget, .master)
+        XCTAssertNil(ColorBalanceMode.threeWay.singleWheelTarget)
+        XCTAssertNil(ColorBalanceMode.shadows.singleWheelTarget)
+        XCTAssertEqual(ColorBalanceWheelTarget.threeWay, [.highlights, .midtones, .shadows])
     }
 
     func testColorDescriptionFollowsTheWheelHue() {
