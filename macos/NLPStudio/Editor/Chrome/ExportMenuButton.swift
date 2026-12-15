@@ -11,7 +11,9 @@ struct ExportMenuButton: View {
 
     var body: some View {
         Button(action: presentMenu) {
-            Label("Export", systemImage: "square.and.arrow.up.on.square")
+            // Single-square glyph: the .on.square stack's ink renders
+            // ~20pt tall at toolbar size vs ~17pt for its neighbours.
+            Label("Export", systemImage: "square.and.arrow.up")
         }
         .disabled(disabled)
         .help("Share, Quick Export or Export… (⌘E)")
