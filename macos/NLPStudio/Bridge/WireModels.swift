@@ -39,13 +39,16 @@ struct WireSettings: Codable, Equatable, Sendable {
     var mid_cyan: Float = 0
     var mid_tint: Float = 0
     var mid_temp: Float = 0
+    var mid_sat: Float = 0
     var high_cyan: Float = 0
     var high_tint: Float = 0
     var high_temp: Float = 0
+    var high_sat: Float = 0
     var high_range: Float = 5
     var shadow_cyan: Float = 0
     var shadow_tint: Float = 0
     var shadow_temp: Float = 0
+    var shadow_sat: Float = 0
     var shadow_range: Float = 5
     var lut: String = "Frontier"
     var lut_strength: Float = 100
@@ -63,8 +66,9 @@ struct WireSettings: Codable, Equatable, Sendable {
         case film_base_sample, auto_crop, flat_field, rotation, flip_h, straighten, crop
         case crop_aspect, tone_profile, print_exposure, brightness, contrast, highlights
         case shadows, whites, blacks, glow, fade, chroma_denoise, wb_mode, wb_temp, wb_tint
-        case filtration, mid_cyan, mid_tint, mid_temp, high_cyan, high_tint, high_temp
-        case high_range, shadow_cyan, shadow_tint, shadow_temp, shadow_range, lut
+        case filtration, mid_cyan, mid_tint, mid_temp, mid_sat, high_cyan, high_tint, high_temp
+        case high_sat, high_range, shadow_cyan, shadow_tint, shadow_temp, shadow_sat
+        case shadow_range, lut
         case lut_strength, post_saturation, sharpening, use_roll, roll_mode, heal, burn
     }
 }
@@ -107,13 +111,16 @@ extension WireSettings {
         mid_cyan = try c.decodeIfPresent(Float.self, forKey: .mid_cyan) ?? d.mid_cyan
         mid_tint = try c.decodeIfPresent(Float.self, forKey: .mid_tint) ?? d.mid_tint
         mid_temp = try c.decodeIfPresent(Float.self, forKey: .mid_temp) ?? d.mid_temp
+        mid_sat = try c.decodeIfPresent(Float.self, forKey: .mid_sat) ?? d.mid_sat
         high_cyan = try c.decodeIfPresent(Float.self, forKey: .high_cyan) ?? d.high_cyan
         high_tint = try c.decodeIfPresent(Float.self, forKey: .high_tint) ?? d.high_tint
         high_temp = try c.decodeIfPresent(Float.self, forKey: .high_temp) ?? d.high_temp
+        high_sat = try c.decodeIfPresent(Float.self, forKey: .high_sat) ?? d.high_sat
         high_range = try c.decodeIfPresent(Float.self, forKey: .high_range) ?? d.high_range
         shadow_cyan = try c.decodeIfPresent(Float.self, forKey: .shadow_cyan) ?? d.shadow_cyan
         shadow_tint = try c.decodeIfPresent(Float.self, forKey: .shadow_tint) ?? d.shadow_tint
         shadow_temp = try c.decodeIfPresent(Float.self, forKey: .shadow_temp) ?? d.shadow_temp
+        shadow_sat = try c.decodeIfPresent(Float.self, forKey: .shadow_sat) ?? d.shadow_sat
         shadow_range = try c.decodeIfPresent(Float.self, forKey: .shadow_range) ?? d.shadow_range
         lut = try c.decodeIfPresent(String.self, forKey: .lut) ?? d.lut
         lut_strength = try c.decodeIfPresent(Float.self, forKey: .lut_strength) ?? d.lut_strength

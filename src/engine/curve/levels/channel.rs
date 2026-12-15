@@ -47,19 +47,25 @@ impl ChannelCurve {
         let brightness = 2f64.powf(-(s.brightness as f64) / 50.0 * 0.7);
         let f = |v: f32| v as f64;
         // Mids, highlight and shadow toning per channel: + cyan / magenta /
-        // yellow takes away red / green / blue.
-        let (mid, high, shadow) = match c {
-            0 => (s.mid_cyan, s.high_cyan, s.shadow_cyan),
-            1 => (s.mid_tint, s.high_tint, s.shadow_tint),
-            _ => (s.mid_temp, s.high_temp, s.shadow_temp),
-        };
+        // yellow takes away red / green / blue. Saturation scales the tint
+        // around the range's mean, keeping its neutral brightness fixed.
+        let mids = saturated([f(s.mid_cyan), f(s.mid_tint), f(s.mid_temp)], f(s.mid_sat));
+        let highs = saturated(
+            [f(s.high_cyan), f(s.high_tint), f(s.high_temp)],
+            f(s.high_sat),
+        );
+        let shadows = saturated(
+            [f(s.shadow_cyan), f(s.shadow_tint), f(s.shadow_temp)],
+            f(s.shadow_sat),
+        );
+        let (mid, high, shadow) = (mids[c], highs[c], shadows[c]);
         let wb = [0.0, f(s.wb_tint), f(s.wb_temp)][c];
         let filtration = f(s.filtration[c]) + wb;
         Self {
             kind,
             levels: l[c],
             gamma: auto * brightness,
-            mid_gamma: 2f64.powf(f(mid) / 75.0 * 0.5),
+            mid_gamma: 2f64.powf(mid / 75.0 * 0.5),
             whites: f(s.whites) - f(s.glow),
             blacks: f(s.blacks) + f(s.fade),
             // Lab Glow / Fade add to Lights / Darks, so keep both unfolded.
@@ -67,8 +73,8 @@ impl ChannelCurve {
             shadows: unfolded(0.10 * (f(s.shadows) - f(s.fade) / 1.5) / 50.0, 5.0),
             highlight_bump: Bump::new(5.0),
             shadow_bump: Bump::new(5.0),
-            tone_high: unfolded(-f(high) / 75.0 * 0.12, f(s.high_range)),
-            tone_shadow: unfolded(-f(shadow) / 75.0 * 0.12, f(s.shadow_range)),
+            tone_high: unfolded(-high / 75.0 * 0.12, f(s.high_range)),
+            tone_shadow: unfolded(-shadow / 75.0 * 0.12, f(s.shadow_range)),
             tone_high_bump: Bump::new(f(s.high_range)),
             tone_shadow_bump: Bump::new(f(s.shadow_range)),
             // Reciprocal below 0, so −50 flattens as much as +50 steepens.
@@ -123,6 +129,19 @@ impl ChannelCurve {
     pub(in crate::engine::curve) fn print_tone(&self, d: f64) -> f64 {
         1.0 - self.exposure(d) / PAPER_RANGE
     }
+}
+
+/// Scale a range's cyan / magenta / yellow tint around its mean, in percent:
+/// -100 removes the tint, +100 doubles its chroma. The mean stays put so the
+/// range's brightness does not change; each channel stays within ±150 CC so
+/// extreme combinations remain bounded.
+fn saturated(cmy: [f64; 3], saturation: f64) -> [f64; 3] {
+    if saturation == 0.0 {
+        return cmy;
+    }
+    let factor = (1.0 + saturation / 100.0).clamp(0.0, 2.0);
+    let mean = (cmy[0] + cmy[1] + cmy[2]) / 3.0;
+    cmy.map(|v| (mean + (v - mean) * factor).clamp(-150.0, 150.0))
 }
 
 /// Power that leaves 0 and 1 in place and continues straight outside them.

@@ -26,7 +26,7 @@ Hold `N` to see the raw negatives behind the grid.
 
 ### Editor
 
-A single-frame editor with a histogram / curves panel, tone profile, white balance (presets, neutral eyedropper, temperature and tint), exposure and tone sliders, colour toning and looks, before / after and split views, and a clipping overlay. A filmstrip runs along the bottom.
+A single-frame editor with a histogram / curves panel, tone profile, white balance (presets, neutral eyedropper, temperature and tint), exposure and tone sliders, 3-way colour-balance wheels and looks, before / after and split views, and a clipping overlay. A filmstrip runs along the bottom.
 
 Tools: **Crop & Straighten** (aspect lock, level line, auto frame detection), **Heal** (dust and scratch spots, Lightroom-style), and **Dodge & Burn** (a local print-time brush).
 

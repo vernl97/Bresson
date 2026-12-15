@@ -475,6 +475,12 @@ with
   tint → green, temp → blue). Highlight/shadow toning:
   `tone_* = unfolded(−value/75 · 0.12, range)`, as a bump whose width the
   range slider sets.
+- Each range's `mid_sat` / `high_sat` / `shadow_sat` (percent, −100..100)
+  scales its C·M·Y triplet around the triplet's mean before the formulas
+  above: `value = mean + (raw − mean) · clamp(1 + sat/100, 0, 2)`, clamped
+  to ±150 CC. −100 removes the tint while keeping its neutral brightness,
+  +100 doubles the tint's chroma. The 3-way colour wheel's brightness arc
+  is the mean (equal C·M·Y); its puck and saturation arc are the chroma.
 - `bump(x, a) = x^a·(1 − x)²`, normalised to 1 at its peak `a/(a+2)`;
   `highlight_bump(x, r)` uses `a = 2 + (11 − r)·0.8`, `shadow_bump` mirrors it.
   It is flat at the pinned end, so the white (black) end keeps its slope.

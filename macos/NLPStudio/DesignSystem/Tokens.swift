@@ -72,6 +72,12 @@ enum EditorMetrics {
     static let valueFieldWidth: CGFloat = 64
     static let histogramHeight: CGFloat = 104
 
+    // 3-way colour balance wheel (arcs + handle fit the 166 pt canvas)
+    static let colorWheelDiameter: CGFloat = 124
+    static let colorWheelArcRadius: CGFloat = 76
+    static let colorWheelHandleDiameter: CGFloat = 14
+    static let colorWheelCanvasSize: CGFloat = 166
+
     // Crisp macOS 26 toolbar & inspector sizing
     static let toolbarIconSize: CGFloat = 15
     static let panelIconSize: CGFloat = 14
@@ -211,6 +217,43 @@ enum EditorColor {
         colors: [Color(hex: 0x3D8BF2), gradientNeutral, Color(hex: 0xF5D033)],
         startPoint: .leading,
         endPoint: .trailing
+    )
+
+    // 3-way colour balance wheel (photographic colour wheel: red top,
+    // magenta/blue right, cyan bottom, green/yellow left)
+    static let colorWheelHueGradient = AngularGradient(
+        gradient: Gradient(stops: [
+            .init(color: Color(hex: 0xE8583B), location: 0.00),
+            .init(color: Color(hex: 0xD64386), location: 0.14),
+            .init(color: Color(hex: 0x8A4BD9), location: 0.28),
+            .init(color: Color(hex: 0x3C6DEB), location: 0.40),
+            .init(color: Color(hex: 0x2FC6D8), location: 0.52),
+            .init(color: Color(hex: 0x47C67C), location: 0.64),
+            .init(color: Color(hex: 0x99C955), location: 0.76),
+            .init(color: Color(hex: 0xDFC64A), location: 0.86),
+            .init(color: Color(hex: 0xEC8A3F), location: 0.94),
+            .init(color: Color(hex: 0xE8583B), location: 1.00),
+        ]),
+        center: .center,
+        startAngle: .degrees(-90),
+        endAngle: .degrees(270)
+    )
+    static let colorWheelCenter = Color(hex: 0x5F5E62)
+    static let colorWheelCrosshair = Color.white.opacity(0.18)
+    static let colorWheelArcTrack = Color(hex: 0x555458)
+    static let colorWheelSaturationTop = Color(hex: 0xE8574F)
+    static let colorWheelBrightnessTop = Color(hex: 0xF4F4F4)
+    static let colorWheelHandle = Color(hex: 0xD3D2D5)
+    static let colorWheelPuck = Color(hex: 0xCFCED1)
+    static let colorWheelSaturationArc = LinearGradient(
+        colors: [colorWheelSaturationTop, colorWheelArcTrack],
+        startPoint: .top,
+        endPoint: .bottom
+    )
+    static let colorWheelBrightnessArc = LinearGradient(
+        colors: [colorWheelBrightnessTop, colorWheelArcTrack],
+        startPoint: .top,
+        endPoint: .bottom
     )
 }
 

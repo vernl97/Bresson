@@ -133,6 +133,9 @@ final class WireModelTests: XCTestCase {
         XCTAssertEqual(settings.color_model, "Basic")
         XCTAssertEqual(settings.chroma_denoise, 25)
         XCTAssertEqual(settings.lut_strength, 100)
+        XCTAssertEqual(settings.mid_sat, 0)
+        XCTAssertEqual(settings.high_sat, 0)
+        XCTAssertEqual(settings.shadow_sat, 0)
         XCTAssertTrue(settings.burn.isEmpty)
         XCTAssertTrue(settings.heal.isEmpty)
         XCTAssertEqual(snapshot.defaults.settings.tone_profile, "Standard")
@@ -192,6 +195,9 @@ final class WireModelTests: XCTestCase {
         XCTAssertEqual(settings.mid_cyan, 30)
         XCTAssertEqual(settings.mid_temp, -20)
         XCTAssertEqual(settings.mid_tint, 0)
+        XCTAssertEqual(settings.mid_sat, 0)
+        XCTAssertEqual(settings.high_sat, 0)
+        XCTAssertEqual(settings.shadow_sat, 0)
         XCTAssertEqual(settings.post_saturation, 5)
         XCTAssertEqual(settings.wb_mode, "AutoNeutral")
         XCTAssertEqual(settings.crosstalk_strength, 100)
@@ -201,6 +207,9 @@ final class WireModelTests: XCTestCase {
 
     func testWireSettingsBurnAndHealStrokeRoundTrip() throws {
         var settings = WireSettings.defaultSettings
+        settings.mid_sat = 35
+        settings.high_sat = -20
+        settings.shadow_sat = 60
         settings.burn = [
             WireBurnStroke(points: [[0.2, 0.3], [0.7, 0.4]], radius: 0.1,
                            feather: 50, flow: 100, ev: 0.8, erase: false),
@@ -217,6 +226,9 @@ final class WireModelTests: XCTestCase {
         XCTAssertEqual(decoded.burn.first?.radius, 0.1)
         XCTAssertEqual(decoded.burn.last?.ev, -1.2)
         XCTAssertEqual(decoded.heal.first?.mode, "Clone")
+        XCTAssertEqual(decoded.mid_sat, 35)
+        XCTAssertEqual(decoded.high_sat, -20)
+        XCTAssertEqual(decoded.shadow_sat, 60)
     }
 
     // MARK: - Preview request

@@ -1,15 +1,10 @@
 import SwiftUI
 
-/// Color Balance & Look card: three-way CMY filtration (Midtones /
-/// Highlights / Shadows, Range only outside the mids), then the look (LUT)
-/// picker with Amount and post-saturation.
+/// Color Balance & Look card: three stacked 3-way color wheels (Highlights,
+/// Midtones, Shadows, each with saturation and brightness arcs), then the
+/// look (LUT) picker with Amount and post-saturation.
 struct ColourLookCardView: View {
     @Bindable var store: EditorStore
-
-    @State private var colourTab: ColorToneTab = .midtones
-
-    private static let toneSegments: [(value: ColorToneTab, label: String)] =
-        ColorToneTab.allCases.map { (value: $0, label: $0.rawValue) }
 
     var body: some View {
         InspectorCard(
@@ -17,15 +12,8 @@ struct ColourLookCardView: View {
             isModified: store.sectionModified("colour"),
             onReset: { store.resetSection("colour") }
         ) {
-            VStack(spacing: Spacing.s) {
-                PixelmatorSegmentedControl(
-                    selection: $colourTab,
-                    segments: Self.toneSegments,
-                    accessibilityLabel: "Color Balance Tones",
-                    accessibilityIdentifier: "colour-tone-tabs"
-                )
-
-                toneSliders
+            VStack(spacing: Spacing.m) {
+                colorWheels
 
                 Divider()
                     .overlay { EditorColor.cardHairline }
@@ -44,29 +32,34 @@ struct ColourLookCardView: View {
         .accessibilityIdentifier("colour-look-card")
     }
 
-    @ViewBuilder
-    private var toneSliders: some View {
-        switch colourTab.rawValue {
-        case "Highlights":
-            cmySliders(cyan: $store.highCyan, magenta: $store.highTint, yellow: $store.highTemp)
-            slider(title: "Range", value: $store.highRange, in: 1...10, defaultValue: 5)
-        case "Shadows":
-            cmySliders(cyan: $store.shadowCyan, magenta: $store.shadowTint, yellow: $store.shadowTemp)
-            slider(title: "Range", value: $store.shadowRange, in: 1...10, defaultValue: 5)
-        default:
-            cmySliders(cyan: $store.midCyan, magenta: $store.midTint, yellow: $store.midTemp)
-        }
-    }
-
-    private func cmySliders(
-        cyan: Binding<Double>,
-        magenta: Binding<Double>,
-        yellow: Binding<Double>
-    ) -> some View {
-        VStack(spacing: Spacing.xs) {
-            slider(title: "Cyan", value: cyan, in: -75...75, defaultValue: 0, trackGradient: EditorColor.redCyanGradient)
-            slider(title: "Magenta", value: magenta, in: -75...75, defaultValue: 0, trackGradient: EditorColor.greenMagentaGradient)
-            slider(title: "Yellow", value: yellow, in: -75...75, defaultValue: 0, trackGradient: EditorColor.blueYellowGradient)
+    private var colorWheels: some View {
+        VStack(spacing: Spacing.s) {
+            ForEach(ColorBalanceTone.allCases) { tone in
+                VStack(spacing: Spacing.xs) {
+                    ToneColorWheel(
+                        tone: tone,
+                        state: store.colorBalanceState(tone),
+                        onChange: { store.previewColorBalance(tone, state: $0) },
+                        onDragBegan: { store.beginEdit() },
+                        onDragEnded: { store.commitCurrentSettings() },
+                        onReset: { store.resetColorBalance(tone) }
+                    )
+                    switch tone {
+                    case .highlights:
+                        rangeSlider(
+                            value: $store.highRange,
+                            identifier: "highlights-range-slider"
+                        )
+                    case .midtones:
+                        EmptyView()
+                    case .shadows:
+                        rangeSlider(
+                            value: $store.shadowRange,
+                            identifier: "shadows-range-slider"
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -83,13 +76,25 @@ struct ColourLookCardView: View {
         )
     }
 
+    private func rangeSlider(value: Binding<Double>, identifier: String) -> some View {
+        PrecisionSlider(
+            title: "Range",
+            value: value,
+            in: 1...10,
+            defaultValue: 5,
+            step: 1,
+            onDragBegan: { store.beginEdit() },
+            onDragEnded: { store.commitCurrentSettings() },
+            accessibilityIdentifier: identifier
+        )
+    }
+
     private func slider(
         title: String,
         value: Binding<Double>,
         in range: ClosedRange<Double>,
         defaultValue: Double,
         step: Double = 1,
-        trackGradient: LinearGradient? = nil,
         unit: String? = nil
     ) -> some View {
         PrecisionSlider(
@@ -98,7 +103,6 @@ struct ColourLookCardView: View {
             in: range,
             defaultValue: defaultValue,
             step: step,
-            trackGradient: trackGradient,
             unit: unit,
             onDragBegan: { store.beginEdit() },
             onDragEnded: { store.commitCurrentSettings() }

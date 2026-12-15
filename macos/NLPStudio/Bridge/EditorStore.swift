@@ -45,7 +45,6 @@ final class EditorStore {
     var cropState = CropToolState()
     var healState = HealToolState()
     var burnState = BurnToolState()
-    var colorTab: ColorToneTab = .midtones
 
     /// Individual photos opened together, shown as tabs under the toolbar.
     var documentTabs: [EditorDocumentTab] = []

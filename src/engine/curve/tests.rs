@@ -253,6 +253,79 @@ fn tone_bumps_never_fold_the_curve() {
     }
 }
 
+/// Range saturation scales the cyan / magenta / yellow tint around its
+/// mean: -100 % gives only the neutral brightness part, +100 % doubles the
+/// colour part, for mids, highlights and shadows alike.
+#[test]
+fn range_saturation_scales_tint_around_its_mean() {
+    let l = levels();
+    let assert_same = |a: &Settings, b: &Settings| {
+        let (a, b) = (CurveLut::new(&l, a), CurveLut::new(&l, b));
+        for c in 0..3 {
+            for i in 0..LUT_SIZE {
+                assert!(
+                    (a.lut[c][i] - b.lut[c][i]).abs() < 1e-6,
+                    "channel {c} at {i}: {} != {}",
+                    a.lut[c][i],
+                    b.lut[c][i]
+                );
+            }
+        }
+    };
+    assert_same(
+        &Settings {
+            mid_cyan: 60.0,
+            mid_sat: -100.0,
+            ..Settings::default()
+        },
+        &Settings {
+            mid_cyan: 20.0,
+            mid_tint: 20.0,
+            mid_temp: 20.0,
+            ..Settings::default()
+        },
+    );
+    assert_same(
+        &Settings {
+            mid_cyan: 60.0,
+            mid_sat: 100.0,
+            ..Settings::default()
+        },
+        &Settings {
+            mid_cyan: 100.0,
+            mid_tint: -20.0,
+            mid_temp: -20.0,
+            ..Settings::default()
+        },
+    );
+    assert_same(
+        &Settings {
+            high_temp: 60.0,
+            high_sat: 100.0,
+            ..Settings::default()
+        },
+        &Settings {
+            high_cyan: -20.0,
+            high_tint: -20.0,
+            high_temp: 100.0,
+            ..Settings::default()
+        },
+    );
+    assert_same(
+        &Settings {
+            shadow_tint: -60.0,
+            shadow_sat: -100.0,
+            ..Settings::default()
+        },
+        &Settings {
+            shadow_cyan: -20.0,
+            shadow_tint: -20.0,
+            shadow_temp: -20.0,
+            ..Settings::default()
+        },
+    );
+}
+
 /// Lights and Darks move the upper and lower midtones by about a tenth
 /// and leave black and white where they are.
 #[test]

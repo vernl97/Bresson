@@ -38,11 +38,6 @@ enum EditorTool: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Colour toning tab (mids / highlights / shadows ranges).
-enum ColorToneTab: String, CaseIterable, Sendable {
-    case midtones = "Midtones", highlights = "Highlights", shadows = "Shadows"
-}
-
 /// When the crop's rule-of-thirds grid shows (Rust `CropGrid`).
 enum CropGridMode: String, CaseIterable, Sendable {
     case always = "Always", auto = "Auto", never = "Never"
