@@ -95,6 +95,11 @@ enum PreviewFixtures {
             .init(value: "KodakPortra", label: "Kodak Portra"),
             .init(value: "FujiPro", label: "Fuji Pro"),
         ]
+        c.film_stocks = [
+            .init(value: "Fujicolor C200"),
+            .init(value: "Kodak Gold 200"),
+            .init(value: "Kodak Ektar 100"),
+        ]
         c.builtin_export_presets = [
             exportPreset("JPEG — Full Size", format: "Jpeg", sixteenBit: false),
             exportPreset("TIFF 16-bit", format: "Tiff", sixteenBit: true),

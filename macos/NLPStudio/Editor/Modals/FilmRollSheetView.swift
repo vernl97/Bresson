@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Native macOS sheet for the current frame's `WireFilmMetadata` plus the
-/// roll-analysis controls. Field edits are debounced and flushed through
-/// `store.updateMetadata(_:)` on dismiss; "Apply to roll / folder" copies the
-/// details to the other frames of the roll (or folder).
+/// roll-analysis controls. Field edits are debounced through
+/// `store.updateMetadata(_:)`; Done flushes them and copies the details to
+/// the other frames of the roll (or folder).
 struct FilmRollSheetView: View {
     @Bindable var store: EditorStore
     @State private var metadata: WireFilmMetadata
@@ -26,15 +26,6 @@ struct FilmRollSheetView: View {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: Spacing.m) {
                     filmFields
-                    if frameCount > 1 {
-                        Button("Apply to roll / folder") {
-                            flushMetadata()
-                            store.applyMetadataToRoll()
-                        }
-                        .buttonStyle(PixelmatorPillButtonStyle(isCompact: true))
-                        .help("Copy these details to the other frames")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
                     rollAnalysisSection
                 }
             }
@@ -43,6 +34,9 @@ struct FilmRollSheetView: View {
                 Spacer(minLength: 0)
                 Button("Done") {
                     flushMetadata()
+                    if frameCount > 1 {
+                        store.applyMetadataToRoll()
+                    }
                     store.showFilmSheet = false
                 }
                 .buttonStyle(PixelmatorPrimaryButtonStyle())
@@ -85,7 +79,7 @@ struct FilmRollSheetView: View {
     @ViewBuilder
     private var filmFields: some View {
         formRow("Film stock") {
-            textField($metadata.film_stock, label: "Film stock", placeholder: "Portra 400")
+            filmStockField
         }
         formRow("ISO") {
             textField($metadata.film_iso, label: "ISO", placeholder: "400")
@@ -143,6 +137,44 @@ struct FilmRollSheetView: View {
     }
 
     // MARK: - Helpers
+
+    /// Free-text stock field with a dropdown of the bundled films. Typing a
+    /// custom name filters the list; choosing a bundled film also selects its
+    /// crosstalk matrix in the session.
+    private var filmStockField: some View {
+        HStack(spacing: Spacing.xs) {
+            textField($metadata.film_stock, label: "Film stock", placeholder: "Portra 400")
+            Menu {
+                let names = matchingStocks
+                if names.isEmpty {
+                    Text("No matching films")
+                } else {
+                    ForEach(names, id: \.self) { name in
+                        Button(name) { metadata.film_stock = name }
+                    }
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(EditorColor.foregroundSecondary)
+                    .frame(width: EditorMetrics.controlHeight, height: EditorMetrics.controlHeight)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Choose a bundled film stock")
+            .accessibilityLabel("Choose film stock")
+            .accessibilityIdentifier("film-stock-menu")
+        }
+    }
+
+    private var matchingStocks: [String] {
+        let names = store.presets.film_stocks.map(\.value)
+        let query = metadata.film_stock.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isBundled = names.contains { $0.lowercased() == query }
+        guard !query.isEmpty, !isBundled else { return names }
+        return names.filter { $0.lowercased().contains(query) }
+    }
 
     private func textField(
         _ binding: Binding<String>, label: String, placeholder: String = ""

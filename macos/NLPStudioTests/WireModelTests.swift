@@ -94,6 +94,8 @@ final class WireModelTests: XCTestCase {
         XCTAssertTrue(values(catalog.output_spaces).contains("Srgb"))
         XCTAssertFalse(catalog.crosstalk_profiles.isEmpty)
         XCTAssertTrue(catalog.crosstalk_profiles.allSatisfy { !$0.value.isEmpty && !$0.label.isEmpty })
+        XCTAssertTrue(values(catalog.film_stocks).contains("Kodak Gold 200"))
+        XCTAssertTrue(catalog.film_stocks.allSatisfy { !$0.value.isEmpty && !$0.value.contains("(approx)") })
         XCTAssertEqual(catalog.builtin_export_presets.count, 3)
 
         // Re-encoding the decoded catalog must decode back identically.

@@ -208,6 +208,7 @@ struct WirePresetsCatalog: Codable, Equatable, Sendable {
     var output_spaces: [WirePresetChoice] = []
     var placements: [WirePresetChoice] = []
     var sharpenings: [WirePresetChoice] = []
+    var film_stocks: [WirePresetChoice] = []
     var crosstalk_profiles: [WirePresetChoice] = []
     var builtin_export_presets: [WireExportPreset] = []
 }
@@ -231,6 +232,7 @@ extension WirePresetsCatalog {
         output_spaces = try list(.output_spaces)
         placements = try list(.placements)
         sharpenings = try list(.sharpenings)
+        film_stocks = try list(.film_stocks)
         crosstalk_profiles = try list(.crosstalk_profiles)
         builtin_export_presets = try c.decodeIfPresent([WireExportPreset].self, forKey: .builtin_export_presets) ?? []
     }

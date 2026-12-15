@@ -391,6 +391,33 @@ fn roll_info_propagates_metadata_and_crosstalk() {
 }
 
 #[test]
+fn choosing_bundled_film_stock_selects_crosstalk() {
+    let dir = TempDir::new("stock-crosstalk");
+    let mut s = session(&dir, &["a.tif"]);
+    let metadata = FilmMetadata {
+        film_stock: "Kodak Gold 200".into(),
+        ..Default::default()
+    };
+    s.dispatch(Action::UpdateFrameMetadata {
+        index: 0,
+        metadata: metadata.clone(),
+    });
+    assert_eq!(s.frames[0].sc.metadata, metadata);
+    assert_eq!(s.frames[0].sc.settings.crosstalk, "kodak_gold_200");
+    assert!(has_invalidate(&s.take_events()));
+    // A custom stock keeps the previously selected matrix.
+    s.dispatch(Action::UpdateFrameMetadata {
+        index: 0,
+        metadata: FilmMetadata {
+            film_stock: "Cinestill 800T".into(),
+            ..Default::default()
+        },
+    });
+    assert_eq!(s.frames[0].sc.settings.crosstalk, "kodak_gold_200");
+    cleanup(dir);
+}
+
+#[test]
 fn converted_frame_base_is_fixed_on_crop() {
     let mut f = frame(&TempDir::new("base"), "a.tif");
     f.sc.analysis = Some(synthetic_analysis()); // base [0.85, 0.60, 0.40]

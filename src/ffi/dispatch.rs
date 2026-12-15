@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{FfiHandle, from_c_str, handle_mut, handle_ref, to_c_string, to_c_string_json_or};
 use crate::engine::export::{NameCtx, file_name, output_path};
-use crate::engine::presets::crosstalk_profiles;
+use crate::engine::presets::{crosstalk_profiles, film_stock_names};
 use crate::engine::settings::{
     ColorModel, CropAspect, ExportFormat, ExportPreset, ExportSettings, FilmBase, ImageType, Lut,
     OutputSpace, Placement, RollMode, Sharpening, Source, ToneProfile, WbMode,
@@ -175,6 +175,7 @@ pub unsafe extern "C" fn nlp_presets_json() -> *mut c_char {
         "output_spaces": list_value(OutputSpace::ALL),
         "placements": list_value(Placement::ALL),
         "sharpenings": list_value(Sharpening::ALL),
+        "film_stocks": film_stock_names(),
         "crosstalk_profiles": crosstalk_profiles()
             .iter()
             .map(|p| json!({ "id": p.id, "name": p.name }))

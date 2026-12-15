@@ -261,6 +261,7 @@ fn create_dispatch_tick_snapshots_presets_and_null_safety() {
         "output_spaces",
         "placements",
         "sharpenings",
+        "film_stocks",
         "crosstalk_profiles",
         "builtin_export_presets",
     ] {
@@ -279,6 +280,10 @@ fn create_dispatch_tick_snapshots_presets_and_null_safety() {
         xt.iter()
             .all(|p| p["id"].is_string() && p["name"].is_string())
     );
+    let stocks = presets["film_stocks"].as_array().unwrap();
+    assert!(!stocks.is_empty());
+    assert!(stocks.iter().all(|s| s.as_str().is_some()));
+    assert!(stocks.iter().any(|s| s == "Kodak Gold 200"));
     assert_eq!(
         presets["builtin_export_presets"].as_array().unwrap().len(),
         3
