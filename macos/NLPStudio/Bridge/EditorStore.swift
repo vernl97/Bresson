@@ -96,9 +96,21 @@ final class EditorStore {
     var cpuPreviewImage: NSImage?
 
     @ObservationIgnored private var thumbnailBoxes: [UInt64: ThumbnailBox] = [:]
-    /// Compatibility view for tests: only ids whose image has loaded.
+    /// Compatibility view for tests/previews: only ids whose image has loaded.
     var thumbImages: [UInt64: NSImage] {
-        thumbnailBoxes.compactMapValues(\.image)
+        get { thumbnailBoxes.compactMapValues(\.image) }
+        set {
+            for id in Array(thumbnailBoxes.keys) where newValue[id] == nil {
+                thumbnailBoxes[id]?.image = nil
+                thumbnailBoxes.removeValue(forKey: id)
+            }
+            for (id, image) in newValue {
+                let box = thumbnailBoxes[id] ?? ThumbnailBox()
+                if thumbnailBoxes[id] == nil { thumbnailBoxes[id] = box }
+                if box.image !== image { box.image = image }
+            }
+            lastThumbnailLiveIds = nil
+        }
     }
     var toastItems: [ToastItem] = []
 
