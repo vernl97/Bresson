@@ -173,6 +173,17 @@ extension EditorStore {
         send("open_convert_for", ["targets": indices])
     }
 
+    /// Roll batch targets: the selection if any, otherwise every shown frame.
+    var rollConvertTargets: [Int] {
+        guard let roll else { return [] }
+        return roll.selected.isEmpty ? roll.shown : roll.selected
+    }
+
+    var hasRollConvertTargets: Bool {
+        guard let roll else { return false }
+        return !roll.selected.isEmpty || !roll.shown.isEmpty
+    }
+
     func openExportFor(_ indices: [Int]) {
         send("open_export_dialog", ["targets": indices])
     }

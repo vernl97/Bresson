@@ -41,6 +41,8 @@ struct EditorToolbarCommands: Commands {
             Button("Image Info") { store.showInfo.toggle() }
                 .keyboardShortcut("i", modifiers: [])
                 .disabled(store.anyModalOpen)
+            Button("Film & Roll…") { store.showFilmSheet = true }
+                .disabled(store.isWelcome || store.anyModalOpen)
             Toggle("Show Negatives", isOn: $store.negativesMenuShown)
             .keyboardShortcut("n", modifiers: [])
             .disabled(store.anyModalOpen || !store.hasOpenRoll || store.hasOpenFrame)

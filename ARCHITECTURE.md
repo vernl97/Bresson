@@ -21,9 +21,12 @@ functional area:
 ├── README.md             # User-facing overview and quickstart
 ├── ARCHITECTURE.md       # This document
 ├── AGENTS.md             # Agent working rules and hard constraints
+├── rustfmt.toml          # Deterministic formatting config
 ├── src/
+│   ├── lib.rs            # Library root: engine, session, optional cli/ffi
 │   ├── main.rs           # Headless CLI entry point
 │   ├── cli.rs            # Headless `convert` / `synth`
+│   ├── test_support.rs   # Shared test helpers (`#[cfg(test)]`)
 │   ├── engine/           # Pure image processing, no UI (no app/session deps)
 │   │   ├── mod.rs
 │   │   ├── decode/       # RAW/bitmap decode (develop/, geometry/)
@@ -35,7 +38,8 @@ functional area:
 │   │   │   ├── analyze/  # Levels, neutral axis, auto white balance, skin
 │   │   │   ├── roll/     # Roll aggregation (Lab / Darkroom balance)
 │   │   │   └── render/   # Renderer: print LUTs, looks, output, HDR gain
-│   │   ├── curve/        # Print engine; curve/lut/ holds the lookup tables
+│   │   ├── curve/        # Print engine; lookup tables and level fits
+│   │   │   ├── levels/   # Levels / neutral-axis / tone fits
 │   │   │   └── lut/      # Per-channel LUTs and HDR gain table
 │   │   ├── look/         # Photographic looks (look/data/ loads tables)
 │   │   │   ├── data/     # Embedded `assets/looks.json` tables
@@ -48,7 +52,7 @@ functional area:
 │   │   ├── gainmap/      # HDR gain-map JPEG (ISO 21496-1) encoding
 │   │   ├── export/       # TIFF/JPEG export, EXIF, ICC embedding (write/)
 │   │   ├── settings/     # `Settings`, `AnalysisKey`, export settings
-│   │   ├── sidecar/      # `NLP/*.nlp.json`, `NLP/roll.json`, defaults, cache
+│   │   ├── sidecar/      # `NLP/*.nlp.json`, `NLP/roll.json`, defaults, cache, queued writer
 │   │   ├── presets.rs    # Film/crosstalk/calibration presets (embedded data)
 │   │   ├── skin.rs       # Skin-tone detection for the midtone key
 │   │   ├── testchart/    # Physically modelled ColorChecker negative (tests)
@@ -63,10 +67,23 @@ functional area:
 │   │   ├── roll/         # Roll session state and summaries
 │   │   ├── tools/        # Crop/heal/burn session tool state
 │   │   ├── types/        # Frame/edit/roll/progress/UI types
+│   │   ├── action.rs     # Serializable `Action` user intents
+│   │   ├── events.rs     # Serializable `SessionEvent` worker results
+│   │   ├── runtime.rs    # Revisioned dispatch/event plumbing
+│   │   ├── summary.rs    # Snapshot builders (roll/editor/projects)
+│   │   ├── snapshot.rs   # Serializable snapshot types
+│   │   ├── images.rs     # `ImageRegistry` for id-addressed pixels
+│   │   ├── gpu_data.rs   # GPU preview table/transform payloads
+│   │   ├── auto.rs       # Auto-conversion and roll-pass orchestration
+│   │   ├── batch.rs      # Batch edits across selected frames
+│   │   ├── proxy.rs      # Proxy/thumbnail load orchestration
 │   │   ├── convert.rs    # Conversion orchestration
 │   │   ├── export.rs     # Export orchestration / queue
 │   │   ├── editor.rs     # Editor session state
-│   │   └── history.rs    # Undo/redo history
+│   │   ├── history.rs    # Undo/redo history
+│   │   ├── lifecycle.rs  # Session startup/shutdown and loading
+│   │   ├── results.rs    # Worker result application
+│   │   └── work.rs       # Tick/work scheduling helpers
 │   └── ffi/              # C ABI for the macOS app (staticlib)
 │       ├── mod.rs        # Handle, image views, lifecycle/free functions
 │       ├── dispatch.rs   # JSON `Action` dispatch and snapshots
@@ -80,12 +97,12 @@ functional area:
 ├── assets/               # Embedded data: looks.json, fonts, app icons
 ├── crosstalk/            # Embedded film dye crosstalk matrices (NegPy, GPL-3)
 ├── docs/
-│   ├── conversion-engine.md  # Stage-by-stage conversion walkthrough
-│   └── images/           # README screenshots
+│   └── conversion-engine.md  # Stage-by-stage conversion walkthrough
 ├── packaging/
 │   ├── make_dmg.sh       # Build `NLP Studio.app` + drag-to-Applications DMG
 │   └── AppIcon.icns      # Fallback app icon
 └── scripts/
+    ├── build-rust-ffi.sh # Build the FFI staticlib (debug/fast/release)
     └── check-fast.sh     # fmt + all-features clippy + boundaries + Rust/Swift line ratchets + ignore sync + targeted tests
 ```
 
@@ -168,9 +185,9 @@ details.
   thread only dispatches actions and ticks the session.
 - **UI contract:** the session is driven by serializable [`Action`] values
   (`dispatch`) and reports back as serializable [`SessionEvent`]s
-  (`take_events`); a UI renders from `roll_snapshot`, `editor_snapshot` and
-  the Projects rows (each stamps the session `revision`, which changes on
-  every dispatch and on every busy tick), so a front end never reads
+  (`take_events`); a UI renders from `roll_snapshot` (including the Projects
+  rows) and `editor_snapshot` (each stamps the session `revision`, which
+  changes on every dispatch and on every busy tick), so a front end never reads
   `Session` fields directly. Finished pixels live in the session
   `ImageRegistry` and travel by id: thumbnails, covers and overlays are
   replaced as a set, releasing the images they replace; the UI copies
@@ -197,9 +214,9 @@ details.
 ### 3.5. CLI — `src/cli.rs`
 
 - **Responsibility:** Headless subcommands dispatched from `src/main.rs`:
-  - `nlp_studio convert [options] FILES` (`--roll`, `--tone`, `--wb`, `--lut`,
-    `--crosstalk`, `--auto-crop`, `--flat`, `--jpg`, `--hdr`, `--long-edge`,
-    `--name`, `--out`)
+  - `nlp_studio convert [options] FILES` (`--roll`, `--roll-process`, `--tone`,
+    `--wb`, `--lut`, `--crosstalk`, `--crosstalk-strength`, `--auto-crop`,
+    `--aspect`, `--flat`, `--jpg`, `--hdr`, `--long-edge`, `--name`, `--out`)
   - `synth` (write the modelled ColorChecker negative from `testchart/`)
 - **Boundaries:** Calls `src/engine/` directly (`engine::batch`,
   `engine::export`) without `src/session/` or a display server, and writes
@@ -224,10 +241,12 @@ details.
 
 - **Type & Location:** JSON, one per roll folder
   (`src/engine/sidecar/defaults.rs`).
-- **Schema:** `RollInfo` stores roll-wide metadata (name, shoot date, stock,
-  ISO, push/pull, lab, developer, notes, creation time, custom export
-  directory). Aggregated roll analysis (`RollData`: roll levels, balance,
-  base, excluded frames, common EV) is stored per frame in `Sidecar::roll`.
+- **Schema:** `RollInfo` stores roll-wide metadata (`name`, `date`, the
+  `FilmMetadata` block — camera make/model, lens, film stock, film ISO,
+  shot-at ISO, shutter, aperture, developer, development notes — plus `notes`,
+  `created`, and `export_dir`). Aggregated roll analysis (`RollData`: id, roll
+  levels, balance, base, frame count, excluded frames, auto WB, common EV) is
+  stored per frame in `Sidecar::roll`.
 
 ### 4.3. User Defaults (`defaults.json`)
 
@@ -239,13 +258,18 @@ details.
 
 ### 4.4. Caches
 
-- **Analysis proxies (`.prx`):** Raw `f32` pixels in
+- **Analysis proxies (`.prx`) and editor previews (`.ed`):** Binary files in
   `dirs::cache_dir()/nlp-studio/proxies/`, keyed by a hash of path, size,
-  mtime, and `decode::DECODE_VERSION` (currently `1`).
+  mtime, and `decode::DECODE_VERSION` (currently `1`). Each is a JSON header
+  (after magic `NLPPRX04`) followed by raw `f32` pixels; `.ed` caches the
+  full-size editor preview (`load_editor`) for network folders. Each cache is
+  trimmed least-recently-used to a 2 GiB cap (`CACHE_CAP`).
 - **Grid thumbnails (`<file>.<key>.thumb`):** Stored in each roll's `NLP/`
-  folder; stale thumbnails are identified by filename and pruned.
+  folder in the same proxy cache format; stale thumbnails are identified by
+  filename and pruned.
 - **Key types:** `PROXY_EXT`, `proxy_cache_path()`, and `thumb_path()` in
-  `src/engine/sidecar/cache.rs`.
+  `src/engine/sidecar/cache.rs`; read/write/trim logic in
+  `src/session/jobs/cache.rs`.
 
 ### 4.5. Embedded Build-Time Data
 
@@ -341,7 +365,7 @@ Test commands:
 
 ```bash
 cargo test --quiet chart_quality                                   # single test filter
-cargo test --release                                               # engine + session + FFI tests, incl. quality metrics
+cargo test --release                                               # engine + session + CLI tests, incl. quality metrics
 cargo test --release chart_quality -- --nocapture                  # print chart metrics
 cargo test --quiet -- chart_quality sidecar::tests settings::tests # check-fast golden test set
 cargo test --no-default-features --features ffi --quiet ffi::tests # FFI contract tests

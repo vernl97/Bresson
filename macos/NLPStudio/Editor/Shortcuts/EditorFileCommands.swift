@@ -10,6 +10,13 @@ struct EditorFileCommands: Commands {
             Button("Export…") { store.openExportDialog() }
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(!store.hasOpenFrame && !store.hasRollFrames)
+            Divider()
+            Button("Convert…") {
+                store.openConvertFor(store.rollConvertTargets)
+            }
+            .disabled(!store.isRollView || !store.hasRollConvertTargets || store.anyModalOpen)
+            Button("Contact Sheet") { store.makeContactSheet() }
+                .disabled(!store.isRollView || !store.hasExportTargets || store.anyModalOpen)
         }
     }
 }

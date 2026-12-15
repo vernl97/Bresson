@@ -7,6 +7,11 @@ extension EditorStore {
             || convertDialogOpen || exportDialogOpen
             || exposurePrompt != nil
     }
+
+    /// Roll view is showing (a roll is open, no frame is being edited).
+    var isRollView: Bool {
+        hasOpenRoll && !hasOpenFrame
+    }
 }
 
 /// Sends a standard text-editing action to the first responder when a

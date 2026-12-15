@@ -21,6 +21,11 @@ struct EditorPasteboardCommands: Commands {
             .keyboardShortcut("v", modifiers: .command)
             Button("Paste to Every Frame") { store.pasteSettingsToAll() }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
+            Divider()
+            Button("Detect Frame") {
+                store.detectFrames(store.rollConvertTargets)
+            }
+            .disabled(!store.isRollView || !store.hasRollConvertTargets || store.anyModalOpen)
         }
     }
 }

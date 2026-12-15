@@ -281,11 +281,6 @@ private struct RollTrailingItems: View {
     var body: some View {
         let roll = store.roll
         let hasSelection = !(roll?.selected.isEmpty ?? true)
-        let hasShown = !(roll?.shown.isEmpty ?? true)
-        let hasClipboard = roll?.has_clipboard ?? false
-        let selectedCount = roll?.selected.count ?? 0
-        let hasExportTargets = store.hasExportTargets
-        let hasConvertTargets = hasSelection || hasShown
 
         Button {
             let clockwise = NSEvent.modifierFlags.contains(.option)
@@ -296,37 +291,6 @@ private struct RollTrailingItems: View {
         .disabled(!hasSelection)
         .help("Rotate Left (⌘[) · Option-click to Rotate Right (⌘])")
 
-        ExportMenuButton(store: store, disabled: !hasExportTargets)
-
-        Menu {
-            Button("Select All (⌘A)") { store.selectAllShown() }
-                .disabled(!hasShown)
-            Button("Copy Settings (⌘C)") { store.copySettings() }
-                .disabled(selectedCount != 1)
-            Button("Paste Settings (⌘V)") { store.pasteSettings() }
-                .disabled(!hasClipboard || !hasSelection)
-            Divider()
-            Button("Convert…") { store.openConvertFor(convertTargets()) }
-                .disabled(!hasConvertTargets)
-            Button("Detect Frame") { store.detectFrames(convertTargets()) }
-                .disabled(!hasConvertTargets)
-            Button("Contact Sheet") { store.makeContactSheet() }
-                .disabled(!hasExportTargets)
-            Divider()
-            Button("Film & Roll…") { store.showFilmSheet = true }
-            Toggle("Show Negatives (N)", isOn: $store.showNegativesValue)
-            Button("Keyboard Shortcuts (?)") { store.showShortcuts = true }
-            Divider()
-            Button("Open Photos/Folder… (⌘O)") { store.openPanel() }
-        } label: {
-            Label("More", systemImage: "ellipsis")
-        }
-        .menuIndicator(.hidden)
-    }
-
-    /// Selected frames if any, otherwise every shown frame.
-    private func convertTargets() -> [Int] {
-        guard let roll = store.roll else { return [] }
-        return roll.selected.isEmpty ? roll.shown : roll.selected
+        ExportMenuButton(store: store, disabled: !store.hasExportTargets)
     }
 }
