@@ -377,6 +377,11 @@ extension EditorStore {
     func dismissFilmSheet() {
         let pending = roll?.film_dialog_pending == true
         if showFilmSheet { showFilmSheet = false }
-        if pending { send("dismiss_film_dialog") }
+        if pending {
+            send("dismiss_film_dialog")
+            // No background wake is guaranteed after the dialog closes; tick
+            // so the queued conversion actually starts.
+            tick()
+        }
     }
 }

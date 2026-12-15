@@ -144,7 +144,7 @@ private struct EditorSheetHost: View {
         let convertOpen = store.convertDialogOpen
         let exportOpen = store.exportDialogOpen
         let exposurePrompt = store.exposurePrompt
-        let filmSheetOpen = store.showFilmSheet || store.filmDialogPending
+        let filmSheetOpen = store.showFilmSheet
         let shortcutsOpen = store.showShortcutsSheet
 
         Color.clear
@@ -187,6 +187,15 @@ private struct EditorSheetHost: View {
                 Button("Cancel", role: .cancel) { store.dismissExposurePrompt() }
             } message: {
                 Text("The exposure metadata of these frames differs by up to \(exposurePrompt?.spread ?? 0.0, format: .number.precision(.fractionLength(1))) EV. This happens when exposure wasn't fixed during digital capture, or when other tools overwrote the scans' EXIF exposure data.\n\nYou can continue without adjusting for exposure, but the results may not be as accurate.")
+            }
+            .task(id: store.filmDialogPending) {
+                guard store.filmDialogPending else { return }
+                // Let the newly opened roll view lay out and draw before the
+                // sheet takes over; presenting in the same update leaves the
+                // old screen frozen behind the sheet.
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, store.filmDialogPending, !store.showFilmSheet else { return }
+                store.showFilmSheet = true
             }
     }
 }

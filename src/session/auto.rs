@@ -72,6 +72,10 @@ impl Session {
                 self.auto_queue(i);
             }
         }
+        if self.frames.iter().any(|f| f.auto == AutoConvert::Queued) {
+            // Closing the dialog is an explicit go-ahead: skip the batch wait.
+            self.auto.queued_since = Some(self.time - BATCH_WAIT - 1.0);
+        }
     }
 
     /// Whether every frame the grid shows has its proxy (or failed to load).

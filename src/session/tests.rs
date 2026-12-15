@@ -461,7 +461,6 @@ fn new_folder_waits_for_film_dialog_before_auto_convert() {
             .iter()
             .all(|f| f.auto == AutoConvert::Queued && f.convert_ticket.is_none())
     );
-    s.set_time(2.0);
     s.tick(&[0, 1], false);
     assert!(
         s.frames.iter().all(|f| f.convert_ticket.is_some()),
