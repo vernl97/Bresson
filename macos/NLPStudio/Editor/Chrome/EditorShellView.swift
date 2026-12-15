@@ -144,7 +144,7 @@ private struct EditorSheetHost: View {
         let convertOpen = store.convertDialogOpen
         let exportOpen = store.exportDialogOpen
         let exposurePrompt = store.exposurePrompt
-        let filmSheetOpen = store.showFilmSheet
+        let filmSheetOpen = store.showFilmSheet || store.filmDialogPending
         let shortcutsOpen = store.showShortcutsSheet
 
         Color.clear
@@ -166,7 +166,7 @@ private struct EditorSheetHost: View {
             .sheet(
                 isPresented: Binding(
                     get: { filmSheetOpen },
-                    set: { store.showFilmSheet = $0 })
+                    set: { if !$0 { store.dismissFilmSheet() } })
             ) {
                 FilmRollSheetView(store: store)
             }

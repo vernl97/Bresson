@@ -79,6 +79,7 @@ extension EditorStore {
         let newLoadError = currentEditor?.editor_error
         let newConvertDialogOpen = currentRoll?.convert_dialog != nil
         let newExportDialogOpen = currentRoll?.export_targets != nil
+        let newFilmDialogPending = currentRoll?.film_dialog_pending ?? false
         let newExposurePrompt = currentRoll?.exposure_prompt
         let newFullSize = currentEditor?.full_size
 
@@ -125,6 +126,7 @@ extension EditorStore {
         if loadError != newLoadError { loadError = newLoadError }
         if convertDialogOpen != newConvertDialogOpen { convertDialogOpen = newConvertDialogOpen }
         if exportDialogOpen != newExportDialogOpen { exportDialogOpen = newExportDialogOpen }
+        if filmDialogPending != newFilmDialogPending { filmDialogPending = newFilmDialogPending }
         if exposurePrompt != newExposurePrompt { exposurePrompt = newExposurePrompt }
         if fullSize != newFullSize { fullSize = newFullSize }
         if frameTitle != newFrameTitle { frameTitle = newFrameTitle }

@@ -41,6 +41,7 @@ struct WireRollSnapshot: Codable, Equatable, Sendable {
     var busy: Int = 0
     var auto_busy: Bool = false
     var auto_pending: Bool = false
+    var film_dialog_pending: Bool = false
     var auto_progress: WireProgress = WireProgress()
     var roll_pass: String = "waiting"
     var exposure_note: Double? = nil
@@ -79,6 +80,7 @@ extension WireRollSnapshot {
         busy = try c.decodeIfPresent(Int.self, forKey: .busy) ?? d.busy
         auto_busy = try c.decodeIfPresent(Bool.self, forKey: .auto_busy) ?? d.auto_busy
         auto_pending = try c.decodeIfPresent(Bool.self, forKey: .auto_pending) ?? d.auto_pending
+        film_dialog_pending = try c.decodeIfPresent(Bool.self, forKey: .film_dialog_pending) ?? d.film_dialog_pending
         auto_progress = try c.decodeIfPresent(WireProgress.self, forKey: .auto_progress) ?? d.auto_progress
         roll_pass = try c.decodeIfPresent(String.self, forKey: .roll_pass) ?? d.roll_pass
         exposure_note = try c.decodeIfPresent(Double.self, forKey: .exposure_note)

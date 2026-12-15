@@ -358,13 +358,25 @@ extension EditorStore {
 
     // MARK: Film metadata / roll
 
+    private var metadataTargetIndex: Int? {
+        activeIndex ?? (roll?.frames.isEmpty == false ? 0 : nil)
+    }
+
     func updateMetadata(_ meta: WireFilmMetadata) {
-        guard let idx = activeIndex else { return }
+        guard let idx = metadataTargetIndex else { return }
         sendAction(UpdateFrameMetadataAction(index: idx, metadata: meta))
     }
 
     func applyMetadataToRoll() {
-        guard let idx = activeIndex else { return }
+        guard let idx = metadataTargetIndex else { return }
         send("apply_metadata_to_roll", ["index": idx])
+    }
+
+    /// Close the Film & Roll sheet; a pending first-open dialog also resumes
+    /// the automatic conversion that was waiting for it.
+    func dismissFilmSheet() {
+        let pending = roll?.film_dialog_pending == true
+        if showFilmSheet { showFilmSheet = false }
+        if pending { send("dismiss_film_dialog") }
     }
 }

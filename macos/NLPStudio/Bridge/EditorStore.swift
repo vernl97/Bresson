@@ -33,6 +33,7 @@ final class EditorStore {
     var frameSubtitle: String = ""
     var convertDialogOpen = false
     var exportDialogOpen = false
+    var filmDialogPending = false
     var exposurePrompt: WireExposurePrompt? = nil
     var fullSize: [Int]? = nil
 

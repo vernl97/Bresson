@@ -51,6 +51,7 @@ fn action_kind(action: &Action) -> &'static str {
         Action::Unconvert { .. } => "unconvert",
         Action::StopAuto => "stop_auto",
         Action::DismissExposureNote => "dismiss_exposure_note",
+        Action::DismissFilmDialog => "dismiss_film_dialog",
         Action::SetRollSource { .. } => "set_roll_source",
         Action::MakeContactSheet { .. } => "make_contact_sheet",
         Action::OpenExportDialog { .. } => "open_export_dialog",
@@ -144,6 +145,7 @@ fn all_actions() -> Vec<Action> {
         Action::Unconvert { indices: vec![0] },
         Action::StopAuto,
         Action::DismissExposureNote,
+        Action::DismissFilmDialog,
         Action::SetRollSource { source: Source::TifScan },
         Action::MakeContactSheet { indices: vec![0] },
         Action::OpenExportDialog { targets: vec![0] },
@@ -206,7 +208,7 @@ fn all_events() -> Vec<SessionEvent> {
 #[test]
 fn action_wire_round_trip_exhaustive() {
     let actions = all_actions();
-    assert_eq!(actions.len(), 64);
+    assert_eq!(actions.len(), 65);
     for action in &actions {
         let json = serde_json::to_string(action).unwrap();
         let back: Action = serde_json::from_str(&json).unwrap();

@@ -97,6 +97,7 @@ pub enum Action {
     },
     StopAuto,
     DismissExposureNote,
+    DismissFilmDialog,
     SetRollSource {
         source: Source,
     },
@@ -265,6 +266,7 @@ impl Session {
             Action::Unconvert { indices } => self.unconvert(&indices),
             Action::StopAuto => self.stop_auto(),
             Action::DismissExposureNote => self.auto.exposure_note = None,
+            Action::DismissFilmDialog => self.dismiss_film_dialog(),
             Action::SetRollSource { source } => self.set_roll_source(source),
             Action::MakeContactSheet { indices } => self.make_contact_sheet(indices),
 

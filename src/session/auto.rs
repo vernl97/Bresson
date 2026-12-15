@@ -43,6 +43,9 @@ impl Session {
     /// A proxy arrived (or a conversion came back stale): queue the frame if
     /// it converts automatically and nothing is converting it already.
     pub fn auto_queue(&mut self, i: usize) {
+        if self.auto.awaiting_film_dialog {
+            return;
+        }
         let f = &mut self.frames[i];
         if self.defaults.manual_convert
             || f.auto != AutoConvert::On
@@ -54,6 +57,21 @@ impl Session {
         }
         f.auto = AutoConvert::Queued;
         self.auto.queued_since.get_or_insert(self.time);
+    }
+
+    /// The first-open Film & Roll dialog closed: let automatic conversion
+    /// start for every frame whose proxy is already loaded (later proxies
+    /// queue themselves when they arrive).
+    pub fn dismiss_film_dialog(&mut self) {
+        if !self.auto.awaiting_film_dialog {
+            return;
+        }
+        self.auto.awaiting_film_dialog = false;
+        for i in 0..self.frames.len() {
+            if matches!(self.frames[i].proxy, ProxyState::Ready(_)) {
+                self.auto_queue(i);
+            }
+        }
     }
 
     /// Whether every frame the grid shows has its proxy (or failed to load).
@@ -68,6 +86,9 @@ impl Session {
     /// Run queued conversions in batches, then the roll pass once the
     /// whole folder has loaded.
     pub fn auto_tick(&mut self, visible: &[usize]) {
+        if self.auto.awaiting_film_dialog {
+            return;
+        }
         if let Some(t) = self.auto.queued_since {
             let queued = self.auto_queued();
             let due = self.time - t > BATCH_WAIT || queued.len() >= BATCH_SIZE;

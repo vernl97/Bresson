@@ -44,6 +44,9 @@ pub struct AutoState {
     pub read_failures: Vec<String>,
     /// Frame, target and settings of exports waiting for conversion.
     pub export_waiting: Vec<(PathBuf, PathBuf, ExportSettings)>,
+    /// A never-opened folder is waiting for its Film & Roll dialog to close
+    /// before automatic conversion starts.
+    pub awaiting_film_dialog: bool,
 }
 
 /// State of the Convert dialog shown before a folder-view conversion.

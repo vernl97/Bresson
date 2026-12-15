@@ -120,6 +120,7 @@ impl Session {
             busy: self.jobs.busy(),
             auto_busy,
             auto_pending,
+            film_dialog_pending: self.auto.awaiting_film_dialog,
             auto_progress: self.auto.progress,
             roll_pass: self.auto.roll_pass,
             exposure_note: self.auto.exposure_note,

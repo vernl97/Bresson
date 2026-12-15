@@ -53,6 +53,7 @@ final class WireModelTests: XCTestCase {
         XCTAssertTrue(bridge.writeSynthNegative(path: scan.path, ev: 0))
 
         XCTAssertTrue(bridge.dispatch(["kind": "open_folder", "dir": roll.path]))
+        XCTAssertTrue(bridge.dispatch(["kind": "dismiss_film_dialog"]))
         let loaded = await poll(bridge: bridge) { bridge.rollSnapshot()?.frames.count == 1 }
         XCTAssertTrue(loaded, "roll never loaded: \(String(describing: bridge.rollSnapshot()))")
 
@@ -107,6 +108,42 @@ final class WireModelTests: XCTestCase {
     // MARK: - Roll snapshot + settings
 
     @MainActor
+    func testNewFolderWaitsForFilmDialogBeforeAutoConverting() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NLPStudioFirstOpen-\(UUID().uuidString)", isDirectory: true)
+        let config = root.appendingPathComponent("config", isDirectory: true)
+        let roll = root.appendingPathComponent("roll", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: roll, withIntermediateDirectories: true)
+        tempRoot = root
+
+        let bridge = NlpBridge(configDir: config.path, openPath: nil)
+        let scan = roll.appendingPathComponent("synth.tif")
+        XCTAssertTrue(bridge.writeSynthNegative(path: scan.path, ev: 0))
+        XCTAssertTrue(bridge.dispatch(["kind": "open_folder", "dir": roll.path]))
+        XCTAssertEqual(bridge.rollSnapshot()?.film_dialog_pending, true)
+
+        let ready = await poll(bridge: bridge) {
+            bridge.rollSnapshot()?.frames.first?.proxy.kind == "ready"
+        }
+        XCTAssertTrue(ready, "proxy never loaded")
+        for _ in 0..<15 {
+            bridge.tick(visible: [0], negativesShown: false)
+            _ = bridge.takeEvents()
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(bridge.rollSnapshot()?.frames.first?.converted, false)
+        XCTAssertEqual(bridge.rollSnapshot()?.frames.first?.auto, "on")
+
+        XCTAssertTrue(bridge.dispatch(["kind": "dismiss_film_dialog"]))
+        XCTAssertEqual(bridge.rollSnapshot()?.film_dialog_pending, false)
+        let converted = await poll(bridge: bridge) {
+            bridge.rollSnapshot()?.frames.first?.converted == true
+        }
+        XCTAssertTrue(converted, "auto conversion did not start after closing the dialog")
+    }
+
+    @MainActor
     func testRollSnapshotAndSettingsDecodeFromLiveBridge() async throws {
         let (bridge, roll) = try await makeBridge(openEditor: false)
         let snapshot = try XCTUnwrap(bridge.rollSnapshot(), "rollSnapshot() returned nil")
@@ -115,6 +152,7 @@ final class WireModelTests: XCTestCase {
         XCTAssertEqual(snapshot.folder, roll.path)
         XCTAssertEqual(snapshot.frames.count, 1)
         XCTAssertEqual(snapshot.shown, [0])
+        XCTAssertFalse(snapshot.film_dialog_pending)
 
         let frame = try XCTUnwrap(snapshot.frames.first)
         XCTAssertEqual(frame.name, "synth.tif")

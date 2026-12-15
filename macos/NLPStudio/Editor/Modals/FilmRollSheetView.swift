@@ -13,9 +13,21 @@ struct FilmRollSheetView: View {
 
     init(store: EditorStore) {
         self.store = store
-        let initial = store.editor?.frame.metadata ?? WireFilmMetadata()
+        let initial = Self.initialMetadata(for: store)
         _metadata = State(initialValue: initial)
         _lastCommitted = State(initialValue: initial)
+    }
+
+    private static func initialMetadata(for store: EditorStore) -> WireFilmMetadata {
+        if let metadata = store.editor?.frame.metadata { return metadata }
+        if let roll = store.roll {
+            if let active = roll.active, roll.frames.indices.contains(active) {
+                return roll.frames[active].metadata
+            }
+            if let first = roll.frames.first { return first.metadata }
+            if let info = roll.roll_info { return info.metadata }
+        }
+        return WireFilmMetadata()
     }
 
     var body: some View {
@@ -37,7 +49,7 @@ struct FilmRollSheetView: View {
                     if frameCount > 1 {
                         store.applyMetadataToRoll()
                     }
-                    store.showFilmSheet = false
+                    store.dismissFilmSheet()
                 }
                 .buttonStyle(PixelmatorPrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
@@ -54,9 +66,12 @@ struct FilmRollSheetView: View {
         }
         .onExitCommand {
             flushMetadata()
-            store.showFilmSheet = false
+            store.dismissFilmSheet()
         }
-        .onDisappear { flushMetadata() }
+        .onDisappear {
+            flushMetadata()
+            store.dismissFilmSheet()
+        }
         .accessibilityIdentifier("film-roll-sheet")
     }
 

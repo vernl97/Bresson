@@ -418,6 +418,90 @@ fn choosing_bundled_film_stock_selects_crosstalk() {
 }
 
 #[test]
+fn new_folder_waits_for_film_dialog_before_auto_convert() {
+    let root = TempDir::new("first-open-dialog");
+    let roll = root.join("roll");
+    let config = root.join("config");
+    std::fs::create_dir_all(&roll).unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    let a = roll.join("a.tif");
+    let b = roll.join("b.tif");
+    crate::engine::testchart::write_synth_negative(&a, 0.0).unwrap();
+    crate::engine::testchart::write_synth_negative(&b, 0.0).unwrap();
+    let mut s = Session::open_with(Arc::new(|| {}), config, Some(roll.clone()));
+    assert!(s.auto.awaiting_film_dialog);
+    assert!(s.roll_snapshot().film_dialog_pending);
+    assert_eq!(s.frames.len(), 2);
+    let _ = s.take_events();
+
+    // Proxies finish loading while the dialog is open, but nothing converts.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while s
+        .frames
+        .iter()
+        .any(|f| !matches!(f.proxy, ProxyState::Ready(_)))
+    {
+        assert!(std::time::Instant::now() < deadline, "proxy load timed out");
+        s.tick(&[0, 1], false);
+        let _ = s.take_events();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    s.set_time(1.0);
+    s.tick(&[0, 1], false);
+    assert!(s.frames.iter().all(|f| !f.sc.is_converted()));
+    assert!(s.frames.iter().all(|f| f.auto == AutoConvert::On));
+    assert!(!s.auto_busy() && s.auto.roll_pass == RollPass::Waiting);
+
+    // Closing the dialog lets the queued auto conversion start.
+    s.dispatch(Action::DismissFilmDialog);
+    assert!(!s.auto.awaiting_film_dialog);
+    assert!(!s.roll_snapshot().film_dialog_pending);
+    assert!(
+        s.frames
+            .iter()
+            .all(|f| f.auto == AutoConvert::Queued && f.convert_ticket.is_none())
+    );
+    s.set_time(2.0);
+    s.tick(&[0, 1], false);
+    assert!(
+        s.frames.iter().all(|f| f.convert_ticket.is_some()),
+        "auto conversion starts once the dialog closes"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while s.frames.iter().any(|f| !f.sc.is_converted()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "auto convert timed out"
+        );
+        s.set_time(s.time + 1.0);
+        s.tick(&[0, 1], false);
+        let _ = s.take_events();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    cleanup(root);
+}
+
+#[test]
+fn known_folder_with_sidecar_skips_film_dialog_gate() {
+    let root = TempDir::new("known-folder");
+    let roll = root.join("roll");
+    let config = root.join("config");
+    std::fs::create_dir_all(&roll).unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    let path = roll.join("a.tif");
+    crate::engine::testchart::write_synth_negative(&path, 0.0).unwrap();
+    crate::engine::sidecar::save(&path, &crate::engine::sidecar::Sidecar::default()).unwrap();
+    let mut s = Session::open_with(Arc::new(|| {}), config, Some(roll));
+    assert_eq!(s.frames.len(), 1);
+    assert!(!s.auto.awaiting_film_dialog);
+    assert!(!s.roll_snapshot().film_dialog_pending);
+    s.frames[0].proxy = ProxyState::Ready(Arc::new(src_image(4)));
+    s.auto_queue(0);
+    assert_eq!(s.frames[0].auto, AutoConvert::Queued);
+    cleanup(root);
+}
+
+#[test]
 fn converted_frame_base_is_fixed_on_crop() {
     let mut f = frame(&TempDir::new("base"), "a.tif");
     f.sc.analysis = Some(synthetic_analysis()); // base [0.85, 0.60, 0.40]

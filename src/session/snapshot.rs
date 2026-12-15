@@ -97,6 +97,7 @@ pub struct RollSnapshot {
     pub busy: usize,
     pub auto_busy: bool,
     pub auto_pending: bool,
+    pub film_dialog_pending: bool,
     pub auto_progress: Progress,
     pub roll_pass: RollPass,
     pub exposure_note: Option<f64>,

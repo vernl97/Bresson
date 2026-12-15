@@ -15,7 +15,8 @@ use crate::engine::sidecar::{self, Sidecar};
 impl Session {
     pub fn open_folder(&mut self, dir: &Path) {
         let files = jobs::folder_scans(dir);
-        self.load_frames(files, dir);
+        let has_scans = !files.is_empty();
+        let had_sidecars = self.load_frames(files, dir);
         self.single_mode = false;
         self.defaults.last_folder = Some(dir.to_path_buf());
         sidecar::remember_project(&mut self.defaults, dir);
@@ -23,6 +24,11 @@ impl Session {
         self.roll.projects_open = false;
         if self.roll.info.is_none() {
             self.offer_new_roll(dir);
+        }
+        if has_scans && !had_sidecars {
+            // First open of this folder: let the Film & Roll dialog collect
+            // the film details before automatic conversion starts.
+            self.auto.awaiting_film_dialog = true;
         }
     }
 
@@ -39,7 +45,7 @@ impl Session {
         };
         let dir = first.parent().unwrap_or(Path::new(".")).to_path_buf();
         let single = files.len() == 1;
-        self.load_frames(files, &dir);
+        let _ = self.load_frames(files, &dir);
         self.single_mode = single;
         if single {
             self.open_editor(0, false);
@@ -113,7 +119,9 @@ impl Session {
         }
     }
 
-    pub fn load_frames(&mut self, files: Vec<PathBuf>, dir: &Path) {
+    /// Replace the open frames with `files`; returns whether any frame had a
+    /// saved sidecar.
+    pub fn load_frames(&mut self, files: Vec<PathBuf>, dir: &Path) -> bool {
         self.save_all();
         // Exports still waiting for their conversion go with the old frames;
         // count them out so the progress bar ends.
@@ -155,6 +163,7 @@ impl Session {
                 (path, sc)
             })
             .collect();
+        let had_sidecars = loaded.iter().any(|(_, sc)| sc.is_some());
         self.frames = loaded
             .into_iter()
             .map(|(path, sc)| self.frame_from_loaded(path, sc))
@@ -181,6 +190,7 @@ impl Session {
         self.push_event(SessionEvent::ResetGridForRoll);
         self.push_event(SessionEvent::EditorClosed { reset: true });
         self.pump_proxies(&[]);
+        had_sidecars
     }
 
     /// Save and close the open folder, then show the Projects (rolls) list.
