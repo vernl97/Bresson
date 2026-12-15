@@ -12,7 +12,7 @@ struct CropToolCardView: View {
     init(store: EditorStore) {
         _store = Bindable(wrappedValue: store)
         _aspectOptions = State(initialValue: store.presets.crop_aspects.map {
-            (value: $0.value, label: $0.value == "Free" ? "Custom Size" : $0.label)
+            (value: $0.value, label: Self.aspectLabel(value: $0.value, fallback: $0.label))
         })
     }
 
@@ -25,6 +25,23 @@ struct CropToolCardView: View {
         )
     }
 
+    /// The FFI sends bare variant names (`"TwoThree"`), so map them to the
+    /// human labels from Rust `CropAspect::label`.
+    private static func aspectLabel(value: String, fallback: String) -> String {
+        switch value {
+        case "Original": return "Original"
+        case "Free": return "Custom Size"
+        case "Square": return "1:1"
+        case "OneTwo": return "1:2"
+        case "TwoThree": return "2:3"
+        case "ThreeFour": return "3:4"
+        case "FourFive": return "4:5"
+        case "FiveSeven": return "5:7"
+        case "LetterSheet": return "8.5:11"
+        case "NineSixteen": return "9:16"
+        default: return fallback
+        }
+    }
     private static let gridOptions: [(value: CropGridMode, label: String)] = [
         (value: .always, label: "Rule of Thirds"),
         (value: .auto, label: "Rule of Thirds while dragging"),
@@ -32,7 +49,7 @@ struct CropToolCardView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
+        VStack(alignment: .leading, spacing: Spacing.m) {
             PixelmatorPicker(
                 selection: $store.cropState.aspect,
                 options: aspectOptions,
@@ -93,13 +110,13 @@ struct CropToolCardView: View {
                 .controlSize(.small)
                 .appText(.controlLabel)
                 .disabled(true)
-                .padding(.top, Spacing.xxs)
+                .padding(.top, Spacing.xs)
                 .help("Crops stay non-destructive: the scan and its sidecar keep every pixel")
         }
         .onChange(of: store.cropState.aspect) { _, _ in store.fitCropAspect() }
         .onChange(of: store.presets.crop_aspects) { _, aspects in
             aspectOptions = aspects.map {
-                (value: $0.value, label: $0.value == "Free" ? "Custom Size" : $0.label)
+                (value: $0.value, label: Self.aspectLabel(value: $0.value, fallback: $0.label))
             }
         }
         .accessibilityIdentifier("crop-tool-card")
@@ -193,7 +210,7 @@ struct CropToolCardView: View {
     // MARK: - Transform
 
     private var transformRow: some View {
-        HStack(spacing: Spacing.xs) {
+        HStack(spacing: Spacing.s) {
             Button {
                 store.rotateCrop(clockwise: false)
             } label: {
@@ -236,6 +253,6 @@ struct CropToolCardView: View {
         Rectangle()
             .fill(EditorColor.cardHairline)
             .frame(height: EditorMetrics.hairlineWidth)
-            .padding(.vertical, Spacing.xxs)
+            .padding(.vertical, Spacing.xs)
     }
 }

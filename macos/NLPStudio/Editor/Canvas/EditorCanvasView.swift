@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Full-bleed dark studio canvas. The photo's `imageRect` is fitted into
@@ -59,6 +60,17 @@ struct EditorCanvasView: View {
                     EditorPreviewSurface(store: store, imageRect: rect)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                #if DEBUG
+                // SwiftUI previews have no GPU buffers; show the generated
+                // fixture image in the fitted rect instead of an empty canvas.
+                if let image = store.cpuPreviewImage, store.metalNeg == nil {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                }
+                #endif
                 if store.hasOpenFrame {
                     CanvasGestureOverlay(
                         canPanDrag: store.activeTool == .adjust,

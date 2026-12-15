@@ -12,6 +12,8 @@ struct CropPixelField: View {
             Text(title + ":")
                 .appText(.caption)
                 .foregroundStyle(EditorColor.foregroundSecondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
 
             HStack(spacing: Spacing.xs) {
                 Spacer(minLength: Spacing.xs)
@@ -26,10 +28,15 @@ struct CropPixelField: View {
                 Text("px")
                     .appText(.caption)
                     .foregroundStyle(EditorColor.foregroundTertiary)
+                    // Keep the unit on the value's line ("5001 px"): without
+                    // this the narrow pill squeezes it into stacked letters.
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
 
                 CropStepper(value: $value, range: range)
             }
-            .padding(.leading, Spacing.s)
+            .padding(.leading, Spacing.xs)
             .padding(.trailing, Spacing.xs)
             .frame(maxWidth: .infinity)
             .frame(height: EditorMetrics.pillButtonHeight)
@@ -61,7 +68,7 @@ private struct CropStepper: View {
             Image(systemName: symbol)
                 .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(EditorColor.foregroundSecondary)
-                .frame(width: 18, height: 12)
+                .frame(width: 16, height: 12)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

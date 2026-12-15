@@ -186,11 +186,11 @@ struct InspectorContainerView: View {
 
     /// Pinned crop footer from the reference: Reset above Cancel/Apply.
     private var cropFooter: some View {
-        VStack(spacing: Spacing.s) {
+        VStack(spacing: Spacing.m) {
             Rectangle()
                 .fill(EditorColor.cardHairline)
                 .frame(height: EditorMetrics.hairlineWidth)
-                .padding(.bottom, Spacing.xxs)
+                .padding(.bottom, Spacing.xs)
 
             Button {
                 store.resetCrop()
@@ -202,7 +202,7 @@ struct InspectorContainerView: View {
             .help("Back to the whole frame, unstraightened")
             .accessibilityIdentifier("crop-reset")
 
-            HStack(spacing: Spacing.s) {
+            HStack(spacing: Spacing.m) {
                 Button {
                     store.cancelCrop()
                 } label: {
