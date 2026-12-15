@@ -14,7 +14,7 @@ struct RollFrameThumbnailView: View {
     let isActive: Bool
     let filter: String
 
-    private let flagSlot: CGFloat = 20
+    private let flagSlot: CGFloat = 24
     private let rejectedDimOpacity: Double = 0.40
 
     var body: some View {
@@ -37,16 +37,16 @@ struct RollFrameThumbnailView: View {
         Image(nsImage: image)
             .resizable()
             .scaledToFit()
-            .clipShape(RoundedRectangle(cornerRadius: Radius.m, style: .continuous))
+            .clipShape(Rectangle())
             .accessibilityHidden(true)
             .overlay {
-                RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
+                Rectangle()
                     .strokeBorder(
                         isHovered ? EditorColor.frameTileHoverRim : EditorColor.frameTileRestRim,
                         lineWidth: 0.75
                     )
             }
-            .overlay(alignment: .topTrailing) {
+            .overlay(alignment: .topLeading) {
                 if isHovered || frame.flag != .none {
                     flagBadge
                         .padding(Spacing.xs + 2)
@@ -55,10 +55,9 @@ struct RollFrameThumbnailView: View {
                 }
             }
             .opacity(isRejectedHidden ? rejectedDimOpacity : 1)
-            .shadow(color: EditorColor.frameTileShadow, radius: 8, y: 3)
             .overlay {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: Radius.m + 3, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
                         .strokeBorder(
                             isActive ? EditorColor.accent : EditorColor.accent.opacity(0.65),
                             lineWidth: isActive ? 2.5 : 2.0
@@ -69,7 +68,7 @@ struct RollFrameThumbnailView: View {
     }
 
     private var placeholderSurface: some View {
-        RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
+        Rectangle()
             .fill(EditorColor.cardBackground)
             .aspectRatio(3 / 2, contentMode: .fit)
             .overlay {
@@ -85,7 +84,7 @@ struct RollFrameThumbnailView: View {
             }
             .overlay {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: Radius.m + 3, style: .continuous)
+                    RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
                         .strokeBorder(
                             isActive ? EditorColor.accent : EditorColor.accent.opacity(0.65),
                             lineWidth: isActive ? 2.5 : 2.0
@@ -106,13 +105,6 @@ struct RollFrameThumbnailView: View {
                 flagButton(.reject)
             }
         }
-        .padding(.horizontal, Spacing.xs)
-        .padding(.vertical, Spacing.xxs)
-        .background(
-            Capsule()
-                .fill(EditorColor.flagBadgeBackground)
-                .overlay(Capsule().strokeBorder(EditorColor.flagBadgeHairline, lineWidth: 0.5))
-        )
     }
 
     @ViewBuilder
@@ -131,7 +123,7 @@ struct RollFrameThumbnailView: View {
 
         Button { toggleFlag(flag) } label: {
             Image(systemName: symbol)
-                .appText(.micro)
+                .appText(.panelSymbol)
                 .foregroundStyle(tint)
                 .frame(width: flagSlot, height: flagSlot)
                 .contentShape(Rectangle())

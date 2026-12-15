@@ -1,5 +1,14 @@
 import SwiftUI
 
+/// Shared grid geometry so the thumbnail-size limit agrees with the column
+/// count calculation.
+enum RollGridMetrics {
+    static let tileSpacing: CGFloat = Spacing.l
+    static let gridPadding: CGFloat = Spacing.l + Spacing.xs
+    /// The largest zoom (biggest thumbnails) shows three frames per row.
+    static let maxZoomColumns = 3
+}
+
 /// Full-bleed roll workspace: the dismissible exposure-variance banner,
 /// the thumbnail grid, the floating Liquid Glass progress bar and the
 /// Quick Look overlay, styled with the Pixelmator Pro-inspired chrome of
@@ -10,8 +19,8 @@ struct RollGridView: View {
     @State private var gridSize: CGSize = .zero
 
     /// LazyVGrid tile spacing: generous Apple Photos breathing room.
-    private let tileSpacing: CGFloat = Spacing.l
-    private let gridPadding: CGFloat = Spacing.l + Spacing.xs
+    private let tileSpacing = RollGridMetrics.tileSpacing
+    private let gridPadding = RollGridMetrics.gridPadding
 
     private struct VisibleFrame: Identifiable {
         let index: Int
@@ -141,9 +150,13 @@ struct RollGridView: View {
                 .onTapGesture { store.clearSelection() }
             }
             .scrollIndicators(.hidden)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { gridSize = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                gridSize = size
+                store.setRollGridWidth(size.width)
+            }
             .onAppear {
                 store.gridColumns = cols
+                store.setRollGridWidth(gridSize.width)
                 scrollToActive(proxy: proxy, animated: false)
             }
             .onChange(of: cols) { _, newValue in
@@ -164,6 +177,7 @@ struct RollGridView: View {
     }
 
     private func columnCount(for width: CGFloat) -> Int {
+        guard width > 0 else { return 1 }
         let usable = width - gridPadding * 2 + tileSpacing
         return max(1, Int(floor(usable / (store.thumbSize + tileSpacing))))
     }

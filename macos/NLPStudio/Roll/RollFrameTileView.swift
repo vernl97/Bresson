@@ -3,7 +3,7 @@ import SwiftUI
 
 /// One frame in the roll grid, styled after Apple Photos / Photomator on
 /// macOS 26: borderless photo floating directly on the dark studio canvas
-/// with continuous rounded corners, a tight coral-pink selection ring,
+/// with square corners, a tight coral-pink selection ring,
 /// floating translucent flag badges on hover/flag, and a quiet caption below.
 struct RollFrameTileView: View {
     @Bindable var store: EditorStore
@@ -38,10 +38,11 @@ struct RollFrameTileView: View {
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        .simultaneousGesture(
-            TapGesture(count: 2).onEnded { store.selectFrame(index) }
-        )
         .onTapGesture {
+            if NSApp.currentEvent?.clickCount == 2 {
+                store.selectFrame(index)
+                return
+            }
             let modifiers = NSEvent.modifierFlags
             store.selectFrameInGrid(
                 index,
@@ -65,22 +66,6 @@ struct RollFrameTileView: View {
 
     private var captionRow: some View {
         HStack(spacing: Spacing.xs) {
-            Text((index + 1), format: .number.grouping(.never).precision(.integerLength(2...)))
-                .appText(.hudBadge)
-                .foregroundStyle(
-                    isSelected
-                        ? EditorColor.foregroundPrimary
-                        : (isHovered ? EditorColor.foregroundSecondary : EditorColor.foregroundTertiary)
-                )
-
-            if isHovered || isSelected {
-                Text(frame.name)
-                    .appText(.caption.original)
-                    .foregroundStyle(EditorColor.foregroundTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
             statusDots
         }
         .frame(height: 16)
