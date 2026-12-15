@@ -64,16 +64,24 @@ final class EditorStore {
     var showShortcutsSheet = false
 
     // Roll View (thumbnail grid) UI state.
-    var thumbSize: Double = 180 // clamped 110...maxThumbSize by setThumbSize
+    var thumbSize: Double = 180 // clamped minThumbSize...maxThumbSize by setThumbSize
     var rollGridWidth: CGFloat = 1400
+    private var rollUsableWidth: Double {
+        Double(rollGridWidth) - Double(RollGridMetrics.gridPadding) * 2
+            + Double(RollGridMetrics.tileSpacing)
+    }
     /// Biggest thumbnail size that still fits `RollGridMetrics.maxZoomColumns`
     /// per row in the current grid width.
     var maxThumbSize: Double {
-        let usable = Double(rollGridWidth) - Double(RollGridMetrics.gridPadding) * 2
-            + Double(RollGridMetrics.tileSpacing)
-        let limit = usable / Double(RollGridMetrics.maxZoomColumns)
-            - Double(RollGridMetrics.tileSpacing)
-        return max(110, limit)
+        max(110, rollUsableWidth / Double(RollGridMetrics.maxZoomColumns)
+            - Double(RollGridMetrics.tileSpacing))
+    }
+    /// Smallest thumbnail size that keeps at most
+    /// `RollGridMetrics.maxColumnsPerRow` frames per row in the current
+    /// grid width, so widening the window can't densify the grid past it.
+    var minThumbSize: Double {
+        max(110, rollUsableWidth / Double(RollGridMetrics.maxColumnsPerRow)
+            - Double(RollGridMetrics.tileSpacing))
     }
     var showNegatives: Bool = false
     var quickLookIndex: Int? = nil

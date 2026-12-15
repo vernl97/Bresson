@@ -7,6 +7,8 @@ enum RollGridMetrics {
     static let gridPadding: CGFloat = Spacing.l + Spacing.xs
     /// The largest zoom (biggest thumbnails) shows three frames per row.
     static let maxZoomColumns = 3
+    /// The smallest zoom (smallest thumbnails) shows at most nine per row.
+    static let maxColumnsPerRow = 9
 }
 
 /// Full-bleed roll workspace: the dismissible exposure-variance banner,

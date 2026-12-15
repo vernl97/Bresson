@@ -250,15 +250,17 @@ extension EditorStore {
     // MARK: Grid display
 
     func setThumbSize(_ value: Double) {
-        thumbSize = min(max(value, 110), maxThumbSize)
+        thumbSize = min(max(value, minThumbSize), maxThumbSize)
     }
 
-    /// The grid passes its live width so the zoom ceiling tracks the window;
-    /// shrinking the window clamps an oversized thumbnail back to 3 per row.
+    /// The grid passes its live width so the zoom range tracks the window:
+    /// shrinking clamps oversized thumbnails back to 3 per row, widening
+    /// raises undersized ones back to at most 9 per row.
     func setRollGridWidth(_ width: CGFloat) {
         guard width > 0, width != rollGridWidth else { return }
         rollGridWidth = width
         if thumbSize > maxThumbSize { thumbSize = maxThumbSize }
+        else if thumbSize < minThumbSize { thumbSize = minThumbSize }
     }
 
     func toggleShowNegatives() {
