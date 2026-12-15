@@ -53,8 +53,23 @@ final class EditorKeyHandler {
     private func handle(_ event: NSEvent, store: EditorStore) -> NSEvent? {
         guard !Self.isEditingText(), !isModalOpen(store: store) else { return event }
 
-        // Plain keys only: ⌘⌃⌥ combinations belong to the menus.
         let flags = event.modifierFlags
+        // ⌘+/⌘− zoom here, routed by context (editor canvas vs roll
+        // thumbnails): keycodes 24/27 cover = and ⇧=, which the Zoom
+        // menu's "+" equivalent can miss. Consumed so menus don't re-fire.
+        if flags.contains(.command), !flags.contains(.control), !flags.contains(.option),
+           event.keyCode == 24 || event.keyCode == 27 {
+            let increase = event.keyCode == 24
+            if store.hasOpenFrame {
+                store.setZoom(increase ? store.zoom * 1.5 : store.zoom / 1.5)
+            } else if store.hasOpenRoll {
+                store.setThumbSize(store.thumbSize + (increase ? 24.0 : -24.0))
+            } else {
+                return event
+            }
+            return nil
+        }
+        // Plain keys only: ⌘⌃⌥ combinations belong to the menus.
         guard !flags.contains(.command), !flags.contains(.control),
               !flags.contains(.option)
         else { return event }

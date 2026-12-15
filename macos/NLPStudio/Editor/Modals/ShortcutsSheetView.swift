@@ -92,6 +92,7 @@ struct ShortcutsSheetView: View {
     private static let everywhereRows: [(keys: [String], description: String)] = [
         (["⌘", "Z"], "Undo"),
         (["⌘", "⇧", "Z"], "Redo"),
+        (["⌘", "+ / −"], "Zoom in / out (canvas or roll thumbnails)"),
         (["⌘", "C"], "Copy settings"),
         (["⌘", "V"], "Paste settings"),
         (["⌘", "⇧", "V"], "Paste to every frame (editor)"),

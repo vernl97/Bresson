@@ -47,12 +47,18 @@ struct EditorToolbarCommands: Commands {
             .keyboardShortcut("n", modifiers: [])
             .disabled(store.anyModalOpen || !store.hasOpenRoll || store.hasOpenFrame)
             Divider()
-            Button("Zoom In") { store.setZoom(store.zoom * 1.5) }
-                .keyboardShortcut("+", modifiers: .command)
-                .disabled(store.anyModalOpen)
-            Button("Zoom Out") { store.setZoom(store.zoom / 1.5) }
-                .keyboardShortcut("-", modifiers: .command)
-                .disabled(store.anyModalOpen)
+            Button("Zoom In") {
+                if store.hasOpenFrame { store.setZoom(store.zoom * 1.5) }
+                else { store.setThumbSize(store.thumbSize + 24) }
+            }
+            .keyboardShortcut("+", modifiers: .command)
+            .disabled(store.anyModalOpen)
+            Button("Zoom Out") {
+                if store.hasOpenFrame { store.setZoom(store.zoom / 1.5) }
+                else { store.setThumbSize(store.thumbSize - 24) }
+            }
+            .keyboardShortcut("-", modifiers: .command)
+            .disabled(store.anyModalOpen)
             Button("Zoom to Fit") { store.setZoom(1.0) }
                 .keyboardShortcut("0", modifiers: .command)
                 .disabled(store.anyModalOpen)

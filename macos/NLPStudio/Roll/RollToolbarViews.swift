@@ -76,6 +76,6 @@ struct RollSizeSliderPill: View {
         .frame(height: EditorMetrics.toolbarPillHeight)
         .glassEffect(.regular, in: .capsule)
         .padding(.leading, Spacing.m)
-        .help("Thumbnail Size (+ / −)")
+        .help("Thumbnail Size (⌘+ / ⌘−)")
     }
 }
