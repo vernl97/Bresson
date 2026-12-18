@@ -1,6 +1,9 @@
 /* C ABI for the Rust static library (build with scripts/build-rust-ffi.sh).
    Link the static archive with CoreFoundation (transitively via Foundation
-   in a Swift app). */
+   in a Swift app).
+   If a call fails inside Rust it returns the same value as for a NULL
+   handle (NULL, false, 0 or empty JSON) and queues an error toast; the
+   handle stays usable. */
 #ifndef NLP_STUDIO_H
 #define NLP_STUDIO_H
 

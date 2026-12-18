@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+mod panics;
+
 use super::dispatch::*;
 use super::lease::*;
 use super::preview::*;

@@ -4,7 +4,8 @@ use std::ffi::c_char;
 
 use serde::Serialize;
 
-use super::super::{FfiHandle, NlpReadout, handle_ref, out_ref, sample_pixels, to_c_string_json};
+use super::super::guard::guard_ref;
+use super::super::{FfiHandle, NlpReadout, out_ref, sample_pixels, to_c_string_json};
 
 #[derive(Serialize)]
 struct ReadoutReply {
@@ -44,28 +45,32 @@ fn readout_text(rgb: [u8; 3], density: Option<[f32; 3]>) -> String {
 pub unsafe extern "C" fn nlp_readout(h: *const FfiHandle, u: f32, v: f32, out: *mut NlpReadout) -> bool {
     let Some(out) = (unsafe { out_ref(out) }) else { return false };
     out.valid = 0;
-    let Some((rgb, density)) = (unsafe { handle_ref(h) }).and_then(|h| readout_at(h, u, v)) else {
-        return false;
-    };
-    out.valid = 1;
-    out.r = rgb[0];
-    out.g = rgb[1];
-    out.b = rgb[2];
-    match density {
-        Some(d) => {
-            out.has_density = 1;
-            out.d0 = d[0];
-            out.d1 = d[1];
-            out.d2 = d[2];
-        }
-        None => {
-            out.has_density = 0;
-            out.d0 = 0.0;
-            out.d1 = 0.0;
-            out.d2 = 0.0;
-        }
+    unsafe {
+        guard_ref(h, || false, |handle| {
+            let Some((rgb, density)) = readout_at(handle, u, v) else {
+                return false;
+            };
+            out.valid = 1;
+            out.r = rgb[0];
+            out.g = rgb[1];
+            out.b = rgb[2];
+            match density {
+                Some(d) => {
+                    out.has_density = 1;
+                    out.d0 = d[0];
+                    out.d1 = d[1];
+                    out.d2 = d[2];
+                }
+                None => {
+                    out.has_density = 0;
+                    out.d0 = 0.0;
+                    out.d1 = 0.0;
+                    out.d2 = 0.0;
+                }
+            }
+            true
+        })
     }
-    true
 }
 
 /// Readout at (u, v) as `{text, rgb, density}` JSON, or NULL when unrendered.
@@ -84,5 +89,5 @@ pub unsafe extern "C" fn nlp_readout_json(h: *const FfiHandle, u: f32, v: f32) -
         };
         Some(to_c_string_json(&reply))
     };
-    unsafe { handle_ref(h) }.and_then(run).unwrap_or_else(std::ptr::null_mut)
+    unsafe { guard_ref(h, std::ptr::null_mut, |handle| run(handle).unwrap_or_else(std::ptr::null_mut)) }
 }

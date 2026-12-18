@@ -1,6 +1,7 @@
 //! CPU reference render used by Metal-vs-CPU parity checks.
 
-use super::super::{FfiHandle, NlpRgbImageView, fill_rgb, handle_mut, out_ref, source_for};
+use super::super::guard::guard_mut;
+use super::super::{FfiHandle, NlpRgbImageView, fill_rgb, out_ref, source_for};
 use crate::engine::pipeline::{self, Renderer};
 use crate::engine::settings::OutputSpace;
 use crate::session::types::RenderedImage;
@@ -33,5 +34,5 @@ pub unsafe extern "C" fn nlp_render_cpu_reference_rgb(h: *mut FfiHandle, index: 
         fill_rgb(unsafe { out_ref(out) }?, &img);
         Some(())
     };
-    unsafe { handle_mut(h) }.and_then(run).is_some()
+    unsafe { guard_mut(h, || false, |handle| run(handle).is_some()) }
 }

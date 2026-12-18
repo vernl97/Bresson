@@ -9,6 +9,17 @@ impl PreviewEngine {
         self.epoch = self.epoch.wrapping_add(1);
     }
 
+    /// Drop every cache and start over, for when an update was cut short by a
+    /// panic. [`Self::invalidate`] is not enough then: the negative, its keys
+    /// and its origin may belong to different builds. `epoch` keeps counting,
+    /// so snapshot consumers still see the change.
+    pub fn reset(&mut self) {
+        *self = Self {
+            epoch: self.epoch.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+
     /// Take the pool's finished work: a rebuilt negative, and the GPU mode's
     /// CPU copy for the histogram, readout and clipping overlay. Both keep
     /// showing the previously installed state until they land. A landed

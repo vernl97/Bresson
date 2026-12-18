@@ -48,6 +48,8 @@ covers engine/session/CLI; FFI tests need `--no-default-features --features ffi`
   `curve/`/`look/`; `macos/NLPStudioTests/MetalParityTests.swift` guards it.
 - FFI wire changes must land on both sides: `src/ffi/` JSON actions/snapshots
   and the `macos/NLPStudio/Bridge/Wire*.swift` models (plus wire tests).
+- Every `extern "C"` function runs its body through a `src/ffi/guard.rs`
+  guard, or a panic aborts the app; never set `panic = "abort"`.
 - App: no disk/heavy work on the UI thread (use `src/session/jobs/` through
   the FFI); batch edits outside the editor call `history::record(&idx)` first.
 - UI: use `macos/NLPStudio/DesignSystem/Tokens.swift` and shared styles,

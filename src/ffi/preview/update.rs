@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::super::guard::{guard_mut, guard_preview};
 use super::super::{
-    FfiHandle, PreviewRenderKey, clear_slot, from_c_str, handle_mut, replace_rgb, replace_rgba,
-    source_for, to_c_string_json,
+    FfiHandle, PreviewRenderKey, clear_slot, from_c_str, replace_rgb, replace_rgba, source_for,
+    to_c_string_json,
 };
 use crate::engine::settings::Settings;
 use crate::session::preview::{ClipView, PreviewRequest, PreviewUpdate};
@@ -43,9 +44,15 @@ struct PreviewReply {
 /// `h` must be null or a live handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nlp_invalidate_preview(h: *mut FfiHandle) {
-    if let Some(handle) = unsafe { handle_mut(h) } {
-        handle.preview.invalidate();
-        handle.last_preview_key = None;
+    unsafe {
+        guard_mut(
+            h,
+            || (),
+            |handle| {
+                handle.preview.invalidate();
+                handle.last_preview_key = None;
+            },
+        )
     }
 }
 
@@ -144,5 +151,5 @@ pub unsafe extern "C" fn nlp_update_preview_json(h: *mut FfiHandle, req_json: *c
         };
         Some(to_c_string_json(&reply))
     };
-    unsafe { handle_mut(h) }.and_then(run).unwrap_or_else(std::ptr::null_mut)
+    unsafe { guard_preview(h, std::ptr::null_mut, |handle| run(handle).unwrap_or_else(std::ptr::null_mut)) }
 }

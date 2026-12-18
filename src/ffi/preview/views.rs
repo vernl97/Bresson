@@ -1,8 +1,9 @@
 //! Borrowed GPU view/image accessors and registry image release.
 
+use super::super::guard::{guard_mut, guard_ref};
 use super::super::{
     FfiHandle, NlpGpuViewData, NlpLocalDataView, NlpNegDataView, NlpRgbImageView, NlpRgbaImageView,
-    fill_rgb, fill_rgba, handle_mut, handle_ref, out_ref,
+    fill_rgb, fill_rgba, out_ref,
 };
 use crate::engine::curve::{LUT_DMAX, LUT_DMIN, LUT_SIZE};
 use crate::session::gpu_data::ViewData;
@@ -46,7 +47,7 @@ pub unsafe extern "C" fn nlp_get_gpu_neg(h: *const FfiHandle, out: *mut NlpNegDa
         out.len = neg.texels.len() * 4;
         Some(())
     };
-    unsafe { handle_ref(h) }.and_then(run).is_some()
+    unsafe { guard_ref(h, || false, |handle| run(handle).is_some()) }
 }
 
 /// # Safety
@@ -60,7 +61,7 @@ pub unsafe extern "C" fn nlp_get_gpu_view(h: *const FfiHandle, before_slot: bool
         fill_gpu_view(out, view);
         Some(())
     };
-    unsafe { handle_ref(h) }.and_then(run).is_some()
+    unsafe { guard_ref(h, || false, |handle| run(handle).is_some()) }
 }
 
 /// # Safety
@@ -78,7 +79,7 @@ pub unsafe extern "C" fn nlp_get_gpu_local(h: *const FfiHandle, before_slot: boo
         out.len = local.texels.len();
         Some(())
     };
-    unsafe { handle_ref(h) }.and_then(run).is_some()
+    unsafe { guard_ref(h, || false, |handle| run(handle).is_some()) }
 }
 
 /// # Safety
@@ -91,7 +92,7 @@ pub unsafe extern "C" fn nlp_get_image_rgb(h: *const FfiHandle, id: u64, out: *m
         fill_rgb(unsafe { out_ref(out) }?, &img);
         Some(())
     };
-    unsafe { handle_ref(h) }.and_then(run).is_some()
+    unsafe { guard_ref(h, || false, |handle| run(handle).is_some()) }
 }
 
 /// # Safety
@@ -104,7 +105,7 @@ pub unsafe extern "C" fn nlp_get_image_rgba(h: *const FfiHandle, id: u64, out: *
         fill_rgba(unsafe { out_ref(out) }?, &img);
         Some(())
     };
-    unsafe { handle_ref(h) }.and_then(run).is_some()
+    unsafe { guard_ref(h, || false, |handle| run(handle).is_some()) }
 }
 
 /// # Safety
@@ -124,5 +125,5 @@ pub unsafe extern "C" fn nlp_release_image(h: *mut FfiHandle, id: u64) -> bool {
         }
         Some(true)
     };
-    unsafe { handle_mut(h) }.and_then(run).unwrap_or(false)
+    unsafe { guard_mut(h, || false, |handle| run(handle).unwrap_or(false)) }
 }

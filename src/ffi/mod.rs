@@ -4,6 +4,7 @@
 //! image views borrow handle memory until freed/replaced/released.
 
 pub mod dispatch;
+mod guard;
 pub mod lease;
 pub mod preview;
 pub mod tools;
@@ -18,6 +19,7 @@ use crate::engine::decode::SourceImage;
 use crate::engine::settings::Settings;
 use crate::session::preview::{ClipView, PreviewEngine};
 use crate::session::{RenderedImage, RgbaImage, Session, Wake};
+use guard::guard;
 
 /// Inputs that produced the last preview render; any change marks the preview dirty.
 #[derive(PartialEq)]
@@ -309,32 +311,40 @@ pub unsafe extern "C" fn nlp_session_new(
 ) -> *mut FfiHandle {
     let stored: Arc<Mutex<Option<(extern "C" fn(*mut c_void), usize)>>> =
         Arc::new(Mutex::new(wake_cb.map(|cb| (cb, wake_ctx as usize))));
-    let wake: Wake = {
-        let stored = stored.clone();
-        Arc::new(move || {
-            if let Ok(slot) = stored.lock()
-                && let Some((cb, ctx)) = *slot
-            {
-                cb(ctx as *mut c_void);
-            }
-        })
+    let failed = || {
+        // Jobs the session already started must not wake a caller that got
+        // no handle and may free `wake_ctx`.
+        *stored.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        std::ptr::null_mut()
     };
-    let open = from_c_str(open_path).map(std::path::PathBuf::from);
-    let session = match from_c_str(config_dir).map(std::path::PathBuf::from) {
-        Some(config) => Session::open_with(wake, config, open),
-        None => Session::new(wake, open),
-    };
-    Box::into_raw(Box::new(FfiHandle {
-        session,
-        preview: PreviewEngine::default(),
-        last_preview_key: None,
-        wake_cb: stored,
-        clip_id: None,
-        burn_overlay_id: None,
-        spot_map: None,
-        last_cpu_preview_id: None,
-        last_cpu_before_id: None,
-    }))
+    guard(failed, || {
+        let wake: Wake = {
+            let stored = stored.clone();
+            Arc::new(move || {
+                if let Ok(slot) = stored.lock()
+                    && let Some((cb, ctx)) = *slot
+                {
+                    cb(ctx as *mut c_void);
+                }
+            })
+        };
+        let open = from_c_str(open_path).map(std::path::PathBuf::from);
+        let session = match from_c_str(config_dir).map(std::path::PathBuf::from) {
+            Some(config) => Session::open_with(wake, config, open),
+            None => Session::new(wake, open),
+        };
+        Box::into_raw(Box::new(FfiHandle {
+            session,
+            preview: PreviewEngine::default(),
+            last_preview_key: None,
+            wake_cb: stored.clone(),
+            clip_id: None,
+            burn_overlay_id: None,
+            spot_map: None,
+            last_cpu_preview_id: None,
+            last_cpu_before_id: None,
+        }))
+    })
 }
 
 /// Free a handle from `nlp_session_new`; null is a no-op.
@@ -342,13 +352,18 @@ pub unsafe extern "C" fn nlp_session_new(
 /// `h` must be null or a pointer from `nlp_session_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nlp_session_free(h: *mut FfiHandle) {
-    if !h.is_null() {
-        let handle = unsafe { Box::from_raw(h) };
-        if let Ok(mut slot) = handle.wake_cb.lock() {
-            *slot = None;
-        }
-        drop(handle);
-    }
+    guard(
+        || (),
+        || {
+            if !h.is_null() {
+                let handle = unsafe { Box::from_raw(h) };
+                if let Ok(mut slot) = handle.wake_cb.lock() {
+                    *slot = None;
+                }
+                drop(handle);
+            }
+        },
+    );
 }
 
 /// Free a string from a `*_json` function; null is a no-op.
@@ -356,7 +371,12 @@ pub unsafe extern "C" fn nlp_session_free(h: *mut FfiHandle) {
 /// `s` must be null or a pointer from `to_c_string`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nlp_string_free(s: *mut c_char) {
-    if !s.is_null() {
-        drop(unsafe { CString::from_raw(s) });
-    }
+    guard(
+        || (),
+        || {
+            if !s.is_null() {
+                drop(unsafe { CString::from_raw(s) });
+            }
+        },
+    );
 }

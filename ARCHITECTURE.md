@@ -170,6 +170,10 @@ details.
   framework. C strings returned by `*_json`
   functions are caller-owned (`nlp_string_free`); borrowed image views stay
   valid until freed, replaced, or the handle is released.
+- **Panics:** Every `nlp_*` function runs its body through `src/ffi/guard.rs`,
+  which turns a Rust panic into the function's usual failure value (null,
+  false, 0 or empty JSON) plus one error toast. The preview is marked stale,
+  or fully reset if its own update panicked. This needs `panic = "unwind"`.
 - **Build:** `cargo build --no-default-features --features ffi` (or
   `scripts/build-rust-ffi.sh [debug|fast|release]`; Xcode Debug uses the
   `fast` profile, Release uses `release`).

@@ -216,6 +216,81 @@ fn invalidate_on_same_settings_rebuilds() {
     assert_eq!(installed(&engine), expected(&a, &s, base));
 }
 
+/// Protects panic recovery in the engine: reset drops every cache, keeps
+/// the epoch counting and lets the next update rebuild normally.
+#[test]
+fn reset_clears_caches_and_epoch_keeps_counting() {
+    let jobs = Jobs::headless();
+    let mut img = (*source(1)).clone();
+    img.info.full_width = img.width;
+    img.info.full_height = img.height;
+    let src = Arc::new(img);
+    let frame = frame();
+    let settings = Settings::default();
+    let baseline = Settings::default();
+
+    let mut engine = PreviewEngine::default();
+    let out = engine.update(
+        PreviewRequest {
+            src: &src,
+            frame: &frame,
+            settings: &settings,
+            baseline: Some(&baseline),
+            dragging: false,
+            cropping: false,
+            before: false,
+            split: true,
+            clip_view: ClipView::default(),
+            gpu: false,
+        },
+        &jobs,
+    );
+    assert!(out.preview.is_some(), "the first update renders");
+    let epoch_after_update = engine.epoch;
+    assert!(engine.neg.is_some() && !engine.px.is_empty());
+
+    engine.reset();
+    assert!(engine.neg.is_none(), "reset drops the negative");
+    assert!(engine.neg_job.is_none() && engine.neg_ready.is_none());
+    assert!(engine.neg_key.is_none(), "reset drops the cache keys");
+    assert!(engine.size.is_none());
+    assert!(engine.px.is_empty() && engine.px_size == [0, 0]);
+    assert!(engine.gpu_neg.is_none() && engine.gpu_view.is_none());
+    assert!(!engine.hist_frozen && engine.curves.is_empty());
+    assert!(engine.dirty, "reset marks the engine dirty");
+    assert!(
+        engine.epoch > epoch_after_update,
+        "reset advances the epoch"
+    );
+    let epoch_after_reset = engine.epoch;
+    engine.reset();
+    assert!(
+        engine.epoch > epoch_after_reset,
+        "every reset advances the epoch"
+    );
+
+    let out = engine.update(
+        PreviewRequest {
+            src: &src,
+            frame: &frame,
+            settings: &settings,
+            baseline: Some(&baseline),
+            dragging: false,
+            cropping: false,
+            before: false,
+            split: true,
+            clip_view: ClipView::default(),
+            gpu: false,
+        },
+        &jobs,
+    );
+    let preview = out.preview.as_ref().expect("an update after reset renders");
+    assert_eq!((preview.width, preview.height), (64, 48));
+    assert_eq!(preview.rgb.len(), 64 * 48 * 3);
+    assert!(engine.neg.is_some());
+    assert!(engine.epoch > epoch_after_reset + 1);
+}
+
 #[test]
 fn clip_overlay_marks_highlights_and_shadows() {
     let px = vec![

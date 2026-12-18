@@ -8,9 +8,10 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::json;
 
+use super::guard::{guard, guard_mut, guard_ref};
 use super::{
-    FfiHandle, NlpRgbaImageView, fill_rgba, from_c_str, handle_mut, handle_ref, out_ref,
-    replace_rgba, sample_pixels, source_for, to_c_string,
+    FfiHandle, NlpRgbaImageView, fill_rgba, from_c_str, out_ref, replace_rgba, sample_pixels,
+    source_for, to_c_string,
 };
 use crate::engine::curve::eyedropper_wb;
 use crate::engine::decode::geometry;
@@ -68,7 +69,7 @@ pub unsafe extern "C" fn nlp_pick_wb(h: *mut FfiHandle, index: usize, u: f32, v:
         s.wb_mode = WbMode::Custom;
         Some(commit(handle, index, &before, s))
     };
-    unsafe { handle_mut(h) }.and_then(run).unwrap_or(false)
+    unsafe { guard_mut(h, || false, |handle| run(handle).unwrap_or(false)) }
 }
 
 /// # Safety
@@ -85,7 +86,7 @@ pub unsafe extern "C" fn nlp_pick_film_base(h: *mut FfiHandle, index: usize, u: 
         s.film_base = FilmBase::Sampled;
         Some(commit(handle, index, &before, s))
     };
-    unsafe { handle_mut(h) }.and_then(run).unwrap_or(false)
+    unsafe { guard_mut(h, || false, |handle| run(handle).unwrap_or(false)) }
 }
 
 /// Detected frame as `{crop, straighten}` JSON, or NULL (plus a toast).
@@ -106,7 +107,7 @@ pub unsafe extern "C" fn nlp_detect_crop_json(h: *mut FfiHandle, index: usize) -
             }
         }
     };
-    unsafe { handle_mut(h) }.and_then(run).unwrap_or_else(std::ptr::null_mut)
+    unsafe { guard_mut(h, std::ptr::null_mut, |handle| run(handle).unwrap_or_else(std::ptr::null_mut)) }
 }
 
 fn aspect_of(text: &str) -> Option<CropAspect> {
@@ -136,7 +137,7 @@ pub unsafe extern "C" fn nlp_crop_fit_aspect_json(h: *const FfiHandle, insets_js
         let ratio = if swapped { 1.0 / ratio } else { ratio };
         Some(to_c_string(json!(crate::engine::frame::fit_aspect(insets, frame, ratio)).to_string()))
     };
-    unsafe { handle_ref(h) }.and_then(run).unwrap_or_else(std::ptr::null_mut)
+    unsafe { guard_ref(h, std::ptr::null_mut, |handle| run(handle).unwrap_or_else(std::ptr::null_mut)) }
 }
 
 #[derive(Deserialize, Default)]
@@ -185,7 +186,7 @@ pub unsafe extern "C" fn nlp_heal_place_spot_json(h: *mut FfiHandle, index: usiz
         handle.preview.dirty = true;
         Some(to_c_string(json!({ "index": n, "selected": n }).to_string()))
     };
-    unsafe { handle_mut(h) }.and_then(run).unwrap_or_else(std::ptr::null_mut)
+    unsafe { guard_mut(h, std::ptr::null_mut, |handle| run(handle).unwrap_or_else(std::ptr::null_mut)) }
 }
 
 macro_rules! canvas_fn {
@@ -213,7 +214,7 @@ macro_rules! canvas_fn {
                 *unsafe { out_ref($o2) }? = p[1];
                 Some(())
             };
-            unsafe { handle_ref(h) }.and_then(run).is_some()
+            unsafe { guard_ref(h, || false, |handle| run(handle).is_some()) }
         }
     };
 }
@@ -261,7 +262,7 @@ pub unsafe extern "C" fn nlp_get_visualize_spots_image(h: *mut FfiHandle, level:
         fill_rgba(out, &img);
         Some(())
     };
-    unsafe { handle_mut(h) }.and_then(run).is_some()
+    unsafe { guard_mut(h, || false, |handle| run(handle).is_some()) }
 }
 
 /// Cached visualize-spots overlay id for `level`, or 0 when it would be
@@ -281,7 +282,7 @@ pub unsafe extern "C" fn nlp_visualize_spots_id(h: *const FfiHandle, level: f32)
         handle.session.images.get_rgba(*id)?;
         Some(*id)
     };
-    unsafe { handle_ref(h) }.and_then(run).unwrap_or(0)
+    unsafe { guard_ref(h, || 0, |handle| run(handle).unwrap_or(0)) }
 }
 
 /// Dodge & burn overlay from the preview negative's local map, cached until
@@ -305,7 +306,7 @@ pub unsafe extern "C" fn nlp_get_burn_overlay_image(h: *mut FfiHandle, out: *mut
         fill_rgba(out, &img);
         Some(())
     };
-    unsafe { handle_mut(h) }.and_then(run).is_some()
+    unsafe { guard_mut(h, || false, |handle| run(handle).is_some()) }
 }
 
 /// Cached burn overlay id, or 0 when it would be (re)built.
@@ -319,13 +320,19 @@ pub unsafe extern "C" fn nlp_burn_overlay_id(h: *const FfiHandle) -> u64 {
         handle.session.images.get_rgba(id)?;
         Some(id)
     };
-    unsafe { handle_ref(h) }.and_then(run).unwrap_or(0)
+    unsafe { guard_ref(h, || 0, |handle| run(handle).unwrap_or(0)) }
 }
 
 /// # Safety
 /// `path` must be null or valid NUL-terminated UTF-8.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nlp_write_synth_negative(path: *const c_char, ev: f64) -> bool {
-    from_c_str(path)
-        .is_some_and(|p| crate::engine::testchart::write_synth_negative(Path::new(p), ev).is_ok())
+    guard(
+        || false,
+        || {
+            from_c_str(path).is_some_and(|p| {
+                crate::engine::testchart::write_synth_negative(Path::new(p), ev).is_ok()
+            })
+        },
+    )
 }
