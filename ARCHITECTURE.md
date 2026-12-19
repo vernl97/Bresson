@@ -17,6 +17,9 @@ functional area:
 
 ```
 [Bresson]/
+├── .github/
+│   └── workflows/
+│       └── ci.yml        # Hosted CI: check-fast.sh + unsigned xcodebuild test
 ├── Cargo.toml            # Single binary crate `nlp_studio` (workspace root)
 ├── README.md             # User-facing overview and quickstart
 ├── ARCHITECTURE.md       # This document
@@ -103,7 +106,7 @@ functional area:
 │   └── AppIcon.icns      # Fallback app icon
 └── scripts/
     ├── build-rust-ffi.sh # Build the FFI staticlib (debug/fast/release)
-    └── check-fast.sh     # fmt + all-features clippy + boundaries + Rust/Swift line ratchets + ignore sync + targeted tests
+    └── check-fast.sh     # fmt + all-features clippy + boundaries + Rust/Swift line ratchets + ignore sync + full cargo test + FFI tests
 ```
 
 Layer rule, enforced by `scripts/check-fast.sh` boundary greps:
@@ -313,9 +316,14 @@ details.
   `release` for Release). `packaging/make_dmg.sh` runs a Release
   `xcodebuild`, applies the icon/version and Developer ID (or ad-hoc)
   signature, and writes the drag-to-Applications DMG.
-- **CI & diagnostics:** No hosted CI pipeline; `scripts/check-fast.sh` is
-  the local quality gate. Production diagnostics are local UI toasts and
-  the `chart_quality`/`scan_check` harnesses.
+- **CI & diagnostics:** Hosted CI (`.github/workflows/ci.yml`) runs on pushes
+  to `main`, pull requests, and manual dispatch on GitHub's `xcode-27` runner
+  (macOS 27, Xcode 27.3; the app deploys to macOS 26), with Rust pinned to
+  1.94.0 and cargo caching. It runs `scripts/check-fast.sh`, then unsigned
+  `xcodebuild test`; `MetalParityTests` skips when there is no Metal device.
+  Ignored real-scan tests never run in the gate or CI because the scans are
+  not in git. Production diagnostics are local UI toasts and the
+  `chart_quality`/`scan_check` harnesses.
 
 ## 7. Architectural Invariants & Security
 
@@ -363,7 +371,7 @@ cargo run --release -- help              # CLI help (convert / synth)
 scripts/build-rust-ffi.sh fast           # staticlib for SwiftUI app Debug (no LTO)
 scripts/build-rust-ffi.sh release        # staticlib for SwiftUI app Release/DMG
 open macos/NLPStudio.xcodeproj           # build/run the macOS app in Xcode
-scripts/check-fast.sh                    # fmt + all-features clippy (-D warnings) + boundaries + Rust/Swift line ratchets + ignore sync + targeted tests (~4s warm)
+scripts/check-fast.sh                    # fmt + all-features clippy (-D warnings) + boundaries + Rust/Swift line ratchets + ignore sync + full cargo test + FFI tests (~4s warm)
 cargo fmt --all                          # deterministic formatting (rustfmt.toml)
 ```
 
@@ -373,12 +381,12 @@ Test commands:
 cargo test --quiet chart_quality                                   # single test filter
 cargo test --release                                               # engine + session + CLI tests, incl. quality metrics
 cargo test --release chart_quality -- --nocapture                  # print chart metrics
-cargo test --quiet -- chart_quality sidecar::tests settings::tests # check-fast golden test set
 cargo test --no-default-features --features ffi --quiet ffi::tests # FFI contract tests
 xcodebuild test -project macos/NLPStudio.xcodeproj -scheme NLPStudio # wire + Metal parity tests
 ```
 
-Ignored tests requiring real scans live in `src/engine/scan_check.rs`.
+Ignored tests requiring real scans live in `src/engine/scan_check.rs`; they
+never run in the gate or CI because the scans are not in git.
 Always run `scripts/check-fast.sh` before committing.
 
 ## 9. Future Considerations / Roadmap

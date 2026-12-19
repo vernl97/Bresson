@@ -13,12 +13,12 @@ hard constraints below are the operational rulebook.
 - `src/session/` — UI-free app state: roll/sidecar management, rayon `jobs/`, `preview/`, export orchestration.
 - `src/ffi/` — C ABI over `session` for the macOS app (`dispatch`, `preview/`, `tools`).
 - `src/cli.rs` — headless `convert` / `synth` subcommands; `macos/` — SwiftUI + Metal app (`Bridge/`, `Editor/`, `Roll/`, `Metal/`, `DesignSystem/`, `Preview/`, `Welcome/`, tests in `macos/NLPStudioTests/`).
-- `assets/`, `crosstalk/` — embedded data; `docs/` — engine doc + images; `scripts/` — `check-fast.sh`, `build-rust-ffi.sh`.
+- `assets/`, `crosstalk/` — embedded data; `docs/` — engine doc + images; `scripts/` — `check-fast.sh`, `build-rust-ffi.sh`; `.github/workflows/ci.yml` — hosted CI.
 
 ## Commands
 
 ```bash
-scripts/check-fast.sh                                              # fast gate: fmt+clippy+boundaries+ratchets+ignore-sync+tests (~4s warm)
+scripts/check-fast.sh                                              # fast gate: fmt+all-features clippy+boundaries+ratchets+ignore-sync+full cargo test+FFI tests (~4s warm)
 cargo test --quiet chart_quality                                   # single test filter (<filter> = test name)
 cargo test --no-default-features --features ffi --quiet ffi::tests # FFI contract tests
 cargo build --release                                              # CLI build -> target/release/nlp_studio
@@ -30,9 +30,15 @@ packaging/make_dmg.sh                                              # .app + drag
 ```
 
 The Rust binary is CLI-only; the GUI lives in `macos/`. Default `cargo test`
-covers engine/session/CLI; FFI tests need `--no-default-features --features ffi`
-(`check-fast.sh` runs the fast subset). Ignored real-scan tests need fixtures
-— see `src/engine/scan_check.rs` headers.
+covers engine/session/CLI; FFI tests need `--no-default-features --features ffi`.
+`Cargo.toml` `[profile.test]` uses `opt-level = 1` so the full suite is fast;
+`check-fast.sh` runs it plus the FFI contract tests. CI
+(`.github/workflows/ci.yml`) runs on pushes to `main`, pull requests, and manual
+dispatch on GitHub's `xcode-27` runner (macOS 27, Xcode 27.3; the app deploys
+to macOS 26): it runs `check-fast.sh`, then unsigned `xcodebuild test`.
+`MetalParityTests` skips when there is no Metal device. Ignored real-scan tests
+never run in the gate or CI because the scans are not in git — see
+`src/engine/scan_check.rs` headers.
 
 ## Hard constraints (not enforced by linters — everything else is)
 

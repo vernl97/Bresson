@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Fast inner-loop check: fmt + all-features clippy (-D warnings) + architecture
-# boundaries + Rust/Swift 400-line ratchets + agent-ignore sync + targeted tests.
-# Passing: 7 lines (<=15). Failing: first failing step only, filtered to file
-# locations / assertion diffs. clippy --all-targets --all-features typechecks
-# every target, so there is no separate check step.
+# boundaries + Rust/Swift 400-line ratchets + agent-ignore sync + full default
+# tests plus FFI contract tests. Passing: 7 lines (<=15). Failing: first failing
+# step only, filtered to file locations / assertion diffs. clippy --all-targets
+# --all-features typechecks every target, so there is no separate check step.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -88,9 +88,9 @@ sync_ignores() {
 }
 step ignores sync_ignores
 
-# cargo test takes only one positional TESTNAME, so the three filters are
-# forwarded after `--` to the test binary (libtest ORs multiple filters).
-step golden cargo test --quiet -- chart_quality sidecar::tests settings::tests
+# Full default suite; ignored real-scan tests stay ignored because their
+# fixtures are not in git. Cargo.toml [profile.test] keeps it fast.
+step tests  cargo test --quiet
 step ffi    cargo test --no-default-features --features ffi --quiet ffi::tests
 
 echo "FAST CHECK PASS ($((SECONDS - START))s)"

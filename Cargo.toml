@@ -48,6 +48,11 @@ libc = "0.2"
 lto = "thin"
 codegen-units = 1
 
+# Unoptimized image-processing tests take ~24s; at opt-level 1 ~2s.
+# Debug assertions and overflow checks stay on (inherited from dev).
+[profile.test]
+opt-level = 1
+
 # Fast local builds for the macOS app's Debug configuration: optimized engine
 # without release LTO/single-CGU compile cost. Release/DMG builds keep the
 # profile above.

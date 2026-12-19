@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    # xcode-27 is GitHub's arm64 GA runner with macOS 27.0.1 and Xcode 27.3,
+    # the toolchain this project is developed with (macOS-26 only has Xcode 26.x).
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        # Pin the toolchain so a new clippy release cannot break CI; use
+        # rustup default (not an env var) so the Xcode script phase sees it too.
+        run: |
+          rustup toolchain install 1.94.0 --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default 1.94.0
+
+      - name: Cache Rust
+        id: rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Rust gate
+        run: scripts/check-fast.sh
+
+      - name: Install Metal toolchain
+        # Since Xcode 26 the Metal compiler is a separate download and runner
+        # images have shipped without it.
+        if: ${{ !cancelled() && steps.rust-cache.outcome == 'success' }}
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Swift tests
+        # MetalParityTests skips itself (XCTSkip) when the machine has no Metal device.
+        if: ${{ !cancelled() && steps.rust-cache.outcome == 'success' }}
+        run: |
+          xcodebuild test \
+            -project macos/NLPStudio.xcodeproj \
+            -scheme NLPStudio \
+            -destination 'platform=macOS,arch=arm64' \
+            CODE_SIGNING_ALLOWED=NO
