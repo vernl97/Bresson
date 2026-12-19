@@ -52,25 +52,6 @@ impl Session {
         self.toasts.len() != before
     }
 
-    /// Advance background orchestration: drain finished jobs, pump proxy/export
-    /// queues, run auto-conversion, schedule dirty thumbnails, and autosave.
-    pub fn tick(&mut self, visible_frames: &[usize], negatives_shown: bool) {
-        let events_before = self.events.len();
-        let toasts_changed = self.prune_toasts();
-        self.ensure_work();
-        self.poll_jobs();
-        self.pump_thumbs(visible_frames);
-        self.pump_proxies(visible_frames);
-        self.pump_exports();
-        self.auto_tick(visible_frames);
-        self.render_thumbs();
-        self.render_negative_thumbs(negatives_shown);
-        self.autosave();
-        if self.events.len() > events_before || self.needs_repaint() || toasts_changed {
-            self.bump_revision();
-        }
-    }
-
     /// The session revision snapshot consumers compare against: it changes
     /// whenever the session changed, including busy transitions that emit no
     /// event (a proxy starting to load, say).

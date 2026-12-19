@@ -1415,6 +1415,32 @@ fn tick_bumps_revision_while_work_is_pending() {
     );
 }
 
+/// A panic in any tick step before autosave still saves dirty frames and re-raises.
+#[test]
+fn tick_step_panic_still_autosaves_and_resumes_panic() {
+    for name in [
+        "poll_jobs",
+        "pump_thumbs",
+        "pump_proxies",
+        "pump_exports",
+        "auto_tick",
+        "render_thumbs",
+        "render_negative_thumbs",
+    ] {
+        let dir = TempDir::new("tick-panic");
+        let mut s = session(&dir, &["a.tif"]);
+        s.mark_frame_dirty(0);
+        s.set_time(10.0);
+        let _hook = super::tick::PanicStep::arm(name);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            s.tick(&[], false);
+        }));
+        assert!(panicked.is_err(), "{name} must still panic");
+        assert_eq!(s.frames[0].dirty_since, None, "{name}: autosave skipped");
+        cleanup(dir);
+    }
+}
+
 #[test]
 fn toasts_expire_on_the_session_clock() {
     let mut session = Session::headless();

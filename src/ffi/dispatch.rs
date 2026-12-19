@@ -6,7 +6,7 @@ use std::ffi::c_char;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::guard::{guard, guard_mut, guard_ref};
+use super::guard::{guard, guard_mut, guard_ref, guard_session};
 use super::{FfiHandle, from_c_str, to_c_string, to_c_string_json_or};
 use crate::engine::export::{NameCtx, file_name, output_path};
 use crate::engine::presets::{crosstalk_profiles, film_stock_names};
@@ -61,7 +61,7 @@ pub unsafe extern "C" fn nlp_tick(
 ) {
     // SAFETY: forwarded from this function's contract.
     unsafe {
-        guard_mut(
+        guard_session(
             h,
             || (),
             |handle| {

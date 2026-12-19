@@ -237,6 +237,50 @@ fn preview_panic_resets_caches_and_recovers() {
     assert!(out["cpu_preview_id"].as_u64().is_some(), "{out}");
 }
 
+/// A panicking tick still autosaves and leaves the preview and its key alone.
+#[test]
+fn panicking_tick_autosaves_without_touching_preview() {
+    let th = setup("panic-tick", solid([0.45, 0.30, 0.20], 64, 48), true, false);
+    let out = update(&th, json!({ "index": 0 }));
+    assert!(out["cpu_preview_id"].as_u64().is_some(), "{out}");
+    unsafe {
+        let handle = &mut *th.h;
+        handle.session.set_time(0.0);
+        handle.session.mark_frame_dirty(0);
+        handle.session.set_time(10.0);
+    }
+    let epoch = unsafe { nlp_preview_epoch(th.h) };
+    let _hook = crate::session::tick::PanicStep::arm("poll_jobs");
+    for _ in 0..3 {
+        unsafe { nlp_tick(th.h, std::ptr::null(), 0, false) };
+        let handle = unsafe { &*th.h };
+        assert_eq!(
+            handle.session.frames[0].dirty_since, None,
+            "autosave skipped"
+        );
+        assert_eq!(handle.session.toasts.len(), 1, "one toast per burst");
+        assert_eq!(handle.session.toasts[0].text, guard::PANIC_TOAST);
+        assert!(handle.session.toasts[0].error);
+        assert_eq!(unsafe { nlp_preview_epoch(th.h) }, epoch);
+        assert!(handle.last_preview_key.is_some(), "preview key cleared");
+    }
+    drop(_hook);
+    unsafe {
+        let handle = &mut *th.h;
+        handle.session.set_time(12.0);
+        handle.session.mark_frame_dirty(0);
+        handle.session.set_time(20.0);
+    }
+    unsafe { nlp_tick(th.h, std::ptr::null(), 0, false) };
+    assert_eq!(unsafe { &*th.h }.session.frames[0].dirty_since, None);
+    // A panicking read guard also leaves the preview key and epoch alone.
+    guard::inject::arm();
+    assert_eq!(unsafe { nlp_session_revision(th.h) }, 0);
+    assert!(!guard::inject::armed());
+    assert_eq!(unsafe { nlp_preview_epoch(th.h) }, epoch);
+    assert!(unsafe { &*th.h }.last_preview_key.is_some());
+}
+
 extern "C" fn wake_counting(ctx: *mut c_void) {
     // SAFETY: ctx points to the test's AtomicUsize for the handle's lifetime.
     unsafe { &*(ctx as *const AtomicUsize) }.fetch_add(1, Ordering::SeqCst);

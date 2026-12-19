@@ -50,7 +50,32 @@ pub(crate) unsafe fn guard_mut<T>(
     f: impl FnOnce(&mut FfiHandle) -> T,
 ) -> T {
     // SAFETY: forwarded from this function's contract.
-    unsafe { guard_with(h, fallback, |handle| handle.preview.invalidate(), f) }
+    unsafe {
+        guard_with(
+            h,
+            fallback,
+            |handle| {
+                handle.preview.invalidate();
+                handle.last_preview_key = None;
+            },
+            f,
+        )
+    }
+}
+
+/// [`guard_mut`] for a call that only touches the session. A panic still
+/// raises the toast, but the preview is left alone: `nlp_tick` never touches
+/// the preview, and invalidating it here would make the rebuilt preview wake
+/// the app into another panicking tick, forever.
+/// # Safety
+/// `h` must be null or a live handle not aliased elsewhere.
+pub(crate) unsafe fn guard_session<T>(
+    h: *mut FfiHandle,
+    fallback: impl FnOnce() -> T,
+    f: impl FnOnce(&mut FfiHandle) -> T,
+) -> T {
+    // SAFETY: forwarded from this function's contract.
+    unsafe { guard_with(h, fallback, |_| {}, f) }
 }
 
 /// [`guard_mut`] for a call that rebuilds the preview itself: a panic there
@@ -63,7 +88,17 @@ pub(crate) unsafe fn guard_preview<T>(
     f: impl FnOnce(&mut FfiHandle) -> T,
 ) -> T {
     // SAFETY: forwarded from this function's contract.
-    unsafe { guard_with(h, fallback, |handle| handle.preview.reset(), f) }
+    unsafe {
+        guard_with(
+            h,
+            fallback,
+            |handle| {
+                handle.preview.reset();
+                handle.last_preview_key = None;
+            },
+            f,
+        )
+    }
 }
 
 unsafe fn guard_with<T>(
@@ -101,7 +136,6 @@ unsafe fn recover(h: *mut FfiHandle, repair: impl FnOnce(&mut FfiHandle)) {
         // SAFETY: forwarded from this function's contract.
         let handle = unsafe { &mut *h };
         repair(handle);
-        handle.last_preview_key = None;
         let shown = handle
             .session
             .toasts
